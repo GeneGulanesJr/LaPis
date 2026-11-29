@@ -46,10 +46,12 @@ function resultText(event: any): string {
       // Fall back to the visible content.
     }
   }
-  return (Array.isArray(event?.content) ? event.content : [])
+  const text = (Array.isArray(event?.content) ? event.content : [])
     .filter((c: any) => c && c.type === 'text' && typeof c.text === 'string')
     .map((c: any) => c.text)
     .join('\n');
+  // Pi 0.84 shows a silent run as exactly "(no output)" (bash.js); that is empty output.
+  return text === '(no output)' ? '' : text;
 }
 
 /** Register BEFORE output compression, so the raw output is parsed. */
@@ -63,7 +65,8 @@ export function registerCheckCapture(pi: ExtensionAPI, deps: CheckDeps) {
       return;
     }
     const output = resultText(event);
-    if (!output) {
+    // A silent exit 0 is a clean run; a silent failure (bad flag, missing binary) proves nothing.
+    if (!output && event.isError) {
       return;
     }
     try {

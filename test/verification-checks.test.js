@@ -15,7 +15,8 @@ const fs = require('fs'),
   { renderCheckState } = require('../src/verification/render'),
   { evaluateGate, gateBaseline, failureKeys } = require('../src/verification/gate'),
   { handleVerifyGate } = require('../src/claude-code/handlers/stop'),
-  { handlePostToolUseFailure } = require('../src/claude-code/handlers/post-tool-use-failure');
+  { handlePostToolUseFailure } = require('../src/claude-code/handlers/post-tool-use-failure'),
+  { captureChecks } = require('../src/claude-code/handlers/post-tool-use');
 
 const FIX = path.join(__dirname, 'fixtures', 'checks'),
   fixture = (name, root = '/repo') =>
@@ -350,6 +351,23 @@ describe('capture, staleness, rendering and the gate', () => {
       expect(calls[0][0]).toBe('capture-checks');
       expect(calls[0][1]).toMatchObject({ command: 'npx tsc --noEmit', path: path.resolve(dir) });
       expect(calls[0][1].output).toMatch(/TS2322/);
+    });
+
+    it('a silent exit-0 tsc / eslint run is captured as clean; a silent failure is not (#434)', async () => {
+      const calls = [],
+        dispatch = async (cmd, args) => calls.push([cmd, args]),
+        commands = {};
+      await captureChecks({ command: 'npx tsc --noEmit', output: '', dispatch, cwd: dir });
+      expect(calls).toEqual([['capture-checks', { command: 'npx tsc --noEmit', output: '', path: dir }]]);
+      await handlePostToolUseFailure({
+        payload: { tool_name: 'Bash', tool_input: { command: 'npx eslint src' }, cwd: dir },
+        dispatch,
+      });
+      expect(calls).toHaveLength(1);
+      // The empty --output value is dropped by mem(); the command must still see a clean run.
+      require('../src/cli/commands/verification').register(commands, dbModule);
+      expect(commands['capture-checks']({ path: dir, command: 'npx eslint src' }).captured).toHaveLength(1);
+      expect(run('eslint')).toMatchObject({ totals: { unproved: 0 }, changed_since: [] });
     });
   });
 

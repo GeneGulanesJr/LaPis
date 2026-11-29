@@ -128,7 +128,7 @@ async function gitTrustSync({ input, dispatch, repos, state, cwd }) {
  * PostToolUseFailure (non-zero exit). Best-effort, never throws.
  */
 async function captureChecks({ command, output, dispatch, cwd }) {
-  if (!isCheckCommand(command) || typeof output !== 'string' || !output || !verificationEnabled(getConfig())) {
+  if (!isCheckCommand(command) || typeof output !== 'string' || !verificationEnabled(getConfig())) {
     return;
   }
   try {

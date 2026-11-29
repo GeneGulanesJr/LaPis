@@ -24,7 +24,7 @@ function register(commands, deps) {
     verification.captureCheckOutput(deps, {
       cwd: str(args.path) || process.cwd(),
       command: str(args.command),
-      output: str(args.output),
+      output: str(args.output) ?? '', // Empty means a silent clean run: mem() and flag parsing drop ''
     });
 }
 
