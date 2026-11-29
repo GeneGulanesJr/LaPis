@@ -18,6 +18,9 @@ async function handlePostToolUseFailure({ payload, dispatch }) {
     output = [payload.error, payload.tool_response?.stdout, payload.tool_response?.stderr]
       .filter((s) => typeof s === 'string' && s)
       .join('\n');
+  if (!output) {
+    return null; // A failed run with no output is not a clean run
+  }
   await captureChecks({ command: input.command, output, dispatch, cwd: path.resolve(resolveCwd(payload.cwd)) });
   return null;
 }
