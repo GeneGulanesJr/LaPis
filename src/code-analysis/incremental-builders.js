@@ -1,7 +1,7 @@
 // Incremental builders for import graph, call graph, and complexity.
 
 const { _requireNativeDb } = require('./shared-deps'),
-  { extractImportsFromSource, resolveImportTarget } = require('./import-graph-impl'),
+  { extractImportsFromSource, resolveImportTarget, loadRepoPackages } = require('./import-graph-impl'),
   { buildCallGraph } = require('./call-graph-impl'),
   { computeComplexity } = require('./complexity-impl');
 
@@ -35,7 +35,8 @@ function buildImportGraphForFiles(db, repoId, changedFileIds, deletedFileIds = [
       `INSERT OR IGNORE INTO code_imports (repo_id, source_file_id, target_module, target_file_id, import_type, line_number) VALUES (?, ?, ?, ?, ?, ?)`,
     ),
     fileStmt = db.prepare('SELECT id, path, content FROM code_files WHERE id = ?'),
-    deletedSet = new Set(deletedFileIds);
+    deletedSet = new Set(deletedFileIds),
+    packages = loadRepoPackages(db, repoId);
   let totalEdges = 0;
 
   const runInTx =
@@ -66,7 +67,7 @@ function buildImportGraphForFiles(db, repoId, changedFileIds, deletedFileIds = [
       }
       const imports = extractImportsFromSource(row.content);
       for (const imp of imports) {
-        const targetFileId = resolveImportTarget(db, repoId, row.path, imp.target_module);
+        const targetFileId = resolveImportTarget(db, repoId, row.path, imp.target_module, packages);
         insertStmt.run(repoId, fileId, imp.target_module, targetFileId, imp.import_type, imp.line_number);
         totalEdges++;
       }
