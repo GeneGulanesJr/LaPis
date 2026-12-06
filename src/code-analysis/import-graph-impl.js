@@ -205,7 +205,7 @@ function fileCandidates(resolved) {
   ];
 }
 
-// Every target a package.json "exports" value can point at, in declaration order.
+// Every target a package.json "exports" value (or a tsconfig "paths" entry) can point at, in order.
 function exportTargets(value) {
   if (typeof value === 'string') {
     return [value];
@@ -216,17 +216,93 @@ function exportTargets(value) {
   return Object.values(value).flatMap(exportTargets);
 }
 
-// Workspace packages of a repo: name -> { dir, exports, entries }. Found from the package.json
-// Files in the folders that hold indexed files, up to the repo root (package.json is not indexed).
-function loadWorkspacePackages(repoRoot, filePaths) {
+// What `*` stands for when `spec` matches `pattern` ('' for an exact match), or null.
+function matchPattern(pattern, spec) {
+  const star = pattern.indexOf('*'),
+    pre = pattern.slice(0, star),
+    post = pattern.slice(star + 1);
+  if (star === -1) {
+    return pattern === spec ? '' : null;
+  }
+  return spec.length >= pre.length + post.length && spec.startsWith(pre) && spec.endsWith(post)
+    ? spec.slice(pre.length, spec.length - post.length)
+    : null;
+}
+
+// Targets of the most specific pattern in `map` (exact, then longest prefix) matching `spec`.
+function mapPattern(map, spec) {
+  let best = null;
+  for (const [pattern, value] of Object.entries(map)) {
+    const star = matchPattern(pattern, spec),
+      rank = pattern.includes('*') ? pattern.indexOf('*') : Infinity;
+    if (star !== null && (!best || rank > best.rank)) {
+      best = { star, value, rank };
+    }
+  }
+  return best ? exportTargets(best.value).map((t) => t.replaceAll('*', best.star)) : [];
+}
+
+// JSON that may hold comments and trailing commas, as tsconfig.json does.
+function readJsonc(file) {
+  const strip = (text, re) => text.replace(re, (m, str) => str || '');
+  return JSON.parse(
+    strip(
+      strip(fs.readFileSync(file, 'utf8'), /(?<str>"(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g),
+      /(?<str>"(?:[^"\\]|\\.)*")|,(?=\s*[}\]])/g,
+    ),
+  );
+}
+
+// A tsconfig's compilerOptions.paths as { pattern: [absolute targets] }, following relative "extends".
+function tsconfigPaths(file, depth = 0) {
+  let config;
+  try {
+    config = readJsonc(file);
+  } catch {
+    return null;
+  }
+  const dir = path.dirname(file),
+    opts = config.compilerOptions || {},
+    // Shortcut: only relative "extends" are followed; a package base (expo/tsconfig.base) is skipped.
+    parents = [config.extends]
+      .flat()
+      .filter((e) => typeof e === 'string' && e.startsWith('.'))
+      .reverse();
+  if (opts.paths && typeof opts.paths === 'object') {
+    const base = path.resolve(dir, opts.baseUrl || '.');
+    return Object.fromEntries(
+      Object.entries(opts.paths).map(([pattern, targets]) => [
+        pattern,
+        exportTargets(targets).map((t) => path.resolve(base, t)),
+      ]),
+    );
+  }
+  for (const parent of depth < 5 ? parents : []) {
+    const found = tsconfigPaths(path.resolve(dir, parent.endsWith('.json') ? parent : `${parent}.json`), depth + 1);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+// What bare imports can mean in a repo: workspace packages (name -> { dir, exports, entries }) and
+// Path aliases (folder of a tsconfig/jsconfig -> its paths, or null). Read from disk in the folders
+// That hold indexed files, never above the repo root; package.json and tsconfig.json are not indexed.
+function loadModuleContext(repoRoot, filePaths) {
   const packages = new Map(),
+    aliasesByDir = new Map(),
     root = path.resolve(repoRoot || '.'),
     inside = (dir) => dir === root || dir.startsWith(root + path.sep),
     seen = new Set();
   for (const filePath of repoRoot ? filePaths : []) {
     for (let dir = path.dirname(filePath); inside(dir) && !seen.has(dir); dir = path.dirname(dir)) {
       seen.add(dir);
-      const manifest = path.join(dir, 'package.json');
+      const manifest = path.join(dir, 'package.json'),
+        tsconfig = ['tsconfig.json', 'jsconfig.json'].map((f) => path.join(dir, f)).find((f) => fs.existsSync(f));
+      if (tsconfig) {
+        aliasesByDir.set(dir, tsconfigPaths(tsconfig));
+      }
       if (fs.existsSync(manifest)) {
         try {
           const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8')),
@@ -248,31 +324,46 @@ function loadWorkspacePackages(repoRoot, filePaths) {
       }
     }
   }
-  return packages;
+  return { root, packages, aliasesByDir, nearest: new Map() };
 }
 
-// Base paths a bare specifier can mean: `name` -> the package's entries, `name/sub` -> that subpath.
-function packageBases(packages, targetModule) {
-  for (const [name, pkg] of packages) {
+// Paths of the tsconfig nearest to `dir` (the project a file belongs to), or null.
+function nearestAliases(ctx, dir) {
+  if (!ctx.nearest.has(dir)) {
+    let found = null;
+    if (ctx.aliasesByDir.has(dir)) {
+      found = ctx.aliasesByDir.get(dir);
+    } else if (dir !== ctx.root && dir.startsWith(ctx.root + path.sep)) {
+      found = nearestAliases(ctx, path.dirname(dir));
+    }
+    ctx.nearest.set(dir, found);
+  }
+  return ctx.nearest.get(dir);
+}
+
+// Base paths a bare specifier can mean: a path alias first (as TypeScript checks), then a package.
+function bareBases(ctx, sourceFilePath, targetModule) {
+  const aliases = nearestAliases(ctx, path.dirname(sourceFilePath)),
+    bases = aliases ? mapPattern(aliases, targetModule) : [];
+  for (const [name, pkg] of ctx.packages) {
     if (targetModule === name) {
-      return pkg.entries.map((e) => path.resolve(pkg.dir, e));
+      return [...bases, ...pkg.entries.map((e) => path.resolve(pkg.dir, e))];
     }
     if (targetModule.startsWith(`${name}/`)) {
-      // Shortcut: wildcard "exports" patterns ("./*") fall back to <dir>/<sub>; map them if a repo needs it.
       const sub = targetModule.slice(name.length + 1);
-      return [...exportTargets(pkg.exports[`./${sub}`]), sub].map((e) => path.resolve(pkg.dir, e));
+      return [...bases, ...[...mapPattern(pkg.exports, `./${sub}`), sub].map((e) => path.resolve(pkg.dir, e))];
     }
   }
-  return [];
+  return bases;
 }
 
 // Resolve an import to an indexed file id. `lookup(path)` returns the id or undefined/null.
-function resolveImport(lookup, sourceFilePath, targetModule, packages) {
+function resolveImport(lookup, sourceFilePath, targetModule, ctx) {
   let bases = [];
   if (targetModule.startsWith('.') || targetModule.startsWith('/')) {
     bases = [path.resolve(path.dirname(sourceFilePath), targetModule)];
-  } else if (packages) {
-    bases = packageBases(packages, targetModule);
+  } else if (ctx) {
+    bases = bareBases(ctx, sourceFilePath, targetModule);
   }
   for (const base of bases) {
     for (const candidate of fileCandidates(base)) {
@@ -285,22 +376,22 @@ function resolveImport(lookup, sourceFilePath, targetModule, packages) {
   return null;
 }
 
-function loadRepoPackages(db, repoId) {
+function loadRepoModuleContext(db, repoId) {
   const repo = db.prepare('SELECT path FROM code_repos WHERE id = ?').get(repoId);
   return repo?.path
-    ? loadWorkspacePackages(
+    ? loadModuleContext(
         repo.path,
         db
           .prepare('SELECT path FROM code_files WHERE repo_id = ?')
           .all(repoId)
           .map((f) => f.path),
       )
-    : new Map();
+    : null;
 }
 
-function resolveImportTarget(db, repoId, sourceFilePath, targetModule, packages = null) {
+function resolveImportTarget(db, repoId, sourceFilePath, targetModule, ctx = null) {
   const stmt = db.prepare('SELECT id FROM code_files WHERE repo_id = ? AND path = ?');
-  return resolveImport((p) => stmt.get(repoId, p)?.id, sourceFilePath, targetModule, packages);
+  return resolveImport((p) => stmt.get(repoId, p)?.id, sourceFilePath, targetModule, ctx);
 }
 
 function buildImportGraph(db, repoId) {
@@ -317,7 +408,7 @@ function buildImportGraph(db, repoId) {
       files = db.prepare('SELECT id, path FROM code_files WHERE repo_id = ?').all(repoId),
       contentStmt = db.prepare('SELECT content FROM code_files WHERE id = ?'),
       filePathMap = new Map(),
-      packages = loadRepoPackages(db, repoId),
+      ctx = loadRepoModuleContext(db, repoId),
       lookup = (p) => filePathMap.get(p);
     for (const file of files) {
       filePathMap.set(file.path, file.id);
@@ -347,7 +438,7 @@ function buildImportGraph(db, repoId) {
           if (contentRow && contentRow.content) {
             const imports = extractImportsFromSource(contentRow.content);
             for (const imp of imports) {
-              const targetFileId = resolveImport(lookup, file.path, imp.target_module, packages);
+              const targetFileId = resolveImport(lookup, file.path, imp.target_module, ctx);
               insertStmt.run(repoId, file.id, imp.target_module, targetFileId, imp.import_type, imp.line_number);
               totalEdges++;
             }
@@ -837,8 +928,8 @@ module.exports = {
   extractImportBindings,
   resolveImport,
   resolveImportTarget,
-  loadWorkspacePackages,
-  loadRepoPackages,
+  loadModuleContext,
+  loadRepoModuleContext,
   buildImportGraph,
   getImportGraph,
   getBlastRadius,

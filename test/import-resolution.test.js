@@ -6,8 +6,8 @@ const fs = require('fs'),
     extractImportsFromSource,
     resolveImport,
     resolveImportTarget,
-    loadWorkspacePackages,
-    loadRepoPackages,
+    loadModuleContext,
+    loadRepoModuleContext,
     buildImportGraph,
   } = require('../src/code-analysis/import-graph-impl'),
   TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-import-res-')),
@@ -17,7 +17,7 @@ const fs = require('fs'),
     'package.json': JSON.stringify({ name: 'monorepo', private: true }),
     'packages/shared/package.json': JSON.stringify({
       name: '@kairos/shared',
-      exports: { '.': './src/index.ts', './geo': { types: './src/geo/index.ts' } },
+      exports: { '.': './src/index.ts', './geo': { types: './src/geo/index.ts' }, './*': './src/*.ts' },
     }),
     'packages/shared/src/index.ts': "export * from './time.js'\n",
     'packages/shared/src/time.ts': 'export const now = () => 1\n',
@@ -25,7 +25,27 @@ const fs = require('fs'),
     // The main field points at an unindexed build output; falls back to src/index.
     'packages/legacy/package.json': JSON.stringify({ name: '@x/legacy', main: 'dist/index.js' }),
     'packages/legacy/src/index.ts': 'export const legacy = 1\n',
+    'services/api/tsconfig.json': '{ "compilerOptions": { "strict": true } }',
     'services/api/src/reports.ts': 'export const r = 1\n',
+    // JSONC: comments, trailing commas, and a // inside a string; the package "extends" is skipped.
+    'apps/mobile/tsconfig.json': [
+      '{',
+      '  "$schema": "https://json.schemastore.org/tsconfig",',
+      '  "extends": "expo/tsconfig.base", /* package base */',
+      '  "compilerOptions": {',
+      '    // aliases',
+      '    "paths": { "@/*": ["./src/*"], },',
+      '  },',
+      '}',
+    ].join('\n'),
+    'apps/mobile/src/lib/i18n.ts': 'export const t = 1\n',
+    'apps/mobile/src/app.ts': "import { t } from '@/lib/i18n'\n",
+    // Paths inherited through a relative "extends", resolved against the parent's baseUrl.
+    'tsconfig.paths.json': JSON.stringify({
+      compilerOptions: { baseUrl: '.', paths: { '~shared/*': ['packages/shared/src/*'] } },
+    }),
+    'apps/web/tsconfig.json': JSON.stringify({ extends: '../../tsconfig.paths' }),
+    'apps/web/src/main.ts': "import { now } from '~shared/time'\n",
     'services/api/src/a.ts': [
       "import type { R } from './reports.js'",
       "import { now } from '@kairos/shared'",
@@ -78,11 +98,11 @@ describe('resolveImport', () => {
     ids = new Map(codeFiles.map((rel, i) => [abs(rel), i + 1])),
     lookup = (p) => ids.get(p),
     from = abs('services/api/src/a.ts'),
-    packages = () => loadWorkspacePackages(ROOT, [...ids.keys()]),
-    resolve = (mod) => resolveImport(lookup, from, mod, packages());
+    ctx = () => loadModuleContext(ROOT, [...ids.keys()]),
+    resolve = (mod, src = from) => resolveImport(lookup, src, mod, ctx());
 
   it('finds workspace packages inside the repo only', () => {
-    expect([...packages().keys()].sort()).toEqual(['@kairos/shared', '@x/legacy', 'monorepo']);
+    expect([...ctx().packages.keys()].sort()).toEqual(['@kairos/shared', '@x/legacy', 'monorepo']);
   });
 
   it('maps a TS ESM ./x.js import to x.ts', () => {
@@ -95,6 +115,22 @@ describe('resolveImport', () => {
 
   it('resolves a package subpath through its exports map', () => {
     expect(resolve('@kairos/shared/geo')).toBe(ids.get(abs('packages/shared/src/geo/index.ts')));
+  });
+
+  it('resolves a package subpath through a wildcard exports pattern, exact keys first', () => {
+    expect(resolve('@kairos/shared/time')).toBe(ids.get(abs('packages/shared/src/time.ts')));
+  });
+
+  it('resolves a path alias from the nearest tsconfig (JSONC)', () => {
+    expect(resolve('@/lib/i18n', abs('apps/mobile/src/app.ts'))).toBe(ids.get(abs('apps/mobile/src/lib/i18n.ts')));
+  });
+
+  it('resolves a path alias inherited through a relative extends', () => {
+    expect(resolve('~shared/time', abs('apps/web/src/main.ts'))).toBe(ids.get(abs('packages/shared/src/time.ts')));
+  });
+
+  it("does not apply one project's aliases to another project's files", () => {
+    expect(resolve('@/lib/i18n')).toBeNull();
   });
 
   it('falls back to src/index when main points at an unindexed build', () => {
@@ -146,7 +182,13 @@ describe('buildImportGraph with workspace packages (real DB)', () => {
 
   it('resolves the same way on the incremental path', () => {
     expect(
-      resolveImportTarget(db, repoId, abs('services/api/src/a.ts'), '@kairos/shared/geo', loadRepoPackages(db, repoId)),
+      resolveImportTarget(
+        db,
+        repoId,
+        abs('services/api/src/a.ts'),
+        '@kairos/shared/geo',
+        loadRepoModuleContext(db, repoId),
+      ),
     ).toBe(db.prepare('SELECT id FROM code_files WHERE path = ?').get(abs('packages/shared/src/geo/index.ts')).id);
   });
 });

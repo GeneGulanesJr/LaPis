@@ -217,7 +217,12 @@ function runDirectResolution(db, repoId) {
 
   runInTx(() => {
     for (const binding of bindings) {
-      if (binding.origin === 'external_package') {
+      // A bare import the import graph linked to a repo file (workspace package, path alias) is internal.
+      const internalTarget =
+        binding.origin === 'external_package' && binding.source_module
+          ? importsBySourceFile.get(binding.file_id)?.byModule.get(binding.source_module)
+          : null;
+      if (binding.origin === 'external_package' && !internalTarget) {
         insertResolution.run(binding.id, null, null, 'resolved_external', 2, 1.0);
         resolved++;
         // oxlint-disable-next-line no-continue
@@ -231,7 +236,7 @@ function runDirectResolution(db, repoId) {
         continue;
       }
 
-      if (binding.origin === 'external_file') {
+      if (binding.origin === 'external_file' || internalTarget) {
         // Resolve the source_file_id from the import module path
         let targetFileId = binding.source_file_id;
 
@@ -346,14 +351,57 @@ function runReexportResolution(db, repoId, passNum) {
       `),
       updateResolutionStmt = db.prepare(
         `UPDATE scope_resolution SET resolved_symbol_id = ?, status = 'resolved_internal', resolved_at_pass = ?, confidence = 0.9 WHERE binding_id = ?`,
-      );
+      ),
+      reexportEdgesStmt = db.prepare(
+        `SELECT target_module, target_file_id FROM code_imports WHERE source_file_id = ? AND import_type = 're-export' AND target_file_id IS NOT NULL`,
+      ),
+      contentStmt = db.prepare('SELECT content FROM code_files WHERE id = ?'),
+      symbolStmt = db.prepare('SELECT id FROM code_symbols WHERE file_id = ? AND name = ? LIMIT 1'),
+      starCache = new Map(),
+      // Files a barrel re-exports wholesale (`export * from`, not `export * as ns from`).
+      starTargets = (fileId) => {
+        if (!starCache.has(fileId)) {
+          const content = contentStmt.get(fileId)?.content || '',
+            modules = new Set(
+              [...content.matchAll(/export\s+(?:type\s+)?\*\s+from\s+['"](?<mod>[^'"]+)['"]/g)].map(
+                (m) => m.groups.mod,
+              ),
+            );
+          starCache.set(
+            fileId,
+            reexportEdgesStmt
+              .all(fileId)
+              .filter((e) => modules.has(e.target_module))
+              .map((e) => e.target_file_id),
+          );
+        }
+        return starCache.get(fileId);
+      },
+      // The symbol `name` reaches `fileId` from, through `export *` chains (cycle-safe).
+      findViaStarExports = (fileId, name, seen = new Set()) => {
+        seen.add(fileId);
+        for (const targetId of starTargets(fileId)) {
+          const hit = seen.has(targetId)
+            ? null
+            : symbolStmt.get(targetId, name)?.id ||
+              sourceBindingStmt.get(targetId, name)?.resolved_symbol_id ||
+              findViaStarExports(targetId, name, seen);
+          if (hit) {
+            return hit;
+          }
+        }
+        return null;
+      };
 
     for (const binding of reexportBindings) {
-      // Follow the chain: find the original binding in the source file
-      const sourceBinding = sourceBindingStmt.get(binding.source_file_id, binding.source_name || binding.name);
+      // Follow the chain: find the original binding in the source file, else through its `export *`
+      const name = binding.source_name || binding.name,
+        symbolId =
+          sourceBindingStmt.get(binding.source_file_id, name)?.resolved_symbol_id ||
+          findViaStarExports(binding.source_file_id, name);
 
-      if (sourceBinding && sourceBinding.resolved_symbol_id) {
-        updateResolutionStmt.run(sourceBinding.resolved_symbol_id, passNum, binding.id);
+      if (symbolId) {
+        updateResolutionStmt.run(symbolId, passNum, binding.id);
         resolved++;
       }
     }
@@ -590,16 +638,23 @@ function resolveScopeBindingsForFiles(db, repoId, changedFileIds, deletedFileIds
  */
 function resolveBindingDirect(db, binding, passNum) {
   const insertResolution = db.prepare(
-    `INSERT INTO scope_resolution (binding_id, resolved_symbol_id, resolved_file_id, status, resolved_at_pass, confidence) VALUES (?, ?, ?, ?, ?, ?)`,
-  );
-
-  if (binding.origin === 'external_package') {
+      `INSERT INTO scope_resolution (binding_id, resolved_symbol_id, resolved_file_id, status, resolved_at_pass, confidence) VALUES (?, ?, ?, ?, ?, ?)`,
+    ),
+    internalTarget =
+      binding.origin === 'external_package' && binding.source_module
+        ? db
+            .prepare(
+              'SELECT target_file_id FROM code_imports WHERE source_file_id = ? AND target_module = ? AND target_file_id IS NOT NULL LIMIT 1',
+            )
+            .get(binding.file_id, binding.source_module)?.target_file_id
+        : null;
+  if (binding.origin === 'external_package' && !internalTarget) {
     insertResolution.run(binding.id, null, null, 'resolved_external', passNum, 1.0);
     return 'resolved_external';
   } else if (binding.origin === 'unresolved') {
     insertResolution.run(binding.id, null, null, 'unresolved', passNum, 0.0);
     return 'unresolved';
-  } else if (binding.origin === 'external_file') {
+  } else if (binding.origin === 'external_file' || internalTarget) {
     let targetFileId = binding.source_file_id;
     if (!targetFileId) {
       targetFileId = resolveTargetFileId(db, binding);
