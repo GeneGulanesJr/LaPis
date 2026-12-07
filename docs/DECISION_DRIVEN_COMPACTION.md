@@ -183,7 +183,7 @@ Then set `"compaction.judgPath": "/Users/you/.pi/judgers/haiku-judg.mjs"`.
 
 ## Cut-point rules
 
-Per [`docs/compaction.md`](./compaction.md) §"Cut Point Rules":
+Per Pi's [`docs/compaction.md`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md#cut-point-rules) §"Cut Point Rules":
 
 > Valid cut points are: User messages, Assistant messages, BashExecution messages, Custom messages. Never cut at tool results (they must stay with their tool call).
 
