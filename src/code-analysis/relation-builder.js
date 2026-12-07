@@ -250,6 +250,7 @@ function extractImplementsNames(signature) {
 }
 
 module.exports = {
+  extractExtendsName,
   buildExtendsEdges,
   buildImplementsEdges,
   buildReexportEdges,

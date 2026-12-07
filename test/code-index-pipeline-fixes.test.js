@@ -488,4 +488,60 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(callee('keys', 'shadowed')).toEqual(['src/obj.js']);
     expect(callee('parse', 'own')).toEqual(['src/own.js']);
   });
+
+  it("a method call resolves by its receiver's local type, not by name", async () => {
+    const repo = makeRepo('receivers', {
+        'src/lib.js': [
+          'export class Other {\n  send(m) {\n    return m\n  }\n}',
+          'export class Client {\n  send(m) {\n    return m\n  }\n}',
+          'export class Base {\n  close() {\n    return 1\n  }\n}',
+          'export class Sub extends Base {\n  open() {\n    return 2\n  }\n}',
+          'export function map(xs) {\n  return xs\n}',
+          'export function some(xs) {\n  return xs\n}',
+          'export function list() {\n  return []\n}',
+          'export function readLive(id) {\n  return id\n}\n',
+        ].join('\n'),
+        'src/use.js': [
+          "import { map, some, list, Client, Sub } from './lib'",
+          "import Retell from 'retell-sdk'",
+          'export function arrays(xs) {\n  const items = xs.filter(Boolean)\n  const names = []\n  items.map(String)\n  return names.map(String)\n}',
+          'export function fallback(n) {\n  return (n.edges || []).some(Boolean)\n}',
+          "export function inst() {\n  const c = new Client()\n  return c.send('m')\n}",
+          'export function inherited() {\n  const s = new Sub()\n  return s.close()\n}',
+          "export function external() {\n  const client = new Retell({ apiKey: 'k' })\n  return client.call.list()\n}",
+          "export async function dynamic() {\n  const G = await import('./lib')\n  return G.readLive(1)\n}",
+          'export function direct(xs) {\n  return map(xs) && some(xs) && list()\n}\n',
+        ].join('\n'),
+        'src/typed.ts':
+          "import { Client } from './lib'\nexport function typed(c: Client, tags: string[]) {\n  tags.some(Boolean)\n  return c.send('m')\n}\n",
+        'src/cjs.js':
+          "const path = require('path'),\n  lib = require('./lib')\nfunction run(id) {\n  return lib.readLive(path.basename(id))\n}\nmodule.exports = { run }\n",
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'receivers'), repoId('receivers')),
+      // `file:Parent.name@confidence` for each call of `name` made by `caller`; null when unresolved.
+      callee = (name, caller) =>
+        dbModule
+          .sqlJson(
+            `SELECT t.file_path, t.parent_name, t.name, cc.confidence FROM code_calls cc
+             JOIN code_symbols c ON c.id = cc.caller_symbol_id LEFT JOIN code_symbols t ON t.id = cc.callee_symbol_id
+             WHERE cc.repo_id = ? AND cc.callee_name = ? AND c.name = ? ORDER BY cc.line_number`,
+            [id, name, caller],
+          )
+          .map((r) =>
+            r.file_path
+              ? `${path.basename(r.file_path)}:${r.parent_name ? `${r.parent_name}.` : ''}${r.name}@${r.confidence}`
+              : null,
+          );
+
+    expect([...new Set(callee('map', 'arrays'))]).toEqual([null]); // A builtin-returning call's result, an array literal
+    expect(callee('some', 'fallback')).toEqual([null]); // `(x || [])`
+    expect(callee('send', 'inst')).toEqual(['lib.js:Client.send@0.9']); // Not Other.send, found first by name
+    expect(callee('close', 'inherited')).toEqual(['lib.js:Base.close@0.85']);
+    expect(callee('list', 'external')).toEqual([null]); // Anything reached from a package instance
+    expect(callee('readLive', 'dynamic')).toEqual(['lib.js:readLive@0.95']);
+    expect(callee('readLive', 'run')).toEqual(['lib.js:readLive@0.95']); // A later declarator's require()
+    expect(callee('some', 'typed')).toEqual([null]);
+    expect(callee('send', 'typed')).toEqual(['lib.js:Client.send@0.9']);
+    expect(callee('map', 'direct')).toEqual(['lib.js:map@1']); // Bare calls are unchanged
+  });
 });
