@@ -297,6 +297,10 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
       note: expect.stringMatching(/hold "full_reports" in their body; search again with top: \d+/),
     });
     expect(searchCode('full_reports', 'gaps', null, 5).note).toBeUndefined();
+    // A sentence query's note quotes the identifier it matched, not the whole sentence.
+    expect(searchCode('readers of the full_reports column', 'gaps', null, 1).note).toMatch(
+      /hold "full_reports" in their body/,
+    );
     // Ranked results leave test blocks out; a literal body hit may still point into one.
     expect(
       searchCode('reports status', 'gaps', null, 5)

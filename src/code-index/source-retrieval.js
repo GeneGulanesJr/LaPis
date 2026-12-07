@@ -170,15 +170,20 @@ function byUse(hits) {
 // Symbols whose body holds the query text, one entry per symbol at its first matching line, most-used first.
 // The FTS columns hold only a symbol's first lines, so a column named in SQL deep inside a handler is found only here.
 // A line matches the whole query, or an identifier the query names (`readers of full_reports` → full_reports).
+// The identifiers a query names (`readers of full_reports` → full_reports), and the lowercased texts a body line may
+// Hold to match: the whole query or one of those identifiers.
+function bodyTerms(query) {
+  const names = [
+    ...new Set((query.match(/[\w$.]+/g) || []).filter((t) => t.length >= 4 && /[_.$]|[a-z][A-Z]/.test(t))),
+  ];
+  return {
+    names,
+    needles: [...new Set([query.trim(), ...names].map((t) => t.toLowerCase()))].filter((t) => t.length >= 3),
+  };
+}
+
 function bodyMatches(query, repoName, kind) {
-  const needles = [
-      ...new Set(
-        [
-          query.trim(),
-          ...(query.match(/[\w$.]+/g) || []).filter((t) => t.length >= 4 && /[_.$]|[a-z][A-Z]/.test(t)),
-        ].map((t) => t.toLowerCase()),
-      ),
-    ].filter((t) => t.length >= 3),
+  const { needles } = bodyTerms(query),
     containerKinds = new Set(['function', 'method', 'test', 'class']),
     hits = new Map();
   if (needles.length === 0) {
@@ -236,6 +241,8 @@ function bodyMatches(query, repoName, kind) {
 function withBodyMatches(response, query, repoName, kind, maxResults) {
   // Scanning every repo's files takes ~0.2s, so only a search scoped to one repo reads bodies.
   const bodyAll = repoName ? bodyMatches(query, repoName, kind) : [],
+    // Each identifier is part of the query, so every matching line holds at least one of them.
+    { names } = bodyTerms(query),
     take = Math.min(bodyAll.length, Math.max(Math.floor(maxResults / 2), maxResults - response.results.length)),
     ftsShown = response.results.slice(0, maxResults - take),
     shownIds = new Set(ftsShown.map((r) => r.id)),
@@ -259,7 +266,7 @@ function withBodyMatches(response, query, repoName, kind, maxResults) {
         total: results.length,
         body_matches_more: more,
         // Body matches get at most half the slots, so listing all of them takes twice their count.
-        note: `${more} more symbol${more === 1 ? '' : 's'} hold "${query}" in their body; search again with top: ${Math.max(maxResults + more, 2 * bodyAll.length)} to list every one.`,
+        note: `${more} more symbol${more === 1 ? '' : 's'} hold ${(names.length ? names : [query.trim()]).map((n) => `"${n}"`).join(' or ')} in their body; search again with top: ${Math.max(maxResults + more, 2 * bodyAll.length)} to list every one.`,
       }
     : { ...response, results, total: results.length };
 }
