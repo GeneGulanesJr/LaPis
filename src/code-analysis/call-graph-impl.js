@@ -3,9 +3,10 @@
 const { builtinModules } = require('module'),
   { codeParser, _requireNativeDb, CALL_GRAPH, _SKIP_CALLEE_NAMES } = require('./shared-deps'),
   { extractImportBindings, narrowToFile } = require('./import-graph-impl'),
+  { extractExtendsName } = require('./relation-builder'),
   // Receivers whose calls never land in repo code, unless the file imports or declares the name itself.
-  // Shortcut: a fixed list; other unbound receivers (`arr.map()`) still resolve by name, as a local instance
-  // (`const c = new Client(); c.send()`) must. Upgrade when the index records a receiver's type.
+  // Other receivers get a type from their syntax or declaration (receiverType); one with no readable type
+  // (a parameter, a property) still resolves by name.
   GLOBAL_RECEIVERS = new Set([
     'Object',
     'Array',
@@ -33,7 +34,154 @@ const { builtinModules } = require('module'),
     'Buffer',
   ]),
   NODE_BUILTINS = new Set(builtinModules),
-  RECEIVER_CHAIN = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
+  RECEIVER_CHAIN = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/,
+  JS_FILE = /\.[cm]?[jt]sx?$/,
+  TS_FILE = /\.[cm]?tsx?$/,
+  // Methods whose result is a builtin value (array, string, number) whatever they are called on.
+  BUILTIN_RESULT_METHODS = new Set([
+    'filter',
+    'map',
+    'flatMap',
+    'flat',
+    'slice',
+    'concat',
+    'split',
+    'sort',
+    'reverse',
+    'join',
+    'trim',
+    'trimStart',
+    'trimEnd',
+    'toLowerCase',
+    'toUpperCase',
+    'replace',
+    'replaceAll',
+    'padStart',
+    'padEnd',
+    'repeat',
+    'substring',
+    'toString',
+    'toFixed',
+    'toISOString',
+    'match',
+    'matchAll',
+    'keys',
+    'values',
+    'entries',
+  ]),
+  BUILTIN_STATIC_CALL =
+    /^(?:Object\.(?:keys|values|entries)|Array\.(?:from|of)|JSON\.(?:stringify|parse)|Promise\.(?:all|allSettled)|Math\.\w+|Number|String|parseInt|parseFloat)$/,
+  BROWSER_CTORS = new Set([
+    'MutationObserver',
+    'IntersectionObserver',
+    'ResizeObserver',
+    'Image',
+    'Audio',
+    'FileReader',
+    'XMLHttpRequest',
+    'DOMParser',
+    'Worker',
+  ]),
+  BUILTIN_TS_TYPE =
+    /^(?:string|number|boolean|bigint)\b|\[\]$|^(?:Array|ReadonlyArray|Map|Set|WeakMap|WeakSet|Record|Promise|Date|RegExp)\b/,
+  DECLARATOR =
+    /(?:\b(?:const|let|var)\s+|[,(]\s*)(?<name>[A-Za-z_$][\w$]*)\s*(?::\s*(?<type>[^=,;()]+?))?\s*=(?![=>])/g,
+  // A declarator that starts its own line after a trailing comma: `const a = x,\n  b = require('./b')`.
+  CONTINUED_DECLARATOR = /^\s*(?<name>[A-Za-z_$][\w$]*)\s*(?::\s*(?<type>[^=,;()]+?))?\s*=(?![=>])/,
+  FOR_OF_DECL = /\bfor\s*\(\s*(?:const|let|var)\s+(?<name>[A-Za-z_$][\w$]*)\s+(?:of|in)\b/g,
+  TS_PARAM = /[(,]\s*(?<name>[A-Za-z_$][\w$]*)\s*\??\s*:\s*(?<type>[A-Za-z_$][\w$.]*(?:<[^>()]*>)?(?:\[\])?)/g,
+  EXTERNAL = 'external';
+
+// Index of the bracket matching t[i], scanning forward or back (step +1/-1); quoted text is skipped. -1 if unbalanced.
+function matchingBracket(t, i, step) {
+  const open = step > 0 ? '(' : ')',
+    close = step > 0 ? ')' : '(';
+  let depth = 0;
+  for (let j = i; j >= 0 && j < t.length; j += step) {
+    const ch = t[j];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      do {
+        j += step;
+      } while (j >= 0 && j < t.length && t[j] !== ch);
+    } else if (ch === open) {
+      depth++;
+    } else if (ch === close && --depth === 0) {
+      return j;
+    }
+  }
+  return -1;
+}
+
+// Text of an initializer up to its first top-level comma or semicolon.
+function initializerText(line, from) {
+  let depth = 0;
+  for (let j = from; j < line.length; j++) {
+    const ch = line[j];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const end = line.indexOf(ch, j + 1);
+      j = end < 0 ? line.length : end;
+    } else if ('([{'.includes(ch)) {
+      depth++;
+    } else if (')]}'.includes(ch)) {
+      depth--;
+    } else if ((ch === ',' || ch === ';') && depth === 0) {
+      return line.slice(from, j);
+    }
+  }
+  return line.slice(from);
+}
+
+// What an expression evaluates to, from its syntax alone: 'builtin' (a literal, or the result of a builtin-returning
+// Call), { ctor }, { module } (import()/require()), { alias } (another name), or null when the syntax does not say.
+function exprType(text) {
+  let t = text.trim().replace(/^await\s+/, ''),
+    m = null;
+  while (t.startsWith('(') && matchingBracket(t, 0, 1) === t.length - 1) {
+    t = t.slice(1, -1).trim();
+  }
+  // `null` and `undefined` say nothing: the variable is assigned its value later.
+  if (/^[[\'"`\d]|^-\d|^\/[^/*]/.test(t) || /^(?:true|false)$/.test(t)) {
+    return 'builtin';
+  }
+  if (/(?:\|\||\?\?)\s*(?:\[\]|''|""|``|\d+)$/.test(t)) {
+    return 'builtin';
+  }
+  m = t.match(/^(?:import|require)\(\s*(?<quote>['"`])(?<spec>[^'"`]+)\k<quote>\s*\)$/);
+  if (m) {
+    return { module: m.groups.spec };
+  }
+  m = t.match(/^new\s+(?<ctor>[A-Za-z_$][\w$]*)/);
+  if (m) {
+    // `new X(...).y()` is y's result, not an X.
+    return /\)\s*\??\.\s*[A-Za-z_$]/.test(t) ? null : { ctor: m.groups.ctor };
+  }
+  if (/^[A-Za-z_$][\w$]*$/.test(t)) {
+    return { alias: t };
+  }
+  if (t.endsWith(')') && matchingBracket(t, t.length - 1, -1) > 0) {
+    const head = t.slice(0, matchingBracket(t, t.length - 1, -1)).trim();
+    m = head.match(/\??\.\s*(?<method>[A-Za-z_$][\w$]*)$/);
+    if (BUILTIN_STATIC_CALL.test(head) || (m && BUILTIN_RESULT_METHODS.has(m.groups.method))) {
+      return 'builtin';
+    }
+  }
+  return null;
+}
+
+// A TypeScript annotation as a receiver type: 'builtin', { ctor } for a bare class name, else null.
+function annotationType(annotation) {
+  const a = annotation.trim(),
+    m = a.match(/^(?<ctor>[A-Z][\w$]*)(?:<.*>)?$/);
+  if (BUILTIN_TS_TYPE.test(a)) {
+    return 'builtin';
+  }
+  return m ? { ctor: m.groups.ctor } : null;
+}
+
+// A module specifier that names a package rather than a file of this repo (relative, absolute or an alias).
+function isPackageSpecifier(spec) {
+  return !/^[./~#]|^@\//.test(spec);
+}
 
 // One-pass in-memory index of resolved scope bindings, keyed
 // File_id -> name -> candidates sorted by scope_depth DESC, confidence DESC.
@@ -170,8 +318,11 @@ function buildCallGraph(db, repoId, opts = {}) {
           return db.prepare('SELECT content FROM code_files WHERE id = ?');
         })(),
         fileImportsCache = {},
-        fileBindingsCache = {};
-      let totalCalls = 0,
+        fileBindingsCache = {},
+        fileDeclsCache = {},
+        superclassCache = new Map();
+      let signatureStmt = null,
+        totalCalls = 0,
         processedFiles = 0;
 
       // PERF(issue #134): Pre-allocated result for resolveCallee — avoids creating a new object
@@ -186,7 +337,7 @@ function buildCallGraph(db, repoId, opts = {}) {
           totalFiles = fileIds ? fileIds.size : symbolsByFile.size;
 
         // Keep original resolveCallee as heuristic fallback
-        function resolveCalleeHeuristic(calleeName, callerSym, receiver, fileContent) {
+        function resolveCalleeHeuristic(calleeName, callerSym, receiver, fileContent, callLine) {
           _rr.calleeSymbolId = null;
           _rr.confidence = 0.5;
 
@@ -202,6 +353,26 @@ function buildCallGraph(db, repoId, opts = {}) {
                 : GLOBAL_RECEIVERS.has(root) && !getFileSymbol(callerSym.file_id, root)
             ) {
               return;
+            }
+          }
+          if (receiver && receiver !== 'this' && receiver !== 'super') {
+            const type = receiverType(receiver, callerSym, callLine, fileContent, bindings);
+            if (type === EXTERNAL) {
+              return;
+            }
+            if (type?.classSym) {
+              resolveMethod(type.classSym, calleeName);
+              return;
+            }
+            if (type?.fileId) {
+              const matchSym = (symbolsByFileAndName.get(type.fileId)?.get(calleeName) || []).find(
+                (s) => !s.parent_name,
+              );
+              if (matchSym) {
+                _rr.calleeSymbolId = matchSym.id;
+                _rr.confidence = 0.95;
+                return;
+              }
             }
           }
           if (bindingMatch) {
@@ -323,7 +494,7 @@ function buildCallGraph(db, repoId, opts = {}) {
          * Primary: look up in scope_resolution tables, prefer innermost scope.
          * Fallback: existing heuristic cascade for cases not covered by scope tables.
          */
-        function resolveCallee(calleeName, callerSym, receiver, fileContent) {
+        function resolveCallee(calleeName, callerSym, receiver, fileContent, callLine) {
           _rr.calleeSymbolId = null;
           _rr.confidence = 0.5;
 
@@ -349,7 +520,7 @@ function buildCallGraph(db, repoId, opts = {}) {
           }
 
           // Fallback: heuristic cascade
-          resolveCalleeHeuristic(calleeName, callerSym, receiver, fileContent);
+          resolveCalleeHeuristic(calleeName, callerSym, receiver, fileContent, callLine);
         }
 
         // oxlint-disable-next-line no-unused-vars
@@ -476,7 +647,7 @@ function buildCallGraph(db, repoId, opts = {}) {
                       }
                       _seen.add(key);
 
-                      resolveCallee(c.callee, sym, c.receiver || null, fileContent);
+                      resolveCallee(c.callee, sym, c.receiver || null, fileContent, c.line);
                       pendingEdges.push([repoId, sym.id, c.callee, _rr.calleeSymbolId, _rr.confidence, c.line]);
                       totalCalls++;
                     }
@@ -520,6 +691,183 @@ function buildCallGraph(db, repoId, opts = {}) {
 
           return { success: true, calls: totalCalls };
         }
+        // The repo class a class extends, read from its signature as the extends relation reads it: same file, else unique.
+        function superclassOf(classSym) {
+          if (!superclassCache.has(classSym.id)) {
+            signatureStmt ||= db.prepare('SELECT signature, language FROM code_symbols WHERE id = ?');
+            const row = signatureStmt.get(classSym.id),
+              base = row && extractExtendsName(row.signature, row.language),
+              candidates = base ? (symbolsByName.get(base) || []).filter((s) => s.kind === 'class') : [];
+            superclassCache.set(
+              classSym.id,
+              candidates.find((s) => s.file_id === classSym.file_id) ||
+                (candidates.length === 1 ? candidates[0] : null),
+            );
+          }
+          return superclassCache.get(classSym.id);
+        }
+
+        // A method of a repo class instance: the class's own (0.9) or an ancestor's (0.85), never another same-named symbol.
+        function resolveMethod(classSym, calleeName) {
+          let cls = classSym;
+          for (let hops = 0; cls && hops < 5; hops++) {
+            const methods = methodsByParentAndName.get(cls.name)?.get(calleeName),
+              methodSym =
+                methods &&
+                (methods.find((m) => m.file_id === cls.file_id) || (methods.length === 1 ? methods[0] : null));
+            if (methodSym) {
+              _rr.calleeSymbolId = methodSym.id;
+              _rr.confidence = hops ? 0.85 : 0.9;
+              return;
+            }
+            cls = superclassOf(cls);
+          }
+        }
+
+        // Name -> declarations in line order ({ line, type, moduleLevel }) for a JS/TS file: `const|let|var x = ...`,
+        // Defaulted parameters, for-of variables (type unknown), and annotated TS parameters with a usable type.
+        function getFileDecls(fileId, fileContent, isTs) {
+          if (fileDeclsCache[fileId]) {
+            return fileDeclsCache[fileId];
+          }
+          const decls = new Map(),
+            fileSymbols = symbolsByFile.get(fileId) || [],
+            lines = fileContent.split('\n'),
+            add = (name, lineNo, type) => {
+              const moduleLevel = !fileSymbols.some(
+                (s) => s.start_line <= lineNo && s.end_line >= lineNo && !(s.start_line === lineNo && s.name === name),
+              );
+              if (!decls.has(name)) {
+                decls.set(name, []);
+              }
+              decls.get(name).push({ line: lineNo, type, moduleLevel });
+            };
+          for (let i = 0; i < lines.length; i++) {
+            const text = lines[i],
+              continued = i > 0 && lines[i - 1].trimEnd().endsWith(',') ? text.match(CONTINUED_DECLARATOR) : null;
+            if (!text.includes('=') && !text.includes('for') && !(isTs && text.includes(':'))) {
+              // oxlint-disable-next-line no-continue
+              continue;
+            }
+            for (const m of continued ? [continued, ...text.matchAll(DECLARATOR)] : text.matchAll(DECLARATOR)) {
+              const next = (lines[i + 1] || '').trim(),
+                init = initializerText(text, m.index + m[0].length).trim() || next,
+                // `const xs = items` with `.filter(...)` on the next line is not `items`.
+                chained = /^\??\./.test(next) && !/[;,]$/.test(text.trimEnd());
+              add(
+                m.groups.name,
+                i + 1,
+                (isTs && m.groups.type && annotationType(m.groups.type)) || (chained ? null : exprType(init)),
+              );
+            }
+            for (const m of text.matchAll(FOR_OF_DECL)) {
+              add(m.groups.name, i + 1, null);
+            }
+            if (isTs) {
+              for (const m of text.matchAll(TS_PARAM)) {
+                const type = annotationType(m.groups.type);
+                if (type) {
+                  add(m.groups.name, i + 1, type);
+                }
+              }
+            }
+          }
+          fileDeclsCache[fileId] = decls;
+          return decls;
+        }
+
+        // The syntactic type of the nearest declaration of `name` before `line`: in the caller, else at module level.
+        function declaredType(name, callerSym, line, fileContent, isTs, depth = 0) {
+          const list = getFileDecls(callerSym.file_id, fileContent, isTs).get(name);
+          let found = null;
+          for (const d of list || []) {
+            if (d.line > line) {
+              break;
+            }
+            if (d.line >= callerSym.start_line || d.moduleLevel) {
+              found = d;
+            }
+          }
+          if (found?.type?.alias && depth < 2) {
+            return found.type.alias === name
+              ? null
+              : declaredType(found.type.alias, callerSym, found.line, fileContent, isTs, depth + 1);
+          }
+          return found ? found.type : null;
+        }
+
+        // What a syntactic type means here: EXTERNAL (a builtin value, or an instance of a global or package
+        // Class), { classSym } (an instance of a repo class), { fileId } (a repo module object), or null.
+        function resolveType(type, callerSym, bindings) {
+          const name = type?.ctor,
+            imp = type?.module && getFileImports(callerSym.file_id).find((i) => i.target_module === type.module),
+            binding = name && bindings.find((b) => b.localName === name && !b.isReExport),
+            original =
+              binding &&
+              (binding.originalName === 'default' || binding.originalName === '*' ? name : binding.originalName),
+            imported = binding?.target_file_id && getFileSymbol(binding.target_file_id, original, 'class'),
+            local = name && !binding && getFileSymbol(callerSym.file_id, name, 'class'),
+            // Browser scripts share classes through globals, not imports.
+            repoClasses =
+              name && !binding && !local ? (symbolsByName.get(name) || []).filter((s) => s.kind === 'class') : [];
+          if (type === 'builtin') {
+            return EXTERNAL;
+          }
+          if (type?.module) {
+            if (imp) {
+              return { fileId: imp.target_file_id };
+            }
+            return isPackageSpecifier(type.module) ? EXTERNAL : null;
+          }
+          if (!name) {
+            return null;
+          }
+          if (binding) {
+            if (imported) {
+              return { classSym: imported };
+            }
+            return !binding.target_file_id && isPackageSpecifier(binding.modulePath) ? EXTERNAL : null;
+          }
+          if (local) {
+            return { classSym: local };
+          }
+          if (/^[A-Z]/.test(name) && (BROWSER_CTORS.has(name) || typeof globalThis[name] === 'function')) {
+            return EXTERNAL;
+          }
+          return repoClasses.length === 1 ? { classSym: repoClasses[0] } : null;
+        }
+
+        // The type of a receiver in a JS/TS file, from its own syntax or the declaration of its root name.
+        // A member chain (`client.call`) keeps only an EXTERNAL root: nothing reached from a builtin or package
+        // Value is repo code, but a property of a repo object can hold anything.
+        function receiverType(receiver, callerSym, line, fileContent, bindings) {
+          const filePath = fileById.get(callerSym.file_id)?.path || '',
+            parts = receiver.split('.'),
+            binding = bindings.find((b) => b.localName === parts[0] && !b.isReExport),
+            rootType = () =>
+              resolveType(
+                declaredType(parts[0], callerSym, line, fileContent, TS_FILE.test(filePath)),
+                callerSym,
+                bindings,
+              );
+          if (!line || !JS_FILE.test(filePath)) {
+            return null;
+          }
+          if (!RECEIVER_CHAIN.test(receiver)) {
+            return resolveType(exprType(receiver), callerSym, bindings);
+          }
+          if (parts.length > 1 && parts[parts.length - 1] === 'length') {
+            return EXTERNAL;
+          }
+          if (binding) {
+            return !binding.target_file_id && isPackageSpecifier(binding.modulePath) ? EXTERNAL : null;
+          }
+          if (parts.length === 1) {
+            return rootType();
+          }
+          return rootType() === EXTERNAL ? EXTERNAL : null;
+        }
+
         function getFileSymbol(fileId, name, kind) {
           const byName = symbolsByFileAndName.get(fileId),
             matches = byName ? byName.get(name) : undefined;
