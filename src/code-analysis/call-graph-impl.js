@@ -258,7 +258,6 @@ function buildCallGraph(db, repoId, opts = {}) {
       symbolsByQualified = new Map(),
       symbolsByFile = new Map(),
       symbolsByFileAndName = new Map(),
-      classParentMap = new Map(),
       methodsByParent = new Map(),
       methodsByParentAndName = new Map();
 
@@ -288,10 +287,6 @@ function buildCallGraph(db, repoId, opts = {}) {
         fileByName.set(sym.name, []);
       }
       fileByName.get(sym.name).push(sym);
-
-      if (sym.kind === 'class' && sym.parent_name) {
-        classParentMap.set(sym.name, sym.parent_name);
-      }
 
       if (sym.parent_name) {
         if (!methodsByParent.has(sym.parent_name)) {
@@ -355,7 +350,21 @@ function buildCallGraph(db, repoId, opts = {}) {
               return;
             }
           }
-          if (receiver && receiver !== 'this' && receiver !== 'super') {
+          // `super.x()` is a superclass method or unresolved, never a same-named import or same-file symbol.
+          if (receiver === 'super') {
+            const classSym =
+                callerSym.kind === 'class'
+                  ? callerSym
+                  : (symbolsByFileAndName.get(callerSym.file_id)?.get(callerSym.parent_name) || []).find(
+                      (s) => s.kind === 'class',
+                    ),
+              base = classSym && superclassOf(classSym);
+            if (base) {
+              resolveMethod(base, calleeName);
+            }
+            return;
+          }
+          if (receiver && receiver !== 'this') {
             const type = receiverType(receiver, callerSym, callLine, fileContent, bindings);
             if (type === EXTERNAL) {
               return;
@@ -408,19 +417,6 @@ function buildCallGraph(db, repoId, opts = {}) {
               const sameFile = qualifiedMatches.find((m) => m.file_id === callerSym.file_id);
               if (sameFile) {
                 _rr.calleeSymbolId = sameFile.id;
-                _rr.confidence = 0.9;
-                return;
-              }
-            }
-          }
-
-          if (receiver === 'super' && callerSym.parent_name) {
-            const parentName = classParentMap.get(callerSym.parent_name);
-            if (parentName) {
-              const superQualified = `${parentName}.${calleeName}`,
-                superMatches = symbolsByQualified.get(superQualified);
-              if (superMatches && superMatches.length === 1) {
-                _rr.calleeSymbolId = superMatches[0].id;
                 _rr.confidence = 0.9;
                 return;
               }

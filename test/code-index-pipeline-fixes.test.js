@@ -544,4 +544,38 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(callee('send', 'typed')).toEqual(['lib.js:Client.send@0.9']);
     expect(callee('map', 'direct')).toEqual(['lib.js:map@1']); // Bare calls are unchanged
   });
+
+  it('super.x() resolves to the superclass method, not a same-named import or same-file symbol', async () => {
+    const repo = makeRepo('supers', {
+        'src/util.js': 'export function close() {\n  return 0\n}\n',
+        'src/lib.js': [
+          "import { close } from './util'",
+          "import { EventEmitter } from 'events'",
+          'export class Base {\n  close() {\n    return close()\n  }\n}',
+          'export class Mid extends Base {}',
+          'export class Direct extends Base {\n  close() {\n    return super.close()\n  }\n}',
+          'export class Deep extends Mid {\n  close() {\n    return super.close()\n  }\n}',
+          'export class Emitter extends EventEmitter {\n  emit(e) {\n    return super.emit(e)\n  }\n}',
+          'export function emit() {\n  return 1\n}\n',
+        ].join('\n'),
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'supers'), repoId('supers')),
+      // `Class -> Parent.name@confidence` for each super call of `name` in the three subclasses' methods.
+      superCalls = (name) =>
+        dbModule
+          .sqlJson(
+            `SELECT c.parent_name AS cls, t.file_path, t.parent_name, t.name, cc.confidence FROM code_calls cc
+             JOIN code_symbols c ON c.id = cc.caller_symbol_id LEFT JOIN code_symbols t ON t.id = cc.callee_symbol_id
+             WHERE cc.repo_id = ? AND cc.callee_name = ? AND c.parent_name IN ('Direct', 'Deep', 'Emitter')
+             ORDER BY cc.line_number`,
+            [id, name],
+          )
+          .map(
+            (r) =>
+              `${r.cls} -> ${r.name ? `${r.parent_name || path.basename(r.file_path)}.${r.name}@${r.confidence}` : null}`,
+          );
+
+    expect(superCalls('close')).toEqual(['Direct -> Base.close@0.9', 'Deep -> Base.close@0.85']); // Not util.js's close
+    expect(superCalls('emit')).toEqual(['Emitter -> null']); // Superclass outside the repo, not lib.js's emit()
+  });
 });
