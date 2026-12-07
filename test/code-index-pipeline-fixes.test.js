@@ -578,4 +578,42 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(superCalls('close')).toEqual(['Direct -> Base.close@0.9', 'Deep -> Base.close@0.85']); // Not util.js's close
     expect(superCalls('emit')).toEqual(['Emitter -> null']); // Superclass outside the repo, not lib.js's emit()
   });
+
+  it('a method resolves to itself only through this, self or its class', async () => {
+    const repo = makeRepo('selfcalls', {
+        'src/util.js': 'export function close() {\n  return 0\n}\n',
+        'src/store.js': [
+          "import { close } from './util'",
+          'export class Store {',
+          '  close() {\n    const later = () => close()\n    return close() + later()\n  }',
+          '  push(x) {\n    return this.items.push(x)\n  }',
+          '  walk(n) {\n    return n ? this.walk(n - 1) : 0\n  }',
+          '}\n',
+        ].join('\n'),
+        'src/s3.py':
+          'class S3:\n    def download_file(self, key):\n        return self._client.download_file(key)\n\n    def again(self, n):\n        return self.again(n - 1)\n',
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'selfcalls'), repoId('selfcalls')),
+      // `file:Parent.name@confidence` for each call of `name` made by `caller`; null when unresolved.
+      callee = (name, caller) =>
+        dbModule
+          .sqlJson(
+            `SELECT t.file_path, t.parent_name, t.name, cc.confidence FROM code_calls cc
+             JOIN code_symbols c ON c.id = cc.caller_symbol_id LEFT JOIN code_symbols t ON t.id = cc.callee_symbol_id
+             WHERE cc.repo_id = ? AND cc.callee_name = ? AND c.name = ? ORDER BY cc.line_number`,
+            [id, name, caller],
+          )
+          .map((r) =>
+            r.file_path
+              ? `${path.basename(r.file_path)}:${r.parent_name ? `${r.parent_name}.` : ''}${r.name}@${r.confidence}`
+              : null,
+          );
+
+    expect(callee('close', 'close')).toEqual(['util.js:close@1']); // Inside method close
+    expect(callee('close', 'later')).toEqual(['util.js:close@1']); // A function nested in method close
+    expect(callee('push', 'push')).toEqual([null]); // An array's push, not Store.push
+    expect(callee('walk', 'walk')).toEqual(['store.js:Store.walk@0.95']); // Real recursion through `this`
+    expect(callee('download_file', 'download_file')).toEqual([null]);
+    expect(callee('again', 'again')).toEqual(['s3.py:S3.again@0.9']);
+  });
 });

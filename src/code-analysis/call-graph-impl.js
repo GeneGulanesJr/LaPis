@@ -37,6 +37,9 @@ const { builtinModules } = require('module'),
   RECEIVER_CHAIN = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/,
   JS_FILE = /\.[cm]?[jt]sx?$/,
   TS_FILE = /\.[cm]?tsx?$/,
+  // Languages where a method reaches itself only through this/self/Self or its class name.
+  EXPLICIT_SELF_FILE = /\.(?:[cm]?[jt]sx?|py|rs)$/,
+  SELF_RECEIVERS = new Set(['this', 'self', 'Self', 'cls']),
   // Methods whose result is a builtin value (array, string, number) whatever they are called on.
   BUILTIN_RESULT_METHODS = new Set([
     'filter',
@@ -189,6 +192,7 @@ function isPackageSpecifier(spec) {
 // Query (a ~50µs SQL round-trip per callee attempt; ~10K attempts per full
 // Index). Missing scope tables (pre-migration) yield an empty index, matching
 // The previous per-call try/catch fallback to heuristics.
+// JS/TS class members are properties, not lexical bindings: a bare call never names one.
 function buildScopeResolutionIndex(db, repoId) {
   const index = new Map();
   try {
@@ -198,7 +202,7 @@ function buildScopeResolutionIndex(db, repoId) {
        sr.resolved_symbol_id, sr.confidence
 FROM file_scope_bindings fsb
 JOIN scope_resolution sr ON sr.binding_id = fsb.id
-WHERE fsb.repo_id = ? AND sr.status = 'resolved_internal'`,
+WHERE fsb.repo_id = ? AND sr.status = 'resolved_internal' AND fsb.kind <> 'class_member'`,
       )
       .all(repoId);
     for (const row of rows) {
@@ -490,7 +494,22 @@ function buildCallGraph(db, repoId, opts = {}) {
          * Primary: look up in scope_resolution tables, prefer innermost scope.
          * Fallback: existing heuristic cascade for cases not covered by scope tables.
          */
+        // `push() { this.items.push(x) }` or `open() { Connection::open() }` calls some other push or open.
         function resolveCallee(calleeName, callerSym, receiver, fileContent, callLine) {
+          lookupCallee(calleeName, callerSym, receiver, fileContent, callLine);
+          if (
+            _rr.calleeSymbolId === callerSym.id &&
+            callerSym.parent_name &&
+            !SELF_RECEIVERS.has(receiver) &&
+            receiver !== callerSym.parent_name &&
+            EXPLICIT_SELF_FILE.test(fileById.get(callerSym.file_id)?.path || '')
+          ) {
+            _rr.calleeSymbolId = null;
+            _rr.confidence = 0.5;
+          }
+        }
+
+        function lookupCallee(calleeName, callerSym, receiver, fileContent, callLine) {
           _rr.calleeSymbolId = null;
           _rr.confidence = 0.5;
 
