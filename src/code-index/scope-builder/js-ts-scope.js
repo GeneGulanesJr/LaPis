@@ -498,7 +498,12 @@ function buildJsTsScopeBindings(tree, source, _filePath) {
   function extractDestructuredBindings(pattern, scopeDepth, lineNum, endLine, requireInfo) {
     let child = pattern.firstChild;
     while (child) {
-      if (child.type === 'shorthand_property_identifier' || child.type === 'property_identifier') {
+      // `{ foo } = …` is a shorthand_property_identifier_pattern in the JS/TS grammars.
+      if (
+        child.type === 'shorthand_property_identifier_pattern' ||
+        child.type === 'shorthand_property_identifier' ||
+        child.type === 'property_identifier'
+      ) {
         const kind = requireInfo ? 'destructure_import' : 'destructure_local',
           origin = destructureOrigin(requireInfo);
         addBinding(bindings, {
