@@ -191,6 +191,7 @@ The verifier-neutral format, for other provers or your own converter:
 | `index-docs --path --name`       | Index a markdown doc tree.                     |
 | `reindex-docs --repo`            | Re-index a doc repo.                           |
 | `list-doc-repos`                 | List indexed doc repos.                        |
+| `remove-doc-repo --repo`         | Remove an indexed doc repo.                    |
 | `doc-search --query --repo`      | Full-text search across doc sections.          |
 | `doc-outline --repo --file`      | Section hierarchy outline.                     |
 | `backlinks --repo --path`        | Find docs that link to a given doc.            |

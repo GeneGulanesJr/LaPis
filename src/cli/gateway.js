@@ -79,6 +79,7 @@ const ROUTER_PATHS = {
     'doc-duplicates': 'docs',
     'index-docs': 'docs',
     'list-doc-repos': 'docs',
+    'remove-doc-repo': 'docs',
     'reindex-docs': 'docs',
     'doc-search': 'docs',
     'doc-outline': 'docs',

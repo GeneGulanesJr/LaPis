@@ -56,6 +56,7 @@ Optional HTTP server for programmatic access to the Aurex domain (missions, mile
 - `ranked-code-context --query TEXT [--repo NAME] [--token-budget N] [--max-results N]` — Token-budgeted ranked code context for injection.
 - `get-code-source --repo NAME --file PATH --name SYMBOL` — Byte-accurate source retrieval.
 - `list-code-repos` / `remove-code-repo --repo NAME` — Manage indexed repos.
+- `list-doc-repos` / `remove-doc-repo --repo NAME` — Manage indexed doc repos.
 
 **Fast-path guidance:** For exact current-code questions, use one locator step, then a targeted read. If you already know the symbol name, exact `grep`/`rg` is acceptable when it is clearly cheaper than semantic search. If using `memory-code`, include `--repo` when known. After a locator identifies the file, do not run another broad search; call `outline --repo NAME --file F` only if structure is needed, then use `read` with `offset`/`limit`.
 

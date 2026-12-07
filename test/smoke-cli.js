@@ -91,6 +91,7 @@ const helpOutput = (() => {
     'pr-risk',
     'index-docs',
     'reindex-docs',
+    'remove-doc-repo',
     'doc-search',
     'doc-outline',
     'backlinks',
@@ -364,6 +365,11 @@ smokeTestWithDb('index-docs + doc-search', path.join(TMP_DIR, 'smoke-doc.db'), (
   if (!out.includes('results') && !out.includes('No results')) {
     throw new Error('doc-search unexpected output');
   }
+});
+
+smokeTestWithDb('remove-doc-repo', path.join(TMP_DIR, 'smoke-docrm.db'), (env, _projectDir, docsDir) => {
+  run(`${CLI} index-docs --path "${docsDir}" --name rm-docs`, { env });
+  run(`${CLI} remove-doc-repo --repo rm-docs`, { env });
 });
 
 smokeTestWithDb('doc-outline', path.join(TMP_DIR, 'smoke-docol.db'), (env, _projectDir, docsDir) => {
