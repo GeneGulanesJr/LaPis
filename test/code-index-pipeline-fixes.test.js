@@ -71,6 +71,41 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(status('cfg.helper')).toEqual([{ status: 'resolved_internal' }]);
   });
 
+  it('resolves workspace-package imports through an export * barrel, and tsconfig path aliases', async () => {
+    const repo = makeRepo('workspace', {
+        'package.json': JSON.stringify({ name: 'monorepo', private: true }),
+        'packages/shared/package.json': JSON.stringify({ name: '@acme/shared', exports: { '.': './src/index.ts' } }),
+        'packages/shared/src/index.ts': "export * from './time.js'\n",
+        'packages/shared/src/time.ts': 'export function now() {\n  return 1\n}\n',
+        'apps/web/tsconfig.json':
+          '{\n  // JSONC, as tsconfig allows\n  "compilerOptions": { "paths": { "@/*": ["./src/*"], } },\n}\n',
+        'apps/web/src/lib/t.ts': 'export function t() {\n  return 2\n}\n',
+        'apps/web/src/main.ts':
+          "import { now } from '@acme/shared'\nimport { t } from '@/lib/t'\nexport function run() {\n  return now() + t()\n}\n",
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'workspace'), repoId('workspace')),
+      status = (name) =>
+        dbModule.sqlJson(
+          `SELECT sr.status FROM file_scope_bindings b JOIN code_files f ON f.id = b.file_id
+           JOIN scope_resolution sr ON sr.binding_id = b.id WHERE b.repo_id = ? AND f.path LIKE ? AND b.name = ?`,
+          [id, '%main.ts', name],
+        ),
+      calleeFile = (name) =>
+        dbModule.sqlJson(
+          `SELECT f.path FROM code_calls c JOIN code_symbols s ON s.id = c.callee_symbol_id JOIN code_files f ON f.id = s.file_id
+           WHERE c.repo_id = ? AND c.callee_name = ?`,
+          [id, name],
+        )[0]?.path;
+    expect(status('now')).toEqual([{ status: 'resolved_internal' }]);
+    expect(status('t')).toEqual([{ status: 'resolved_internal' }]);
+    expect(calleeFile('now')).toMatch(/packages[\\/]shared[\\/]src[\\/]time\.ts$/);
+    expect(calleeFile('t')).toMatch(/apps[\\/]web[\\/]src[\\/]lib[\\/]t\.ts$/);
+
+    repo.write('packages/shared/src/time.ts', 'export function now() {\n  return 2\n}\n');
+    expect((await reindexRepository(deps(), 'workspace', 'incremental')).files_reindexed).toBe(1);
+    expect(status('now')).toEqual([{ status: 'resolved_internal' }]);
+  });
+
   it('a cancelled derived phase is rebuilt by the next reindex even when no file changed', async () => {
     const repo = makeRepo('cancel', {
         'a.js': "const { b } = require('./b');\nfunction a() { return b(); }\nmodule.exports = { a };\n",
