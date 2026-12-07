@@ -320,4 +320,103 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
       'Symbol "NEEDS" not found in nope.ts',
     );
   });
+
+  it('resolves an import whose name clashes, lists every body line, filters by scope, and keeps blast radius to real importers', async () => {
+    const files = {
+        'src/shared/report.ts': 'export function confirmReport(r) {\n  return r\n}\n',
+        'src/shared/time.ts': 'export function slotOfWeek(d) {\n  return d\n}\n',
+        'src/shared/index.ts': "export * from './report'\nexport * from './time'\n",
+        // Same names elsewhere: an object-literal method and another file's function.
+        'src/client.ts': "export const api = {\n  confirmReport: (id) => fetch('/r/' + id),\n}\n",
+        'src/insights.ts': 'export function slotOfWeek(x) {\n  return x + 1\n}\n',
+        'src/app.ts': [
+          "import { confirmReport, slotOfWeek } from './shared'",
+          "import { api } from './client'",
+          'export function createServer() {',
+          '  const confirm = (r) => {',
+          '    const decided = confirmReport(r)',
+          '    return slotOfWeek(decided)',
+          '  }',
+          '  return { confirm }',
+          '}',
+          'export function remote(id) {',
+          '  return api.confirmReport(id)',
+          '}',
+          '',
+        ].join('\n'),
+        'src/db/lots.ts': [
+          'export async function lots(db) {',
+          '  const a = 1',
+          '  const b = 2',
+          '  const c = 3',
+          '  const d = 4',
+          '  const e = 5',
+          '  await db.query(`select capacity from lot`)',
+          '  return db.query(`update lot set capacity = $1`, [a + b + c + d + e])',
+          '}',
+          '',
+        ].join('\n'),
+      },
+      users = 6;
+    for (let n = 0; n < users; n++) {
+      // Files that import the barrel for slotOfWeek only, not confirmReport.
+      files[`src/users/u${n}.ts`] =
+        `import { slotOfWeek } from '../shared'\nexport const u${n} = () => slotOfWeek(${n})\n`;
+    }
+    const repo = makeRepo('clash', files),
+      id = (await indexRepository(deps(), repo.dir, 'clash'), repoId('clash')),
+      db = dbModule.getDb(),
+      { searchCode } = require('../src/code-index/source-retrieval'),
+      { getAffectedGraph } = require('../src/code-analysis/propagation-impl'),
+      { getSymbolImportance } = require('../src/code-analysis/coupling-impl'),
+      calleeFile = (name, caller = 'confirm') =>
+        dbModule.sqlJson(
+          `SELECT t.file_path, cc.confidence FROM code_calls cc
+           JOIN code_symbols c ON c.id = cc.caller_symbol_id JOIN code_symbols t ON t.id = cc.callee_symbol_id
+           WHERE cc.repo_id = ? AND cc.callee_name = ? AND c.name = ?`,
+          [id, name, caller],
+        ),
+      rel = (p) => path.relative(repo.dir, p).replace(/\\/g, '/'),
+      important = getSymbolImportance(db, id, { scope: 'src/shared', top: 50 }).nodes,
+      reach = getAffectedGraph(db, id, { symbol: 'confirmReport', file: 'src/shared/report.ts' }),
+      capped = getAffectedGraph(db, id, { symbol: 'slotOfWeek', file: 'src/shared/time.ts', top: 2 });
+
+    // The import names the symbol, so a same-named method or function elsewhere does not win.
+    expect(calleeFile('confirmReport').map((r) => [rel(r.file_path), r.confidence >= 0.9])).toEqual([
+      ['src/shared/report.ts', true],
+    ]);
+    expect(calleeFile('slotOfWeek').map((r) => rel(r.file_path))).toEqual(['src/shared/time.ts']);
+    // A call through a receiver is not a call to the imported name: `api.confirmReport` is the client's method.
+    expect(calleeFile('confirmReport', 'remote').map((r) => rel(r.file_path))).toEqual(['src/client.ts']);
+
+    // Every matching line of a function, not only the first.
+    expect(searchCode('capacity', 'clash', null, 5).results.find((r) => r.match === 'body')).toMatchObject({
+      symbol: 'lots',
+      line: 7,
+      match_count: 2,
+      match_lines: [expect.objectContaining({ line: 7 }), expect.objectContaining({ line: 8 })],
+    });
+
+    // `scope` narrows search, repo-relative or absolute; importance takes a relative scope too.
+    expect(searchCode('slotOfWeek', 'clash', null, 20, 'src/users').results.map((r) => rel(r.file))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^src\/users\//)]),
+    );
+    for (const scope of ['src/users', path.join(repo.dir, 'src', 'users')]) {
+      expect(
+        searchCode('slotOfWeek', 'clash', null, 20, scope).results.every((r) => rel(r.file).startsWith('src/users/')),
+      ).toBe(true);
+    }
+    expect(important.length).toBeGreaterThan(0);
+    expect(important.every((n) => rel(n.file_path).startsWith('src/shared/'))).toBe(true);
+
+    // A symbol behind a barrel reaches the files that import it, not every importer of the barrel.
+    expect(reach.affected_files.map((f) => rel(f.path))).toContain('src/app.ts');
+    expect(reach.affected_files.filter((f) => rel(f.path).startsWith('src/users/')).map((f) => rel(f.path))).toEqual(
+      [],
+    );
+    // The list is capped by reachability, with totals and a note.
+    expect(capped.affected_files).toHaveLength(2);
+    expect(capped.affected_files_total).toBeGreaterThan(2);
+    expect(capped.note).toMatch(/^Showing the 2 strongest of \d+ affected files/);
+  });
 });

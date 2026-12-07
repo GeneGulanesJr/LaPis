@@ -16,7 +16,26 @@ const { _requireNativeDb } = require('./shared-deps'),
   },
   DISTANCE_DECAY = 0.85,
   DEFAULT_MIN_REACHABILITY = 0.1,
-  DEFAULT_MAX_DEPTH = 5;
+  DEFAULT_MAX_DEPTH = 5,
+  // A shared module can reach most of a repo; the list is cut to the strongest entries, with totals.
+  DEFAULT_TOP = 50;
+
+// Whether the scope resolver links other files' imports to symbols in this file (JS/TS today). Without that data the
+// Seed file's importers are followed whole, as before.
+function bindingsReach(db, fileId) {
+  try {
+    return Boolean(
+      db
+        .prepare(
+          `SELECT 1 FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
+           JOIN code_symbols s ON s.id = sr.resolved_symbol_id WHERE s.file_id = ? AND b.file_id != ? LIMIT 1`,
+        )
+        .get(fileId, fileId),
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Unified weighted BFS across all edge types.
@@ -30,6 +49,7 @@ function getAffectedGraph(db, repoId, opts = {}) {
       file,
       minReachability = DEFAULT_MIN_REACHABILITY,
       maxDepth = DEFAULT_MAX_DEPTH,
+      top = DEFAULT_TOP,
     } = !guard ? opts : undefined,
     seedSymbolIds = [];
   if (guard) {
@@ -83,17 +103,27 @@ function getAffectedGraph(db, repoId, opts = {}) {
       stmtFilePath = (() => {
         // SymbolId → { name, file, reachability, via }
 
+        // For a symbol seed, the seed file's importers are only the files that import that symbol: a barrel or
+        // Shared module is imported by most of a repo for other names.
+        const onlySymbol = seedSymbolIds.length > 0 && bindingsReach(db, seedFileId) ? seedSymbolIds[0] : null;
         if (seedSymbolIds.length > 0) {
           const key = `sym:${seedSymbolIds[0]}`;
           visited.set(key, { reachability: 1.0, depth: 0, signals: [] });
-          queue.push({ type: 'symbol', id: seedSymbolIds[0], fileId: seedFileId, reachability: 1.0, depth: 0 });
+          queue.push({
+            type: 'symbol',
+            id: seedSymbolIds[0],
+            fileId: seedFileId,
+            reachability: 1.0,
+            depth: 0,
+            onlySymbol,
+          });
         }
         if (seedFileId) {
           const key = `file:${seedFileId}`;
           if (!visited.has(key)) {
             visited.set(key, { reachability: 1.0, depth: 0, signals: [] });
           }
-          queue.push({ type: 'file', id: seedFileId, reachability: 1.0, depth: 0 });
+          queue.push({ type: 'file', id: seedFileId, reachability: 1.0, depth: 0, onlySymbol });
         }
 
         return db.prepare('SELECT path FROM code_files WHERE id = ?');
@@ -146,16 +176,25 @@ function getAffectedGraph(db, repoId, opts = {}) {
           } catch {}
         }
 
-        // 2. code_imports: who imports this file?
+        // 2. code_imports: who imports this file (or, for a symbol seed's file, that symbol)?
         if (fileId) {
           try {
-            const importers = db
-              .prepare(
-                `SELECT ci.source_file_id, cf.path
+            const importers = current.onlySymbol
+              ? db
+                  .prepare(
+                    `SELECT DISTINCT b.file_id AS source_file_id, cf.path
+               FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
+               JOIN code_files cf ON cf.id = b.file_id
+               WHERE sr.resolved_symbol_id = ? AND b.file_id != ?`,
+                  )
+                  .all(current.onlySymbol, fileId)
+              : db
+                  .prepare(
+                    `SELECT ci.source_file_id, cf.path
              FROM code_imports ci JOIN code_files cf ON cf.id = ci.source_file_id
              WHERE ci.target_file_id = ?`,
-              )
-              .all(fileId);
+                  )
+                  .all(fileId);
 
             for (const imp of importers) {
               const score = EDGE_DECAY.import * DISTANCE_DECAY ** (current.depth + 1),
@@ -190,7 +229,9 @@ function getAffectedGraph(db, repoId, opts = {}) {
                   .all(current.id, repoId),
               );
             }
-            if (fileId) {
+            // File-level relations of a symbol seed's file are about its other symbols (a barrel's re-export of the
+            // Whole module); the symbol's own relations were read above.
+            if (fileId && !current.onlySymbol) {
               rels.push(
                 ...db
                   .prepare(
@@ -282,13 +323,19 @@ function getAffectedGraph(db, repoId, opts = {}) {
 
     {
       const sortedFiles = [...affectedFiles.values()].sort((a, b) => b.reachability - a.reachability),
-        sortedSymbols = [...affectedSymbols.values()].sort((a, b) => b.reachability - a.reachability);
+        sortedSymbols = [...affectedSymbols.values()].sort((a, b) => b.reachability - a.reachability),
+        cut = sortedFiles.length > top || sortedSymbols.length > top;
 
       return {
         symbol: seedSymbolName,
         seed_file: seedFilePath,
-        affected_files: sortedFiles,
-        affected_symbols: sortedSymbols,
+        affected_files: sortedFiles.slice(0, top),
+        affected_symbols: sortedSymbols.slice(0, top),
+        affected_files_total: sortedFiles.length,
+        affected_symbols_total: sortedSymbols.length,
+        ...(cut && {
+          note: `Showing the ${top} strongest of ${sortedFiles.length} affected files and ${sortedSymbols.length} symbols, by reachability; pass top: ${Math.max(sortedFiles.length, sortedSymbols.length)} for all.`,
+        }),
       };
     }
   }

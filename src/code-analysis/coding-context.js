@@ -541,7 +541,8 @@ function compactProvenance(result) {
 }
 
 function countAffectedFiles(result) {
-  return normalizedAffectedFiles(result).length;
+  // The affected graph lists only its strongest entries; its total counts every file.
+  return result?.affected_files_total ?? normalizedAffectedFiles(result).length;
 }
 
 function normalizedAffectedFiles(result) {

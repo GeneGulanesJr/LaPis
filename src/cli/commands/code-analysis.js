@@ -113,6 +113,7 @@ function register(commands, deps) {
           symbol: args.symbol,
           file: args.file || null,
           depth: _depth(args.depth, 3),
+          top: args.top ? parseInt(args.top, 10) : undefined,
         }),
       dispatchDeps,
     );

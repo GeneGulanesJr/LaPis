@@ -97,13 +97,16 @@ function searchCode(args) {
   const query = args.query;
   if (!query) {
     const { jsonErrNoExit } = require('../db');
-    return jsonErrNoExit('Usage: search-code --query <text> [--repo NAME] [--kind TYPE] [--max-results N]');
+    return jsonErrNoExit(
+      'Usage: search-code --query <text> [--repo NAME] [--kind TYPE] [--max-results N] [--scope DIR]',
+    );
   }
   return codeSearchService.searchCode(
     query,
     args.repo || null,
     args.kind || null,
     parseInt(args['max-results'] || '20', 10),
+    args.scope || null,
   );
 }
 
