@@ -1,7 +1,7 @@
 // Src/code-analysis/coupling-impl.js
 // PageRank computation, coupling metrics, symbol importance, extraction candidates.
 
-const { _requireNativeDb, PAGERANK, COUPLING } = require('./shared-deps'),
+const { _requireNativeDb, PAGERANK, COUPLING, path } = require('./shared-deps'),
   // ══════════════════════════════════════════════════════════
   // PAGERANK CACHE
   // ══════════════════════════════════════════════════════════
@@ -137,16 +137,14 @@ function getSymbolImportance(db, repoId, opts = {}) {
     return pr;
   }
 
-  // Apply scope filter if provided
+  // Apply scope filter if provided: a folder, repo-relative (`apps/web`) or absolute. Indexed paths are absolute,
+  // So a relative scope is resolved against the repo root first.
   let entries = [...ranks.entries()];
   if (scope) {
-    entries = entries.filter(([id]) => {
-      const sym = symbolMap.get(id);
-      if (sym) {
-        return sym.file_path.startsWith(scope);
-      }
-      return false;
-    });
+    const root = db.prepare('SELECT path FROM code_repos WHERE id = ?').get(repoId)?.path || '',
+      // Path.resolve drops trailing separators.
+      prefix = `${path.resolve(root, String(scope))}${path.sep}`;
+    entries = entries.filter(([id]) => symbolMap.get(id)?.file_path.startsWith(prefix));
   }
 
   // Sort by rank and return top N

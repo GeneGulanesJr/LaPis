@@ -19,8 +19,13 @@ function formatCodeResult(mode: string, result: any): string {
             symbol = r.symbol ?? r.symbol_name ?? r.qualified_name ?? r.name ?? '?',
             line = r.line ?? r.start_line ?? '?',
             signature = r.signature ? ` — ${String(r.signature).slice(0, 90)}` : '',
-            snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ').slice(0, 140)}` : '';
-          return `  ${i + 1}. ${symbol} (${file}:${line})${signature}${snippet}`;
+            snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ').slice(0, 140)}` : '',
+            // Further lines of a body match, each with its line number.
+            more = (r.match_lines || [])
+              .slice(1)
+              .map((m: any) => `\n    :${m.line} ${String(m.text).replace(/\s+/g, ' ').slice(0, 120)}`)
+              .join('');
+          return `  ${i + 1}. ${symbol} (${file}:${line})${signature}${snippet}${more}`;
         })
         .join('\n')}${result.note ? `\n${result.note}` : ''}`;
     }
@@ -40,7 +45,7 @@ function formatCodeResult(mode: string, result: any): string {
         const aSyms = result.affected_symbols || [],
           lines: string[] = [
             `**Blast radius of ${result.symbol ?? result.seed_file ?? '?'}** (${result.seed_file ?? '?'})`,
-            `Affected files: ${aFiles.length} (by reachability)`,
+            `Affected files: ${result.affected_files_total ?? aFiles.length} (by reachability)`,
           ];
         for (const f of aFiles.slice(0, 15)) {
           const score = (f.reachability ?? 0).toFixed(2),
@@ -54,6 +59,9 @@ function formatCodeResult(mode: string, result: any): string {
             const score = (s.reachability ?? 0).toFixed(2);
             lines.push(`  [${score}] ${s.name ?? '?'} (${s.file ?? '?'})`);
           }
+        }
+        if (result.note) {
+          lines.push('', result.note);
         }
         return lines.join('\n');
       }

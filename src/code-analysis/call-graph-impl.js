@@ -286,13 +286,16 @@ function buildCallGraph(db, repoId, opts = {}) {
           // Primary: scope-aware lookup (in-memory index; same precedence as
           // The former per-callee SQL: scope_depth DESC, then confidence DESC,
           // First candidate whose [line_start, line_end] contains the caller line)
-          const byName = scopeIndex.get(callerSym.file_id);
+          // Only a bare call names a binding: `obj.get()` is not a call to a `get` declared or imported in the file.
+          const byName = receiver ? null : scopeIndex.get(callerSym.file_id);
           if (byName) {
             const candidates = byName.get(calleeName);
             if (candidates) {
               const line = callerSym.start_line;
               for (const candidate of candidates) {
-                if (candidate.line_start <= line && candidate.line_end >= line) {
+                // A module-level binding (an import, a top-level declaration) is stored with its own line range,
+                // But it is visible on every line of the file. Inner bindings come first, so they still win.
+                if (candidate.scope_depth === 0 || (candidate.line_start <= line && candidate.line_end >= line)) {
                   _rr.calleeSymbolId = candidate.resolved_symbol_id;
                   _rr.confidence = candidate.confidence;
                   return;

@@ -182,17 +182,19 @@ function bodyTerms(query) {
   };
 }
 
-function bodyMatches(query, repoName, kind) {
+function bodyMatches(query, repoName, kind, scope = null) {
   const { needles } = bodyTerms(query),
     containerKinds = new Set(['function', 'method', 'test', 'class']),
-    hits = new Map();
+    hits = new Map(),
+    params = [repoName, ...needles.map(likePattern)],
+    where = `r.name = ? AND (${needles.map(() => "f.content LIKE ? ESCAPE '\\'").join(' OR ')})${scopeFilter(scope, params, 'f.path')}`;
   if (needles.length === 0) {
     return [];
   }
   for (const file of sqlJson(
     `SELECT f.id, f.content, r.name AS repo FROM code_files f JOIN code_repos r ON r.id = f.repo_id
-     WHERE r.name = ? AND (${needles.map(() => "f.content LIKE ? ESCAPE '\\'").join(' OR ')}) LIMIT 300`,
-    [repoName, ...needles.map(likePattern)],
+     WHERE ${where} LIMIT 300`,
+    params,
   )) {
     const symbols = sqlJson(
       `SELECT id, file_path, name, kind, start_line, end_line, signature, qualified_name, language, summary
@@ -210,25 +212,32 @@ function bodyMatches(query, repoName, kind) {
           .sort((a, b) => a.end_line - a.start_line - (b.end_line - b.start_line)),
         sym = holding.find((s) => containerKinds.has(s.kind)) || holding[0];
       if (sym && !hits.has(sym.id)) {
-        hits.set(sym.id, { sym, line, text: text.trim().slice(0, 200), repo: file.repo, count: 0 });
+        hits.set(sym.id, { sym, lines: [], repo: file.repo, count: 0 });
       }
       if (sym) {
-        hits.get(sym.id).count++;
+        const hit = hits.get(sym.id);
+        hit.count++;
+        // Shortcut: keeps the first 20 matching lines of a symbol; raise it if agents need more from one function.
+        if (hit.lines.length < 20) {
+          hit.lines.push({ line, text: text.trim().slice(0, 200) });
+        }
       }
     });
   }
-  return byUse(hits).map(({ sym, line, text, repo }) => ({
+  return byUse(hits).map(({ sym, lines, repo, count }) => ({
     id: sym.id,
     score: null,
     repo,
     file: sym.file_path,
     symbol: sym.name,
     kind: sym.kind,
-    line,
+    line: lines[0].line,
     symbol_line: sym.start_line,
     end_line: sym.end_line,
     signature: sym.signature,
-    snippet: text,
+    snippet: lines[0].text,
+    // Every matching line in the symbol, so a second use in the same function is not guessed.
+    ...(count > 1 && { match_lines: lines, match_count: count }),
     qualified_name: sym.qualified_name,
     language: sym.language,
     summary: sym.summary || '',
@@ -238,9 +247,9 @@ function bodyMatches(query, repoName, kind) {
 
 // FTS results first, then up to half the slots for symbols matched only in their body. When body matches are cut,
 // The response says how many and what `top` lists them all, so a short list is not mistaken for every reader.
-function withBodyMatches(response, query, repoName, kind, maxResults) {
+function withBodyMatches(response, query, repoName, kind, maxResults, scope) {
   // Scanning every repo's files takes ~0.2s, so only a search scoped to one repo reads bodies.
-  const bodyAll = repoName ? bodyMatches(query, repoName, kind) : [],
+  const bodyAll = repoName ? bodyMatches(query, repoName, kind, scope) : [],
     // Each identifier is part of the query, so every matching line holds at least one of them.
     { names } = bodyTerms(query),
     take = Math.min(bodyAll.length, Math.max(Math.floor(maxResults / 2), maxResults - response.results.length)),
@@ -280,7 +289,22 @@ function kindFilter(kind, params) {
   return ' AND s.kind = ?';
 }
 
-function searchCodeLike(query, repoName, kind, maxResults) {
+// `scope` narrows search to one folder, repo-relative (`apps/web`) or absolute.
+function scopeFilter(scope, params, column = 's.file_path') {
+  const raw = scope ? String(scope).replace(/\\/g, '/') : '',
+    // Split, not a trailing-slash regex: that is quadratic on a long run of '/' in caller input.
+    dir = raw
+      .split('/')
+      .filter((part) => part && part !== '.')
+      .join('/');
+  if (!dir) {
+    return '';
+  }
+  params.push(`/${dir}/`);
+  return path.isAbsolute(raw) ? ` AND instr(${column}, ?) = 1` : ` AND instr(${column}, r.path || ?) = 1`;
+}
+
+function searchCodeLike(query, repoName, kind, maxResults, scope = null) {
   const likeQuery = likePattern(query);
   let sql = `
     SELECT
@@ -299,7 +323,7 @@ function searchCodeLike(query, repoName, kind, maxResults) {
     sql += ' AND r.name = ?';
     params.push(repoName);
   }
-  sql += kindFilter(kind, params);
+  sql += kindFilter(kind, params) + scopeFilter(scope, params);
 
   sql += ' LIMIT ?';
   params.push(maxResults);
@@ -311,23 +335,24 @@ function searchCodeLike(query, repoName, kind, maxResults) {
     repoName,
     kind,
     maxResults,
+    scope,
   );
 }
 
-function searchCode(query, repoName, kind, maxResults) {
+function searchCode(query, repoName, kind, maxResults, scope = null) {
   ensureDb();
 
   try {
     ensureCodeFts();
   } catch {
-    return searchCodeLike(query, repoName, kind, maxResults);
+    return searchCodeLike(query, repoName, kind, maxResults, scope);
   }
 
   const ftsQuery = tokenize(query)
     .map((term) => `${term}*`)
     .join(' OR ');
   if (!ftsQuery) {
-    return searchCodeLike(query, repoName, kind, maxResults);
+    return searchCodeLike(query, repoName, kind, maxResults, scope);
   }
 
   let sql = `
@@ -348,7 +373,7 @@ function searchCode(query, repoName, kind, maxResults) {
     sql += ' AND r.name = ?';
     params.push(repoName);
   }
-  sql += kindFilter(kind, params);
+  sql += kindFilter(kind, params) + scopeFilter(scope, params);
 
   sql += ' ORDER BY bm25(code_symbols_fts) LIMIT ?';
   params.push(Math.max(maxResults * 4, maxResults));
@@ -357,7 +382,7 @@ function searchCode(query, repoName, kind, maxResults) {
   try {
     rows = sqlJson(sql, params);
   } catch {
-    return searchCodeLike(query, repoName, kind, maxResults);
+    return searchCodeLike(query, repoName, kind, maxResults, scope);
   }
   const { scores, max } = centralityBySymbol(rows.map((row) => row.id));
   const reranked = rows
@@ -377,6 +402,7 @@ function searchCode(query, repoName, kind, maxResults) {
     repoName,
     kind,
     maxResults,
+    scope,
   );
 }
 
