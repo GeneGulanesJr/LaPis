@@ -170,7 +170,7 @@ function byUse(hits) {
 // Symbols whose body holds the query text, one entry per symbol at its first matching line, most-used first.
 // The FTS columns hold only a symbol's first lines, so a column named in SQL deep inside a handler is found only here.
 // A line matches the whole query, or an identifier the query names (`readers of full_reports` → full_reports).
-function bodyMatches(query, repoName, kind, limit) {
+function bodyMatches(query, repoName, kind) {
   const needles = [
       ...new Set(
         [
@@ -181,7 +181,7 @@ function bodyMatches(query, repoName, kind, limit) {
     ].filter((t) => t.length >= 3),
     containerKinds = new Set(['function', 'method', 'test', 'class']),
     hits = new Map();
-  if (needles.length === 0 || limit < 1) {
+  if (needles.length === 0) {
     return [];
   }
   for (const file of sqlJson(
@@ -212,38 +212,56 @@ function bodyMatches(query, repoName, kind, limit) {
       }
     });
   }
-  return byUse(hits)
-    .slice(0, limit)
-    .map(({ sym, line, text, repo }) => ({
-      id: sym.id,
-      score: null,
-      repo,
-      file: sym.file_path,
-      symbol: sym.name,
-      kind: sym.kind,
-      line,
-      symbol_line: sym.start_line,
-      end_line: sym.end_line,
-      signature: sym.signature,
-      snippet: text,
-      qualified_name: sym.qualified_name,
-      language: sym.language,
-      summary: sym.summary || '',
-      match: 'body',
-    }));
+  return byUse(hits).map(({ sym, line, text, repo }) => ({
+    id: sym.id,
+    score: null,
+    repo,
+    file: sym.file_path,
+    symbol: sym.name,
+    kind: sym.kind,
+    line,
+    symbol_line: sym.start_line,
+    end_line: sym.end_line,
+    signature: sym.signature,
+    snippet: text,
+    qualified_name: sym.qualified_name,
+    language: sym.language,
+    summary: sym.summary || '',
+    match: 'body',
+  }));
 }
 
-// FTS results first, then up to half the slots for symbols matched only in their body.
+// FTS results first, then up to half the slots for symbols matched only in their body. When body matches are cut,
+// The response says how many and what `top` lists them all, so a short list is not mistaken for every reader.
 function withBodyMatches(response, query, repoName, kind, maxResults) {
-  const seen = new Set(response.results.map((r) => r.id)),
-    // Scanning every repo's files takes ~0.2s, so only a search scoped to one repo reads bodies.
-    body = repoName ? bodyMatches(query, repoName, kind, maxResults).filter((r) => !seen.has(r.id)) : [],
-    take = Math.min(body.length, Math.max(Math.floor(maxResults / 2), maxResults - response.results.length)),
-    results = [...response.results.slice(0, maxResults - take), ...body.slice(0, take)].map((r, i) => {
+  // Scanning every repo's files takes ~0.2s, so only a search scoped to one repo reads bodies.
+  const bodyAll = repoName ? bodyMatches(query, repoName, kind) : [],
+    take = Math.min(bodyAll.length, Math.max(Math.floor(maxResults / 2), maxResults - response.results.length)),
+    ftsShown = response.results.slice(0, maxResults - take),
+    shownIds = new Set(ftsShown.map((r) => r.id)),
+    // A symbol already listed by FTS is not listed twice; the slots it frees go back to FTS.
+    body = bodyAll.filter((r) => !shownIds.has(r.id)),
+    bodyShown = body.slice(0, take),
+    bodyIds = new Set(bodyShown.map((r) => r.id)),
+    fill = response.results
+      .slice(maxResults - take)
+      .filter((r) => !bodyIds.has(r.id))
+      .slice(0, maxResults - ftsShown.length - bodyShown.length),
+    results = [...ftsShown, ...fill, ...bodyShown].map((r, i) => {
       const { id: _id, ...rest } = r;
       return { ...rest, rank: i + 1 };
-    });
-  return { ...response, results, total: results.length };
+    }),
+    more = body.length - bodyShown.length;
+  return more > 0
+    ? {
+        ...response,
+        results,
+        total: results.length,
+        body_matches_more: more,
+        // Body matches get at most half the slots, so listing all of them takes twice their count.
+        note: `${more} more symbol${more === 1 ? '' : 's'} hold "${query}" in their body; search again with top: ${Math.max(maxResults + more, 2 * bodyAll.length)} to list every one.`,
+      }
+    : { ...response, results, total: results.length };
 }
 
 // Test blocks are named with sentences that outrank real code, so ranked search lists them only when asked for.

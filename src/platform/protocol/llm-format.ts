@@ -22,7 +22,7 @@ function formatCodeResult(mode: string, result: any): string {
             snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ').slice(0, 140)}` : '';
           return `  ${i + 1}. ${symbol} (${file}:${line})${signature}${snippet}`;
         })
-        .join('\n')}`;
+        .join('\n')}${result.note ? `\n${result.note}` : ''}`;
     }
     case 'callers':
     case 'callees': {

@@ -251,6 +251,9 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
           '    INSERT INTO parking_lots (id, full_reports)',
           '    VALUES ($1, $2)`, [id, name, a, b, c])',
           '}',
+          'export function prune(db) {',
+          '  return db.query(`delete from parking_lots where full_reports > 9`)',
+          '}',
           '',
         ].join('\n'),
         'src/parking.test.ts':
@@ -288,6 +291,12 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
       expect.objectContaining({ match: 'body', symbol: 'upsertLot' }),
     );
     expect(searchCode('full_reports', null, null, 5).results.some((r) => r.match === 'body')).toBe(false);
+    // Body matches that do not fit are counted, with the top that lists them all.
+    expect(searchCode('full_reports', 'gaps', null, 1)).toMatchObject({
+      body_matches_more: expect.any(Number),
+      note: expect.stringMatching(/hold "full_reports" in their body; search again with top: \d+/),
+    });
+    expect(searchCode('full_reports', 'gaps', null, 5).note).toBeUndefined();
     // Ranked results leave test blocks out; a literal body hit may still point into one.
     expect(
       searchCode('reports status', 'gaps', null, 5)
