@@ -179,15 +179,27 @@ function getAffectedGraph(db, repoId, opts = {}) {
         // 2. code_imports: who imports this file (or, for a symbol seed's file, that symbol)?
         if (fileId) {
           try {
+            // A symbol seed's importers: files whose bindings resolve to it (through barrels too), and importers of its
+            // File the resolver cannot rule out: no binding to the file (a destructured require) or one not pinned to a
+            // Symbol (`const m = require('./x')`, a name it could not resolve). A barrel's re-export is not a use.
             const importers = current.onlySymbol
               ? db
                   .prepare(
-                    `SELECT DISTINCT b.file_id AS source_file_id, cf.path
+                    `SELECT b.file_id AS source_file_id, cf.path
                FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
                JOIN code_files cf ON cf.id = b.file_id
-               WHERE sr.resolved_symbol_id = ? AND b.file_id != ?`,
+               WHERE sr.resolved_symbol_id = ? AND b.file_id != ?
+               UNION
+               SELECT ci.source_file_id, cf.path
+               FROM code_imports ci JOIN code_files cf ON cf.id = ci.source_file_id
+               WHERE ci.target_file_id = ? AND ci.source_file_id != ? AND ci.import_type != 're-export' AND (
+                 NOT EXISTS (SELECT 1 FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
+                             WHERE b.file_id = ci.source_file_id AND sr.resolved_file_id = ?)
+                 OR EXISTS (SELECT 1 FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
+                            WHERE b.file_id = ci.source_file_id AND sr.resolved_file_id = ?
+                              AND sr.resolved_symbol_id IS NULL AND b.kind != 're_export'))`,
                   )
-                  .all(current.onlySymbol, fileId)
+                  .all(current.onlySymbol, fileId, fileId, fileId, fileId, fileId)
               : db
                   .prepare(
                     `SELECT ci.source_file_id, cf.path
