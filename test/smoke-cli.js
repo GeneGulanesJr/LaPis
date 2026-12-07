@@ -117,6 +117,7 @@ const helpOutput = (() => {
     'dream',
     'auto-recover',
     'recover-orphans',
+    'prune-orphan-rows',
     'trust-recovery',
     'list-projects',
     'list-workspaces',
@@ -521,6 +522,11 @@ smokeTestWithDb('auto-recover', path.join(TMP_DIR, 'smoke-ar.db'), (env) => {
 
 smokeTestWithDb('recover-orphans', path.join(TMP_DIR, 'smoke-ro.db'), (env) => {
   run(`${CLI} recover-orphans`, { env });
+});
+
+smokeTestWithDb('prune-orphan-rows', path.join(TMP_DIR, 'smoke-por.db'), (e) => {
+  run(`${CLI} prune-orphan-rows`, { env: e });
+  run(`${CLI} prune-orphan-rows --yes`, { env: e });
 });
 
 smokeTestWithDb('trust-recovery', path.join(TMP_DIR, 'smoke-tr.db'), (env) => {
