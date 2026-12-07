@@ -419,4 +419,44 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(capped.affected_files_total).toBeGreaterThan(2);
     expect(capped.note).toMatch(/^Showing the 2 strongest of \d+ affected files/);
   });
+
+  it('a call on a runtime global or a Node core module does not resolve by name to a repo symbol', async () => {
+    const repo = makeRepo('builtins', {
+        'src/staging.js': [
+          'export function keys(o) {\n  return o\n}',
+          'export function join(a) {\n  return a\n}',
+          'export class Client {\n  send(m) {\n    return m\n  }\n}\n',
+        ].join('\n'),
+        'src/use.js': [
+          "import { keys, Client } from './staging'",
+          "import path from 'node:path'",
+          'export function listKeys(x) {\n  return Object.keys(x)\n}',
+          "export function joined(a) {\n  return path.join(a, 'b')\n}",
+          'export function direct(x) {\n  return keys(x)\n}',
+          "export function local() {\n  const c = new Client()\n  return c.send('m')\n}\n",
+        ].join('\n'),
+        // A global's name taken by an import or a declaration in the file is not the global.
+        'src/obj.js': 'export default class Object {\n  static keys(x) {\n    return x\n  }\n}\n',
+        'src/shadow.js': "import Object from './obj'\nexport function shadowed(x) {\n  return Object.keys(x)\n}\n",
+        'src/own.js':
+          'export const JSON = {\n  parse: (s) => s,\n}\nexport function own(s) {\n  return JSON.parse(s)\n}\n',
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'builtins'), repoId('builtins')),
+      callee = (name, caller) =>
+        dbModule
+          .sqlJson(
+            `SELECT t.file_path FROM code_calls cc
+             JOIN code_symbols c ON c.id = cc.caller_symbol_id LEFT JOIN code_symbols t ON t.id = cc.callee_symbol_id
+             WHERE cc.repo_id = ? AND cc.callee_name = ? AND c.name = ?`,
+            [id, name, caller],
+          )
+          .map((r) => r.file_path && path.relative(repo.dir, r.file_path).replace(/\\/g, '/'));
+
+    expect(callee('keys', 'listKeys')).toEqual([null]); // `keys` is imported by name, but this is Object.keys
+    expect(callee('join', 'joined')).toEqual([null]);
+    expect(callee('keys', 'direct')).toEqual(['src/staging.js']);
+    expect(callee('send', 'local')).toEqual(['src/staging.js']); // An unbound local receiver still resolves
+    expect(callee('keys', 'shadowed')).toEqual(['src/obj.js']);
+    expect(callee('parse', 'own')).toEqual(['src/own.js']);
+  });
 });
