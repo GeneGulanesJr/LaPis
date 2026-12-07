@@ -1375,6 +1375,7 @@ class MemoryError extends Error {
       jsonErrNoExit,
       parseArgs,
       MemoryError,
+      assertNotLiveDbUnderTest,
     };
     function getDb() {
       if (!_db) {
@@ -1629,9 +1630,28 @@ class MemoryError extends Error {
         throw e;
       }
     }
+    // Tests get a throwaway LAPIS_HOME (test/setup-lapis-home.js). A vitest run that skipped it fails here instead of
+    // Writing to the user's real memory DB. os.userInfo() reads the account, not HOME, which tests may point elsewhere.
+    function assertNotLiveDbUnderTest(dbPath, env = process.env) {
+      if (!env.VITEST) {
+        return;
+      }
+      let home;
+      try {
+        home = os.userInfo().homedir;
+      } catch {
+        home = os.homedir();
+      }
+      if (path.resolve(dbPath) === path.join(home, '.pi', 'memory', 'memory.db')) {
+        throw new Error(
+          `Refusing to open the real memory DB (${dbPath}) under vitest: LAPIS_HOME is not a throwaway dir. Run the tests through vitest.config.mjs, whose setup file sets one.`,
+        );
+      }
+    }
     function ensureDb() {
       const dbPath = getDbPath(),
         dir = path.dirname(dbPath);
+      assertNotLiveDbUnderTest(dbPath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
