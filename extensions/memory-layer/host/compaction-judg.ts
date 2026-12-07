@@ -14,7 +14,7 @@
 // `docs/DECISION_DRIVEN_COMPACTION.md`.
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import type { FileOperations } from '@earendil-works/pi-coding-agent';
+import type { CompactionDetails } from '@earendil-works/pi-coding-agent';
 
 /** Per-message verdict. Mirrors the score levels described in the docs. */
 export type KeepVerdict = 0 | 1 | 2 | 3;
@@ -36,8 +36,8 @@ export interface DecideKeepInput {
   totalMessages: number;
   /** Previous compaction summary, if any. */
   previousSummary?: string;
-  /** File operations extracted from messagesToSummarize (cumulative). */
-  fileOps: FileOperations;
+  /** Files read only and files modified in messagesToSummarize (cumulative), as Pi's compaction lists them. */
+  fileOps: CompactionDetails;
   /** Total context tokens before this compaction. */
   tokensBefore: number;
   /** Model id used for compaction summarization. */

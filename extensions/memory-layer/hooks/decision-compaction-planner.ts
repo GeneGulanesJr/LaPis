@@ -29,6 +29,7 @@ import {
   type KeepVerdict,
 } from '../host/compaction-judg';
 import { ensureBuiltinJudgStrategies } from '../host/strategies/builtin-judg-strategies';
+import { NoopCompactionJudg } from '../host/strategies/noop-compaction-judg';
 import { decisionEnv } from '../host/decision-client';
 
 // ----- settings + env resolution ---------------------------------------------
@@ -92,7 +93,8 @@ export function createDecisionCompactionPlanner(): PlannerHooks {
         const judg = await resolveStrategy(settings);
         if (judg.name === 'noop') return undefined; // safety: never override when noop
 
-        const verdicts = await judgeAll(judg, event);
+        const fileOps = toFileLists(event.preparation.fileOps),
+          verdicts = await judgeAll(judg, event, fileOps);
         const honored = enforceCutPointRules(verdicts, event.preparation.messagesToSummarize);
 
         // Build the custom summary. We assemble it from the kept messages
@@ -103,7 +105,7 @@ export function createDecisionCompactionPlanner(): PlannerHooks {
           previousSummary: event.preparation.previousSummary,
           allMessages: event.preparation.messagesToSummarize,
           verdicts: honored,
-          fileOps: event.preparation.fileOps,
+          fileOps,
         });
 
         return {
@@ -156,7 +158,23 @@ async function resolveStrategy(settings: PlannerSettings): Promise<CompactionJud
   return new NoopCompactionJudg();
 }
 
-async function judgeAll(judg: CompactionJudg, event: any): Promise<DecideKeepResult[]> {
+// Pi passes file operations as Sets ({ read, written, edited }); the summary and the judges take file lists.
+// Same rule as Pi's computeFileLists, which its package does not export. Lists pass through unchanged.
+export function toFileLists(fileOps: any): CompactionDetails {
+  if (!fileOps) {
+    return { readFiles: [], modifiedFiles: [] };
+  }
+  if (Array.isArray(fileOps.readFiles)) {
+    return fileOps;
+  }
+  const modified = new Set<string>([...(fileOps.edited ?? []), ...(fileOps.written ?? [])]);
+  return {
+    readFiles: [...(fileOps.read ?? [])].filter((f: string) => !modified.has(f)).sort(),
+    modifiedFiles: [...modified].sort(),
+  };
+}
+
+async function judgeAll(judg: CompactionJudg, event: any, fileOps: CompactionDetails): Promise<DecideKeepResult[]> {
   const messages: AgentMessage[] = event.preparation.messagesToSummarize ?? [];
   const total = messages.length;
   if (total === 0) return [];
@@ -172,7 +190,7 @@ async function judgeAll(judg: CompactionJudg, event: any): Promise<DecideKeepRes
             messageIndex,
             totalMessages: total,
             previousSummary: event.preparation.previousSummary,
-            fileOps: event.preparation.fileOps,
+            fileOps,
             tokensBefore: event.preparation.tokensBefore,
             model: event.preparation.settings?.model ?? 'unknown',
           },

@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { mem } from '../host/memory-client';
-import { createDashboardComponent } from './dashboard-tui';
+import { type DashboardData, createDashboardComponent } from './dashboard-tui';
 
 export function registerDashboardCommand(pi: ExtensionAPI) {
   pi.registerCommand('dashboard', {
     description: 'Memory health dashboard',
     handler: async (_args, ctx) => {
-      const data = await mem('dashboard', {});
+      const data = (await mem('dashboard', {})) as DashboardData | null;
       if (!data || !data.overview) {
         ctx.ui.notify('Failed to load dashboard data', 'error');
         return;
@@ -32,7 +32,7 @@ export function registerDashboardCommand(pi: ExtensionAPI) {
           }
         }
       }
-      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => createDashboardComponent(data, theme, tui, done));
+      await ctx.ui.custom((tui, theme, _keybindings, done) => createDashboardComponent(data, theme, tui, done));
     },
   });
 }

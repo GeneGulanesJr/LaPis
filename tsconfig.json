@@ -17,7 +17,9 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
-      "@earendil-works/pi-coding-agent": ["types/pi-coding-agent.d.ts"]
+      "@earendil-works/pi-coding-agent": ["types/pi-coding-agent.d.ts"],
+      "@earendil-works/pi-agent-core": ["types/pi-coding-agent.d.ts"],
+      "@earendil-works/pi-tui": ["types/pi-coding-agent.d.ts"]
     },
     "ignoreDeprecations": "6.0"
   },
