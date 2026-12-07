@@ -132,7 +132,7 @@ const { execFileSync } = require('child_process'),
             })();
           for (const sym of allSymbols) {
             // Skip test symbols themselves
-            if (testFileIds.has(sym.file_id)) {
+            if (sym.kind === 'test' || testFileIds.has(sym.file_id)) {
               // oxlint-disable-next-line no-continue
               continue;
             }

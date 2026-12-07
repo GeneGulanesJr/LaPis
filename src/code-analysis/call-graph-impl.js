@@ -1,7 +1,7 @@
 // Call graph extraction, callee resolution, and call hierarchy queries.
 
 const { codeParser, _requireNativeDb, CALL_GRAPH, _SKIP_CALLEE_NAMES } = require('./shared-deps'),
-  { extractImportBindings } = require('./import-graph-impl');
+  { extractImportBindings, narrowToFile } = require('./import-graph-impl');
 
 // One-pass in-memory index of resolved scope bindings, keyed
 // File_id -> name -> candidates sorted by scope_depth DESC, confidence DESC.
@@ -526,7 +526,14 @@ function buildCallGraph(db, repoId, opts = {}) {
 
 function getCallHierarchy(db, repoId, opts) {
   const guard = _requireNativeDb(db),
-    { symbol, symbolId: wantedId, direction = 'callers', depth = 3, minConfidence = 0.0 } = !guard ? opts : undefined;
+    {
+      symbol,
+      symbolId: wantedId,
+      file,
+      direction = 'callers',
+      depth = 3,
+      minConfidence = 0.0,
+    } = !guard ? opts : undefined;
   if (guard) {
     return guard;
   }
@@ -536,15 +543,20 @@ function getCallHierarchy(db, repoId, opts) {
 
   {
     // An explicit symbolId (e.g. coding-context --file) pins one of several same-named symbols.
-    const symRow = wantedId
-        ? db.prepare('SELECT id, name, file_path FROM code_symbols WHERE repo_id = ? AND id = ?').all(repoId, wantedId)
-        : db
-            .prepare('SELECT id, name, file_path FROM code_symbols WHERE repo_id = ? AND name = ? ORDER BY file_path')
-            .all(repoId, symbol),
+    const symRow = narrowToFile(
+        wantedId
+          ? db
+              .prepare('SELECT id, name, file_path FROM code_symbols WHERE repo_id = ? AND id = ?')
+              .all(repoId, wantedId)
+          : db
+              .prepare('SELECT id, name, file_path FROM code_symbols WHERE repo_id = ? AND name = ? ORDER BY file_path')
+              .all(repoId, symbol),
+        file,
+      ),
       symbolId = !(symRow.length === 0) ? symRow[0].id : undefined,
       ambiguous = !(symRow.length === 0) ? symRow.length > 1 : undefined;
     if (symRow.length === 0) {
-      return { error: `Symbol "${symbol}" not found` };
+      return { error: `Symbol "${symbol}" not found${file ? ` in ${file}` : ''}` };
     }
 
     // If multiple matches, prefer the first one (already ordered by file_path)

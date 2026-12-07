@@ -1841,6 +1841,33 @@ try {
                         });
                       }
                     }
+                  } else if (parent && parent.type === 'pair') {
+                    // An object-literal property holding a function (`publish: (id) => call(…)`) is a method.
+                    const keyNode = parent.childForFieldName('key'),
+                      name =
+                        keyNode && ['property_identifier', 'string', 'number'].includes(keyNode.type)
+                          ? keyNode.text.replace(/^['"]|['"]$/g, '')
+                          : null,
+                      key = name ? `${name}:method:${parent.startIndex}` : null;
+                    if (name && !seen.has(key)) {
+                      seen.add(key);
+                      const parentName = _getParentClassName(node) || _getContextName(node);
+                      symbols.push({
+                        name,
+                        kind: 'method',
+                        language: languageName,
+                        file: filePath,
+                        signature: _getSignature(parent, sourceStr),
+                        qualified_name: parentName ? `${parentName}.${name}` : name,
+                        start_line: _getLineNumber(parent),
+                        end_line: _getEndLineNumber(parent),
+                        start_byte: parent.startIndex,
+                        end_byte: parent.endIndex,
+                        docstring: _getDocstring(parent),
+                        body_preview: _getBodyPreview(node, sourceStr),
+                        parent_name: parentName,
+                      });
+                    }
                   }
                 } else if (node.type === 'variable_declarator') {
                   let name = null,
@@ -1925,7 +1952,38 @@ try {
 
                 // Dynamic import() — call_expression with import callee node
                 if (node.type === 'call_expression') {
-                  const callee = node.child(0);
+                  const callee = node.child(0),
+                    testFn =
+                      callee?.type === 'member_expression' ? callee.childForFieldName('object')?.text : callee?.text;
+                  // A test block (`it('title', () => …)`, `test.only(…)`) is a symbol, so calls inside it have a
+                  // Caller. The name holds a space, so it never matches a callee name.
+                  if (testFn === 'it' || testFn === 'test') {
+                    const args = node.childForFieldName('arguments')?.namedChildren || [],
+                      title =
+                        args[0] && ['string', 'template_string'].includes(args[0].type)
+                          ? args[0].text.slice(1, -1).trim()
+                          : '',
+                      name = `${testFn} ${title.length > 80 ? `${title.slice(0, 77)}...` : title}`,
+                      key = `${name}:test:${node.startIndex}`;
+                    if (title && args.some((a) => _VARIABLE_FUNCTION_NODES.has(a.type)) && !seen.has(key)) {
+                      seen.add(key);
+                      symbols.push({
+                        name,
+                        kind: 'test',
+                        language: languageName,
+                        file: filePath,
+                        signature: _getSignature(node, sourceStr),
+                        qualified_name: name,
+                        start_line: _getLineNumber(node),
+                        end_line: _getEndLineNumber(node),
+                        start_byte: node.startIndex,
+                        end_byte: node.endIndex,
+                        docstring: '',
+                        body_preview: '',
+                        parent_name: '',
+                      });
+                    }
+                  }
                   if (callee && callee.type === 'import') {
                     // Walk arguments node to find the module path string
                     const argsNode = node.childForFieldName('arguments');

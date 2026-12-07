@@ -175,7 +175,8 @@ function getDeadCode(db, repoId, opts) {
               signals.push('re_exported');
             }
 
-            if (!includeTests && isTestFile(sym.file_path, repoRoot)) {
+            // A test block is run by the test runner, never called.
+            if (sym.kind === 'test' || (!includeTests && isTestFile(sym.file_path, repoRoot))) {
               // oxlint-disable-next-line no-continue
               continue;
             }

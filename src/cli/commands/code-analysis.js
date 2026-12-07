@@ -94,6 +94,7 @@ function register(commands, deps) {
       (r) =>
         codeAnalysis.getCallHierarchy(getDb(), r.id, {
           symbol: args.symbol,
+          file: args.file || null,
           direction: args.direction || 'callers',
           depth: _depth(args.depth, 3),
         }),
@@ -107,7 +108,12 @@ function register(commands, deps) {
     return _dispatch(
       'blast-radius',
       args.repo,
-      (r) => codeAnalysis.getBlastRadius(getDb(), r.id, { symbol: args.symbol, depth: _depth(args.depth, 3) }),
+      (r) =>
+        codeAnalysis.getBlastRadius(getDb(), r.id, {
+          symbol: args.symbol,
+          file: args.file || null,
+          depth: _depth(args.depth, 3),
+        }),
       dispatchDeps,
     );
   };
