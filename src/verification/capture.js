@@ -2,7 +2,8 @@
 // command (tsc, ESLint, Vitest, Jest, pytest). Each recognised result is
 // stored as a run tied to HEAD plus the worktree snapshot. Never throws.
 
-const path = require('path'),
+const fs = require('fs'),
+  path = require('path'),
   crypto = require('crypto'),
   { git, repoRoot } = require('./git'),
   { parseCheckOutput, isCheckCommand } = require('./checkers'),
@@ -13,11 +14,25 @@ const MAX_OUTPUT = 256 * 1024;
 
 // Printed path (absolute, or relative to the command's cwd) → repo-relative, or null outside the repo.
 // Backslashes count as separators everywhere: Windows tools print them (ESLint, pytest progress lines).
+// A path with symlinks resolved; for a path that no longer exists, its nearest existing ancestor is resolved.
+function realPath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    const dir = path.dirname(p);
+    return dir === p ? p : path.join(realPath(dir), path.basename(p));
+  }
+}
+
 function toRepoPath(root, cwd, printed) {
   const p = printed.replace(/\\/g, '/'),
     abs = path.isAbsolute(p) ? p : path.resolve(cwd, p),
-    rel = path.relative(root, abs).replace(/\\/g, '/');
-  return rel && !rel.startsWith('../') && rel !== '..' && !path.isAbsolute(rel) ? rel : null;
+    inside = (r, a) => {
+      const rel = path.relative(r, a).replace(/\\/g, '/');
+      return rel && !rel.startsWith('../') && rel !== '..' && !path.isAbsolute(rel) ? rel : null;
+    };
+  // Git prints the root with symlinks resolved (macOS /var → /private/var); tools print the path they were given.
+  return inside(root, abs) ?? inside(realPath(root), realPath(abs));
 }
 
 function captureCheckOutput(deps, { cwd, command, output }) {

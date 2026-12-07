@@ -6,7 +6,7 @@
 //   - unchecked edits: files the agent edited after the checker's last run.
 // Nothing blocks when the agent edited no files. Hosts cap repeated blocks.
 
-const path = require('path');
+const { toRepoPath } = require('./capture');
 
 // Which edited files each checker covers.
 const COVERS = {
@@ -58,13 +58,7 @@ function gateBaseline(state) {
 }
 
 function relEdited(root, editedFiles) {
-  return [
-    ...new Set(
-      (editedFiles || [])
-        .map((f) => path.relative(root, path.resolve(root, f)).replace(/\\/g, '/'))
-        .filter((f) => f && !f.startsWith('../')),
-    ),
-  ];
+  return [...new Set((editedFiles || []).map((f) => toRepoPath(root, root, f)).filter(Boolean))];
 }
 
 /**

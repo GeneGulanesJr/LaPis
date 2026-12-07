@@ -1,7 +1,39 @@
 // Call graph extraction, callee resolution, and call hierarchy queries.
 
-const { codeParser, _requireNativeDb, CALL_GRAPH, _SKIP_CALLEE_NAMES } = require('./shared-deps'),
-  { extractImportBindings, narrowToFile } = require('./import-graph-impl');
+const { builtinModules } = require('module'),
+  { codeParser, _requireNativeDb, CALL_GRAPH, _SKIP_CALLEE_NAMES } = require('./shared-deps'),
+  { extractImportBindings, narrowToFile } = require('./import-graph-impl'),
+  // Receivers whose calls never land in repo code, unless the file imports or declares the name itself.
+  // Shortcut: a fixed list; other unbound receivers (`arr.map()`) still resolve by name, as a local instance
+  // (`const c = new Client(); c.send()`) must. Upgrade when the index records a receiver's type.
+  GLOBAL_RECEIVERS = new Set([
+    'Object',
+    'Array',
+    'JSON',
+    'Math',
+    'Promise',
+    'console',
+    'Reflect',
+    'Number',
+    'String',
+    'Boolean',
+    'Symbol',
+    'BigInt',
+    'Date',
+    'RegExp',
+    'Error',
+    'Map',
+    'Set',
+    'WeakMap',
+    'WeakSet',
+    'Intl',
+    'Atomics',
+    'globalThis',
+    'process',
+    'Buffer',
+  ]),
+  NODE_BUILTINS = new Set(builtinModules),
+  RECEIVER_CHAIN = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
 
 // One-pass in-memory index of resolved scope bindings, keyed
 // File_id -> name -> candidates sorted by scope_depth DESC, confidence DESC.
@@ -160,6 +192,18 @@ function buildCallGraph(db, repoId, opts = {}) {
 
           const bindings = getFileBindings(callerSym.file_id, fileContent),
             bindingMatch = bindings.find((b) => b.localName === calleeName && !b.isReExport);
+          // `Object.keys()`, `path.join()`: no repo symbol is the callee, whatever shares its name.
+          if (receiver && RECEIVER_CHAIN.test(receiver)) {
+            const root = receiver.split('.')[0],
+              rootBinding = bindings.find((b) => b.localName === root && !b.isReExport);
+            if (
+              rootBinding
+                ? rootBinding.modulePath.startsWith('node:') || NODE_BUILTINS.has(rootBinding.modulePath)
+                : GLOBAL_RECEIVERS.has(root) && !getFileSymbol(callerSym.file_id, root)
+            ) {
+              return;
+            }
+          }
           if (bindingMatch) {
             const originalName = bindingMatch.originalName;
             if (bindingMatch.target_file_id) {
