@@ -178,6 +178,28 @@ describe('capture, staleness, rendering and the gate', () => {
     expect(toRepoPath(dir, dir, '../outside.js')).toBeNull();
   });
 
+  it('maps paths printed under a symlinked repo path to the real root git reports (macOS /var → /private/var)', () => {
+    const { toRepoPath } = require('../src/verification/capture'),
+      root = fs.realpathSync(dir), // What `git rev-parse --show-toplevel` prints
+      link = `${dir}-link`;
+    fs.symlinkSync(dir, link, 'junction'); // A junction needs no admin rights on Windows; ignored elsewhere
+    try {
+      expect(toRepoPath(root, link, path.join(link, 'src/lint.js'))).toBe('src/lint.js');
+      expect(toRepoPath(root, path.join(link, 'src'), 'lint.js')).toBe('src/lint.js');
+      expect(toRepoPath(root, link, path.join(link, 'src/gone/deleted.js'))).toBe('src/gone/deleted.js');
+      expect(toRepoPath(link, link, path.join(root, 'src/lint.js'))).toBe('src/lint.js');
+      expect(toRepoPath(root, link, path.join(link, '../outside.js'))).toBeNull();
+      captureCheckOutput(dbModule, { cwd: link, command: 'npx eslint src', output: fixture('eslint', link) });
+      expect(run('eslint').units.map((u) => u.file)).toEqual(['src/lint.js']);
+      write('src/lint.js', '// edited by the agent\n');
+      expect(evaluateGate(state(), gateBaseline(state()), [path.join(link, 'src/lint.js')]).reason).toMatch(
+        /Re-run eslint: you edited src\/lint\.js/,
+      );
+    } finally {
+      fs.unlinkSync(link);
+    }
+  });
+
   it('ignores non-check commands and output without a result', () => {
     expect(captureCheckOutput(dbModule, { cwd: dir, command: 'ls', output: 'x' }).captured).toEqual([]);
     expect(
