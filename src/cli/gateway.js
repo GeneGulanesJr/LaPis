@@ -109,6 +109,7 @@ const ROUTER_PATHS = {
     'create-workspace': 'maintenance',
     'archive-workspace': 'maintenance',
     'cleanup-sessions': 'maintenance',
+    'prune-orphan-rows': 'maintenance',
     init: 'maintenance',
     compact: 'maintenance',
     dream: 'maintenance',
