@@ -420,6 +420,35 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(capped.note).toMatch(/^Showing the 2 strongest of \d+ affected files/);
   });
 
+  it('blast radius of a symbol keeps importers that reach it through a namespace or module object', async () => {
+    const repo = makeRepo('nsimport', {
+        'src/lib.js': 'export function seed(x) {\n  return x\n}\nexport function other() {\n  return 1\n}\n',
+        'src/named.js': "import { seed } from './lib'\nexport const a = () => seed(1)\n",
+        'src/ns-call.js': "import * as lib from './lib'\nexport const b = () => lib.seed(2)\n",
+        'src/ns-value.js': "import * as lib from './lib'\nexport const handlers = [lib.seed]\n",
+        'src/req-call.js':
+          "const lib = require('./lib')\nfunction c() {\n  return lib.seed(3)\n}\nmodule.exports = { c }\n",
+        'src/req-value.js': "const lib = require('./lib')\nmodule.exports = { run: lib.seed }\n",
+        'src/req-destructure.js': "const { seed } = require('./lib')\nmodule.exports = { run: seed }\n",
+        'src/unrelated.js': "import { other } from './lib'\nexport const d = () => other()\n",
+        'src/unrelated-require.js': "const { other } = require('./lib')\nmodule.exports = { o: other }\n",
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'nsimport'), repoId('nsimport')),
+      { getAffectedGraph } = require('../src/code-analysis/propagation-impl'),
+      affected = getAffectedGraph(dbModule.getDb(), id, { symbol: 'seed', file: 'src/lib.js' })
+        .affected_files.map((f) => path.relative(repo.dir, f.path).replace(/\\/g, '/'))
+        .sort();
+
+    expect(affected).toEqual([
+      'src/named.js',
+      'src/ns-call.js',
+      'src/ns-value.js',
+      'src/req-call.js',
+      'src/req-destructure.js',
+      'src/req-value.js',
+    ]);
+  });
+
   it('a call on a runtime global or a Node core module does not resolve by name to a repo symbol', async () => {
     const repo = makeRepo('builtins', {
         'src/staging.js': [
