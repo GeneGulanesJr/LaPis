@@ -291,12 +291,17 @@ function kindFilter(kind, params) {
 
 // `scope` narrows search to one folder, repo-relative (`apps/web`) or absolute.
 function scopeFilter(scope, params, column = 's.file_path') {
-  const dir = scope ? String(scope).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '') : '';
+  const raw = scope ? String(scope).replace(/\\/g, '/') : '',
+    // Split, not a trailing-slash regex: that is quadratic on a long run of '/' in caller input.
+    dir = raw
+      .split('/')
+      .filter((part) => part && part !== '.')
+      .join('/');
   if (!dir) {
     return '';
   }
-  params.push(path.isAbsolute(dir) ? `${dir}/` : `/${dir}/`);
-  return path.isAbsolute(dir) ? ` AND instr(${column}, ?) = 1` : ` AND instr(${column}, r.path || ?) = 1`;
+  params.push(`/${dir}/`);
+  return path.isAbsolute(raw) ? ` AND instr(${column}, ?) = 1` : ` AND instr(${column}, r.path || ?) = 1`;
 }
 
 function searchCodeLike(query, repoName, kind, maxResults, scope = null) {

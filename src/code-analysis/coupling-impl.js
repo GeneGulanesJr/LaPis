@@ -142,7 +142,8 @@ function getSymbolImportance(db, repoId, opts = {}) {
   let entries = [...ranks.entries()];
   if (scope) {
     const root = db.prepare('SELECT path FROM code_repos WHERE id = ?').get(repoId)?.path || '',
-      prefix = `${path.resolve(root, String(scope).replace(/[\\/]+$/, ''))}${path.sep}`;
+      // Path.resolve drops trailing separators.
+      prefix = `${path.resolve(root, String(scope))}${path.sep}`;
     entries = entries.filter(([id]) => symbolMap.get(id)?.file_path.startsWith(prefix));
   }
 

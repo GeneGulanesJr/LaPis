@@ -401,7 +401,7 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(searchCode('slotOfWeek', 'clash', null, 20, 'src/users').results.map((r) => rel(r.file))).toEqual(
       expect.arrayContaining([expect.stringMatching(/^src\/users\//)]),
     );
-    for (const scope of ['src/users', path.join(repo.dir, 'src', 'users')]) {
+    for (const scope of ['src/users', './src/users/', path.join(repo.dir, 'src', 'users')]) {
       expect(
         searchCode('slotOfWeek', 'clash', null, 20, scope).results.every((r) => rel(r.file).startsWith('src/users/')),
       ).toBe(true);
