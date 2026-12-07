@@ -1,6 +1,6 @@
 import { Key, matchesKey, truncateToWidth } from '@earendil-works/pi-tui';
 
-interface DashboardData {
+export interface DashboardData {
   overview: {
     totalMemories: number;
     totalProjects: number;

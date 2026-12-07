@@ -88,7 +88,7 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
 
         {
           const validationError = validateDocParams(mode, params),
-            args = !validationError ? {} : undefined;
+            args: Record<string, string> = !validationError ? {} : undefined;
           if (validationError) {
             return toolTextResult(validationError, {}, true);
           }

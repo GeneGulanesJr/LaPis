@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 process.env.DECISION_DRY_RUN = '1';
 process.env.PI_COMPACTION_JUDG_ENABLED = '1';
@@ -7,6 +7,8 @@ process.env.PI_COMPACTION_JUDG = 'decision';
 import {
   readPlannerSettings,
   enforceCutPointRules,
+  createDecisionCompactionPlanner,
+  toFileLists,
 } from '../extensions/memory-layer/hooks/decision-compaction-planner.ts';
 import {
   registerCompactionJudg,
@@ -208,5 +210,41 @@ describe('enforceCutPointRules', () => {
 
   it('returns an empty array unchanged', () => {
     expect(enforceCutPointRules([], [])).toEqual([]);
+  });
+});
+
+describe('planner hook', () => {
+  // Registers the planner on a fake pi and runs one session_before_compact with PI_COMPACTION_JUDG=judgName.
+  async function runCompact(judgName, event, judg) {
+    if (judg) {
+      registerCompactionJudg(judgName, judg);
+    }
+    vi.stubEnv('PI_COMPACTION_JUDG', judgName);
+    const handlers = new Map();
+    createDecisionCompactionPlanner().register({ on: (name, handler) => handlers.set(name, handler) });
+    try {
+      return await handlers.get('session_before_compact')(event, {});
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it('leaves compaction to pi when no judge resolves, instead of throwing', async () => {
+    const event = { reason: 'manual', preparation: { tokensBefore: 500_000, messagesToSummarize: [userMsg] } };
+    await expect(runCompact('no-such-judg', event)).resolves.toBeUndefined();
+  });
+
+  it("takes Pi's file operations (Sets) and gives judges and the summary file lists", async () => {
+    const seen = [],
+      fileOps = { read: new Set(['b.ts', 'a.ts']), written: new Set(['c.ts']), edited: new Set(['a.ts']) },
+      event = { reason: 'manual', preparation: { tokensBefore: 500_000, messagesToSummarize: [userMsg], fileOps } },
+      result = await runCompact('lists', event, {
+        name: 'lists',
+        decideKeep: async (inp) => (seen.push(inp.fileOps), { verdict: 1, confidence: 1, reason: 'test' }),
+      });
+    expect(seen).toEqual([{ readFiles: ['b.ts'], modifiedFiles: ['a.ts', 'c.ts'] }]);
+    expect(result.compaction.summary).toContain('- read: b.ts');
+    expect(result.compaction.summary).toContain('- modified: a.ts, c.ts');
+    expect(toFileLists({ readFiles: ['x'], modifiedFiles: [] })).toEqual({ readFiles: ['x'], modifiedFiles: [] });
   });
 });
