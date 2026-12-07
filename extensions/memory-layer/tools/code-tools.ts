@@ -64,7 +64,7 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
       ),
       query: Type.Optional(Type.String({ description: 'Search query' })),
       task: Type.Optional(Type.String({ description: 'Agent task for preflight or agent-pack' })),
-      file: Type.Optional(Type.String({ description: 'File path' })),
+      file: Type.Optional(Type.String({ description: 'File path; also picks one of several same-named symbols' })),
       depth: Type.Optional(Type.Number({ description: 'Depth 1-5', default: 3 })),
       direction: Type.Optional(Type.String({ description: 'imports|importers|both', default: 'both' })),
       min_confidence: Type.Optional(Type.Number({ description: 'Min confidence', default: 0.5 })),

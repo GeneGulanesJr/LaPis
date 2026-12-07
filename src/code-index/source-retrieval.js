@@ -136,6 +136,7 @@ function centralityBySymbol(symbolIds) {
 
 function mapSearchRow(row, i) {
   return {
+    id: row.id,
     rank: i + 1,
     score: row.score,
     repo: row.repo,
@@ -153,9 +154,109 @@ function mapSearchRow(row, i) {
   };
 }
 
+// Escape the ESCAPE character itself first, then the LIKE wildcards.
+function likePattern(text) {
+  return `%${text.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}%`;
+}
+
+// Body hits with the most-used symbols first, then those with the most matching lines.
+function byUse(hits) {
+  const { scores } = centralityBySymbol([...hits.keys()]);
+  return [...hits.values()].sort(
+    (a, b) => (scores.get(b.sym.id) || 0) - (scores.get(a.sym.id) || 0) || b.count - a.count,
+  );
+}
+
+// Symbols whose body holds the query text, one entry per symbol at its first matching line, most-used first.
+// The FTS columns hold only a symbol's first lines, so a column named in SQL deep inside a handler is found only here.
+// A line matches the whole query, or an identifier the query names (`readers of full_reports` → full_reports).
+function bodyMatches(query, repoName, kind, limit) {
+  const needles = [
+      ...new Set(
+        [
+          query.trim(),
+          ...(query.match(/[\w$.]+/g) || []).filter((t) => t.length >= 4 && /[_.$]|[a-z][A-Z]/.test(t)),
+        ].map((t) => t.toLowerCase()),
+      ),
+    ].filter((t) => t.length >= 3),
+    containerKinds = new Set(['function', 'method', 'test', 'class']),
+    hits = new Map();
+  if (needles.length === 0 || limit < 1) {
+    return [];
+  }
+  for (const file of sqlJson(
+    `SELECT f.id, f.content, r.name AS repo FROM code_files f JOIN code_repos r ON r.id = f.repo_id
+     WHERE r.name = ? AND (${needles.map(() => "f.content LIKE ? ESCAPE '\\'").join(' OR ')}) LIMIT 300`,
+    [repoName, ...needles.map(likePattern)],
+  )) {
+    const symbols = sqlJson(
+      `SELECT id, file_path, name, kind, start_line, end_line, signature, qualified_name, language, summary
+       FROM code_symbols WHERE file_id = ?${kind ? ' AND kind = ?' : ''}`,
+      kind ? [file.id, kind] : [file.id],
+    );
+    file.content.split('\n').forEach((text, i) => {
+      if (!needles.some((n) => text.toLowerCase().includes(n))) {
+        return;
+      }
+      // The innermost function, method, test or class holding the line; else the innermost symbol of any kind.
+      const line = i + 1,
+        holding = symbols
+          .filter((s) => s.start_line <= line && line <= s.end_line)
+          .sort((a, b) => a.end_line - a.start_line - (b.end_line - b.start_line)),
+        sym = holding.find((s) => containerKinds.has(s.kind)) || holding[0];
+      if (sym && !hits.has(sym.id)) {
+        hits.set(sym.id, { sym, line, text: text.trim().slice(0, 200), repo: file.repo, count: 0 });
+      }
+      if (sym) {
+        hits.get(sym.id).count++;
+      }
+    });
+  }
+  return byUse(hits)
+    .slice(0, limit)
+    .map(({ sym, line, text, repo }) => ({
+      id: sym.id,
+      score: null,
+      repo,
+      file: sym.file_path,
+      symbol: sym.name,
+      kind: sym.kind,
+      line,
+      symbol_line: sym.start_line,
+      end_line: sym.end_line,
+      signature: sym.signature,
+      snippet: text,
+      qualified_name: sym.qualified_name,
+      language: sym.language,
+      summary: sym.summary || '',
+      match: 'body',
+    }));
+}
+
+// FTS results first, then up to half the slots for symbols matched only in their body.
+function withBodyMatches(response, query, repoName, kind, maxResults) {
+  const seen = new Set(response.results.map((r) => r.id)),
+    // Scanning every repo's files takes ~0.2s, so only a search scoped to one repo reads bodies.
+    body = repoName ? bodyMatches(query, repoName, kind, maxResults).filter((r) => !seen.has(r.id)) : [],
+    take = Math.min(body.length, Math.max(Math.floor(maxResults / 2), maxResults - response.results.length)),
+    results = [...response.results.slice(0, maxResults - take), ...body.slice(0, take)].map((r, i) => {
+      const { id: _id, ...rest } = r;
+      return { ...rest, rank: i + 1 };
+    });
+  return { ...response, results, total: results.length };
+}
+
+// Test blocks are named with sentences that outrank real code, so ranked search lists them only when asked for.
+function kindFilter(kind, params) {
+  if (!kind) {
+    return " AND s.kind != 'test'";
+  }
+  params.push(kind);
+  return ' AND s.kind = ?';
+}
+
 function searchCodeLike(query, repoName, kind, maxResults) {
-  // Escape the ESCAPE character itself first, then the LIKE wildcards.
-  const likeQuery = `%${query.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}%`;
+  const likeQuery = likePattern(query);
   let sql = `
     SELECT
       s.id, r.name AS repo, s.file_path AS file,
@@ -173,21 +274,19 @@ function searchCodeLike(query, repoName, kind, maxResults) {
     sql += ' AND r.name = ?';
     params.push(repoName);
   }
-  if (kind) {
-    sql += ' AND s.kind = ?';
-    params.push(kind);
-  }
+  sql += kindFilter(kind, params);
 
   sql += ' LIMIT ?';
   params.push(maxResults);
 
   const rows = sqlJson(sql, params);
-  return {
+  return withBodyMatches(
+    { query, results: rows.map(mapSearchRow), total: rows.length, strategy: 'like' },
     query,
-    results: rows.map(mapSearchRow),
-    total: rows.length,
-    strategy: 'like',
-  };
+    repoName,
+    kind,
+    maxResults,
+  );
 }
 
 function searchCode(query, repoName, kind, maxResults) {
@@ -224,10 +323,7 @@ function searchCode(query, repoName, kind, maxResults) {
     sql += ' AND r.name = ?';
     params.push(repoName);
   }
-  if (kind) {
-    sql += ' AND s.kind = ?';
-    params.push(kind);
-  }
+  sql += kindFilter(kind, params);
 
   sql += ' ORDER BY bm25(code_symbols_fts) LIMIT ?';
   params.push(Math.max(maxResults * 4, maxResults));
@@ -250,7 +346,13 @@ function searchCode(query, repoName, kind, maxResults) {
     .slice(0, maxResults);
 
   const results = reranked.map(mapSearchRow);
-  return { query, results, total: results.length, strategy: 'bm25-centrality' };
+  return withBodyMatches(
+    { query, results, total: results.length, strategy: 'bm25-centrality' },
+    query,
+    repoName,
+    kind,
+    maxResults,
+  );
 }
 
 function rankedContext(query, repoName, options = {}) {

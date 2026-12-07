@@ -34,6 +34,18 @@ function findFile(db, repoId, fileQuery) {
     .get(repoId, normalized, `%/${_likeEscape(normalized)}`);
 }
 
+// Same-named symbol rows narrowed to those in `file` (whole path or a suffix from a separator).
+function narrowToFile(rows, file) {
+  if (!file) {
+    return rows;
+  }
+  const want = String(file).replace(/\\/g, '/').replace(/^\.\//, '');
+  return rows.filter((r) => {
+    const p = String(r.file_path).replace(/\\/g, '/');
+    return p === want || p.endsWith(`/${want}`);
+  });
+}
+
 // ══════════════════════════════════════════════════════════
 // IMPORT GRAPH
 // ══════════════════════════════════════════════════════════
@@ -532,7 +544,7 @@ function getImportGraph(db, repoId, opts) {
 
 function getBlastRadius(db, repoId, opts) {
   const guard = _requireNativeDb(db),
-    { symbol, symbolId: wantedId, depth = 3, minConfidence = 0.7 } = !guard ? opts : undefined;
+    { symbol, symbolId: wantedId, file, depth = 3, minConfidence = 0.7 } = !guard ? opts : undefined;
   if (guard) {
     return guard;
   }
@@ -541,16 +553,19 @@ function getBlastRadius(db, repoId, opts) {
   }
 
   {
-    const symRow = db
-      .prepare(
-        `SELECT id, name, file_id, file_path FROM code_symbols WHERE repo_id = ? AND ${wantedId ? 'id' : 'name'} = ?`,
-      )
-      .all(repoId, wantedId || symbol);
+    const symRow = narrowToFile(
+      db
+        .prepare(
+          `SELECT id, name, file_id, file_path FROM code_symbols WHERE repo_id = ? AND ${wantedId ? 'id' : 'name'} = ?`,
+        )
+        .all(repoId, wantedId || symbol),
+      file,
+    );
     if (symRow.length === 0) {
-      return { error: `Symbol "${symbol}" not found` };
+      return { error: `Symbol "${symbol}" not found${file ? ` in ${file}` : ''}` };
     }
     if (symRow.length > 1) {
-      return { error: `Multiple symbols named "${symbol}"`, candidates: symRow };
+      return { error: `Multiple symbols named "${symbol}"; pass file to pick one`, candidates: symRow };
     }
 
     {
@@ -925,6 +940,7 @@ function winnow(db, repoId, opts = {}) {
 module.exports = {
   extractImportsFromSource,
   findFile,
+  narrowToFile,
   extractImportBindings,
   resolveImport,
   resolveImportTarget,

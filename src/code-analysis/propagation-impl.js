@@ -4,6 +4,7 @@
  * code_relations, and file_cochange with per-type decay scoring.
  */
 const { _requireNativeDb } = require('./shared-deps'),
+  { narrowToFile } = require('./import-graph-impl'),
   EDGE_DECAY = {
     call: 0.7,
     import: 0.5,
@@ -45,17 +46,20 @@ function getAffectedGraph(db, repoId, opts = {}) {
 
   if (symbol) {
     // An explicit symbolId (e.g. coding-context --file) pins one of several same-named symbols.
-    const symRows = db
-      .prepare(
-        `SELECT id, name, file_id, file_path FROM code_symbols WHERE repo_id = ? AND ${symbolId ? 'id' : 'name'} = ?`,
-      )
-      .all(repoId, symbolId || symbol);
+    const symRows = narrowToFile(
+      db
+        .prepare(
+          `SELECT id, name, file_id, file_path FROM code_symbols WHERE repo_id = ? AND ${symbolId ? 'id' : 'name'} = ?`,
+        )
+        .all(repoId, symbolId || symbol),
+      file,
+    );
 
     if (symRows.length === 0) {
-      return { error: `Symbol "${symbol}" not found` };
+      return { error: `Symbol "${symbol}" not found${file ? ` in ${file}` : ''}` };
     }
     if (symRows.length > 1) {
-      return { error: `Multiple symbols named "${symbol}"`, candidates: symRows };
+      return { error: `Multiple symbols named "${symbol}"; pass file to pick one`, candidates: symRows };
     }
 
     seedSymbolIds.push(symRows[0].id);

@@ -232,4 +232,79 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
       ]);
     }
   });
+
+  it('indexes object-literal methods and test blocks, searches bodies, and picks same-named symbols by file', async () => {
+    const repo = makeRepo('gaps', {
+        'src/api.ts':
+          "export function createApi(call) {\n  return {\n    publishAdvisory: (id) => call('POST', id),\n  }\n}\n",
+        'src/parking.ts': [
+          'export function reportStatusAt(lot) {',
+          '  return lot',
+          '}',
+          'export async function upsertLot(db, lot) {',
+          '  const id = lot.id',
+          '  const name = lot.name',
+          '  const a = 1',
+          '  const b = 2',
+          '  const c = 3',
+          '  await db.query(`',
+          '    INSERT INTO parking_lots (id, full_reports)',
+          '    VALUES ($1, $2)`, [id, name, a, b, c])',
+          '}',
+          '',
+        ].join('\n'),
+        'src/parking.test.ts':
+          "import { reportStatusAt } from './parking'\ndescribe('parking', () => {\n  it('reports status', () => {\n    reportStatusAt(1)\n  })\n})\n",
+        'src/roles.ts': 'export const NEEDS = { planner: 1 }\n',
+        'src/demo.ts': 'export const NEEDS = { planner: 2 }\n',
+      }),
+      id = (await indexRepository(deps(), repo.dir, 'gaps'), repoId('gaps')),
+      db = dbModule.getDb(),
+      { getBlastRadius } = require('../src/code-analysis/import-graph-impl'),
+      { getCallHierarchy } = require('../src/code-analysis/call-graph-impl'),
+      { getAffectedGraph } = require('../src/code-analysis/propagation-impl'),
+      { getDeadCode } = require('../src/code-analysis/dead-code-impl'),
+      { searchCode } = require('../src/code-index/source-retrieval'),
+      kindOf = (name) => dbModule.sqlJson('SELECT kind FROM code_symbols WHERE repo_id = ? AND name = ?', [id, name]);
+
+    expect(kindOf('publishAdvisory')).toEqual([{ kind: 'method' }]);
+    expect(kindOf('it reports status')).toEqual([{ kind: 'test' }]);
+
+    // A call inside an it() callback has the test block as its caller; a test block is never dead code.
+    expect(getCallHierarchy(db, id, { symbol: 'reportStatusAt' }).callers.map((c) => c.name)).toContain(
+      'it reports status',
+    );
+    expect(getDeadCode(db, id, { includeTests: true, minConfidence: 0 }).dead_symbols.map((d) => d.kind)).not.toContain(
+      'test',
+    );
+
+    // A column named deep inside a function body, past what the FTS columns hold.
+    expect(searchCode('full_reports', 'gaps', null, 5).results.find((r) => r.match === 'body')).toMatchObject({
+      symbol: 'upsertLot',
+      line: 11,
+      snippet: expect.stringContaining('INSERT INTO parking_lots'),
+    });
+    expect(searchCode('readers of the full_reports column', 'gaps', null, 5).results).toContainEqual(
+      expect.objectContaining({ match: 'body', symbol: 'upsertLot' }),
+    );
+    expect(searchCode('full_reports', null, null, 5).results.some((r) => r.match === 'body')).toBe(false);
+    // Ranked results leave test blocks out; a literal body hit may still point into one.
+    expect(
+      searchCode('reports status', 'gaps', null, 5)
+        .results.filter((r) => r.match !== 'body')
+        .map((r) => r.kind),
+    ).not.toContain('test');
+    expect(searchCode('reports status', 'gaps', 'test', 5).results.map((r) => r.symbol)).toContain('it reports status');
+
+    // `file` picks one of two same-named symbols; without it the strict analyses list both.
+    expect(getBlastRadius(db, id, { symbol: 'NEEDS' }).candidates).toHaveLength(2);
+    expect(getBlastRadius(db, id, { symbol: 'NEEDS', file: 'src/demo.ts' }).error).toBeUndefined();
+    expect(getAffectedGraph(db, id, { symbol: 'NEEDS' }).candidates).toHaveLength(2);
+    expect(getAffectedGraph(db, id, { symbol: 'NEEDS', file: 'demo.ts' }).error).toBeUndefined();
+    expect(getCallHierarchy(db, id, { symbol: 'NEEDS' }).disambiguated).toBe(true);
+    expect(getCallHierarchy(db, id, { symbol: 'NEEDS', file: 'src/demo.ts' }).disambiguated).toBeUndefined();
+    expect(getAffectedGraph(db, id, { symbol: 'NEEDS', file: 'nope.ts' }).error).toBe(
+      'Symbol "NEEDS" not found in nope.ts',
+    );
+  });
 });

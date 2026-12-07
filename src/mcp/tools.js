@@ -365,7 +365,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         symbol: { schema: opt(str('Symbol name')), optional: true },
         query: { schema: opt(str('Search query')), optional: true },
         task: { schema: opt(str('Agent task for preflight or agent-pack')), optional: true },
-        file: { schema: opt(str('File path')), optional: true },
+        file: { schema: opt(str('File path; also picks one of several same-named symbols')), optional: true },
         depth: { schema: opt(num('Depth 1-5')), optional: true },
         direction: { schema: opt(str('imports|importers|both')), optional: true },
         min_confidence: { schema: opt(num('Min confidence')), optional: true },
