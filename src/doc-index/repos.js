@@ -5,7 +5,7 @@ const fs = require('fs'),
   { parseMarkdownSections } = require('./markdown-parser'),
   { extractHtmlSections, extractHtmlLinks: parseHtmlLinks } = require('./html-parser'),
   { buildSectionHierarchy } = require('./sections'),
-  { extractLinks, resolveLinks } = require('./links'),
+  { extractLinks, isInternalLink, resolveLinks } = require('./links'),
   { extractGlossaryTerms } = require('./glossary'),
   { extractCodeBlocks } = require('./examples');
 
@@ -134,7 +134,7 @@ async function indexDocs(db, rootPath, repoName, ignoreGlob) {
 
         if (isHtml) {
           const rawHtmlSlice = content.slice(sec.byte_start, sec.byte_end);
-          for (const link of parseHtmlLinks(rawHtmlSlice)) {
+          for (const link of parseHtmlLinks(rawHtmlSlice).filter((l) => isInternalLink(l.href))) {
             insertLink.run(sectionDbId, link.href, null, link.text, 0);
             totalLinks++;
           }

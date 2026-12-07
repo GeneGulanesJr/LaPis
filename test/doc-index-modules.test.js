@@ -24,6 +24,60 @@ describe('doc-index focused modules', () => {
     ]);
   });
 
+  it("resolves links from the linking file's folder, keeps bare links, and breaks only missing targets", async () => {
+    const fs = require('fs'),
+      os = require('os'),
+      path = require('path'),
+      dbModule = require('../db'),
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-doclinks-')),
+      write = (rel, body) => {
+        fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+        fs.writeFileSync(path.join(root, rel), body);
+      };
+    write('CONTEXT.md', '# Root context\n\nTop.\n');
+    write(
+      'stages/a/CONTEXT.md',
+      '# A context\n\n[cards](cards/one.md) [up](../../CONTEXT.md) [b](../b/CONTEXT.md#b-context) [license](../../LICENSE) [gone](missing.md) [site](https://example.com)\n',
+    );
+    write('stages/a/cards/one.md', '# One\n\nBack to [stage](../CONTEXT.md).\n');
+    write('stages/b/CONTEXT.md', '# B context\n\nB.\n');
+    write(
+      'stages/b/page.html',
+      '<h1>Page</h1><p><a href="https://example.com">site</a> <a href="CONTEXT.md">ctx</a></p>',
+    );
+    write('LICENSE', 'MIT\n');
+    try {
+      dbModule.ensureDb();
+      await repos.indexDocs(dbModule.getDb(), root, 'doclinks');
+      const db = dbModule.getDb(),
+        repoId = db.prepare("SELECT id FROM doc_repos WHERE name = 'doclinks'").get().id,
+        rows = db
+          .prepare(
+            `SELECT dl.target_path, dl.is_broken, tf.path AS target_file
+             FROM doc_links dl JOIN doc_sections ds ON ds.id = dl.source_section_id
+             LEFT JOIN doc_sections ts ON ts.id = dl.target_section_id LEFT JOIN doc_files tf ON tf.id = ts.file_id
+             WHERE ds.repo_id = ?`,
+          )
+          .all(repoId);
+      expect(
+        Object.fromEntries(
+          rows.map((r) => [r.target_path, [r.is_broken, r.target_file && r.target_file.replace(/\\/g, '/')]]),
+        ),
+      ).toEqual({
+        'cards/one.md': [0, 'stages/a/cards/one.md'],
+        '../../CONTEXT.md': [0, 'CONTEXT.md'],
+        '../b/CONTEXT.md#b-context': [0, 'stages/b/CONTEXT.md'],
+        '../../LICENSE': [0, null],
+        'missing.md': [1, null],
+        '../CONTEXT.md': [0, 'stages/a/CONTEXT.md'],
+        'CONTEXT.md': [0, 'stages/b/CONTEXT.md'],
+      });
+      expect(links.getBrokenLinks(db, repoId).map((l) => l.target_path)).toEqual(['missing.md']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('extracts glossary terms from definition-style bold text', () => {
     expect(glossary.extractGlossaryTerms('**Index** — A searchable documentation corpus.')).toEqual([
       { term: 'index', definition: 'A searchable documentation corpus.' },

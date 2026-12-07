@@ -1,4 +1,7 @@
-const { slugify } = require('./markdown-parser');
+const fs = require('fs'),
+  path = require('path'),
+  { slugify } = require('./markdown-parser'),
+  posix = (p) => p.replace(/\\/g, '/');
 
 function extractLinks(content) {
   const stripped = content.replace(/```[\s\S]*?```/g, '').replace(/`[^`]+`/g, ''),
@@ -7,7 +10,11 @@ function extractLinks(content) {
   let match;
   while ((match = re.exec(stripped)) !== null) {
     const prefix = stripped.substring(Math.max(0, match.index - 1), match.index),
-      target = match[2];
+      // Drop an optional title (`./a.md "Title"`) and angle brackets (`<./a b.md>`).
+      target = match[2]
+        .trim()
+        .replace(/\s+(?:"[^"]*"|'[^']*')$/, '')
+        .replace(/^<(?<inner>.*)>$/, '$<inner>');
     if (prefix === '!') {
       // oxlint-disable-next-line no-continue
       continue;
@@ -34,14 +41,17 @@ function extractLinks(content) {
   return links;
 }
 
+// Internal: no URL scheme (http:, mailto:, tel:, …) and not protocol-relative (//host/…).
 function isInternalLink(href) {
-  if (!href) {
-    return false;
+  return Boolean(href) && !/^[a-z][a-z\d+.-]*:/i.test(href) && !href.startsWith('//');
+}
+
+function decode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
   }
-  if (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('mailto:')) {
-    return false;
-  }
-  return href.startsWith('/') || href.startsWith('./') || href.startsWith('../') || href.startsWith('#');
 }
 
 function resolveLinks(db, repoId) {
@@ -57,6 +67,7 @@ function resolveLinks(db, repoId) {
   `)
       .all(repoId),
     allSections = db.prepare('SELECT id, file_id, title FROM doc_sections WHERE repo_id = ?').all(repoId),
+    root = db.prepare('SELECT path FROM doc_repos WHERE id = ?').get(repoId)?.path,
     sectionsByFile = new Map(),
     sectionSlugCache = new Map();
   for (const s of allSections) {
@@ -68,15 +79,11 @@ function resolveLinks(db, repoId) {
   }
 
   {
-    const allDocFiles = db.prepare('SELECT id, path FROM doc_files WHERE repo_id = ?').all(repoId),
-      docFileByPath = new Map();
-    for (const f of allDocFiles) {
-      docFileByPath.set(f.path, f);
-      const short = f.path.split('/').pop();
-      if (short && !docFileByPath.has(short)) {
-        docFileByPath.set(short, f);
-      }
-    }
+    const allDocFiles = db
+        .prepare('SELECT id, path FROM doc_files WHERE repo_id = ?')
+        .all(repoId)
+        .map((f) => ({ ...f, path: posix(f.path) })),
+      docFileByPath = new Map(allDocFiles.map((f) => [f.path, f]));
 
     {
       const updateStmt = db.prepare('UPDATE doc_links SET target_section_id = ? WHERE id = ?'),
@@ -84,27 +91,37 @@ function resolveLinks(db, repoId) {
         firstSectionStmt = db.prepare('SELECT id FROM doc_sections WHERE file_id = ? LIMIT 1');
 
       for (const link of allLinks) {
-        let targetSectionId = null;
+        let targetSectionId = null,
+          // A link to a file that exists but is not an indexed doc (LICENSE, a script) is not broken.
+          existsOnDisk = false;
         const href = link.target_path;
 
         if (href.startsWith('#')) {
           targetSectionId = resolveAnchor(link.file_id, href.slice(1));
         } else {
           const [pathPartRaw, anchor] = href.split('#'),
-            pathPart = pathPartRaw.replace(/^\.\/|^\.\.\//, '');
-
-          let docFile = findFileByPath(pathPart);
-          if (!docFile && !pathPart.endsWith('.md') && !pathPart.endsWith('.mdx')) {
-            docFile = findFileByPath(`${pathPart}.md`);
-          }
+            pathPart = decode(pathPartRaw.split('?')[0]),
+            // `/x` is from the repo root; anything else is from the linking file's folder.
+            target = path.posix
+              .normalize(
+                pathPart.startsWith('/')
+                  ? pathPart.slice(1)
+                  : path.posix.join(path.posix.dirname(posix(link.file_path)), pathPart),
+              )
+              .replace(/\/$/, ''),
+            docFile = findDocFile(target, pathPart);
 
           if (docFile) {
             targetSectionId = anchor ? resolveAnchor(docFile.id, anchor) : firstSectionStmt.get(docFile.id)?.id || null;
+          } else {
+            existsOnDisk = Boolean(root && target && fs.existsSync(path.join(root, target)));
           }
         }
 
         if (targetSectionId) {
           updateStmt.run(targetSectionId, link.id);
+          resolved++;
+        } else if (existsOnDisk) {
           resolved++;
         } else {
           breakStmt.run(link.id);
@@ -113,16 +130,21 @@ function resolveLinks(db, repoId) {
       }
 
       return { resolved, broken };
-      function findFileByPath(pathPart) {
-        if (docFileByPath.has(pathPart)) {
-          return docFileByPath.get(pathPart);
+      // The doc at the resolved path (or that path + .md, or its folder's README/index); else the one doc whose
+      // Path ends with the link, so a link written from another root still resolves when it is unambiguous.
+      function findDocFile(target, pathPart) {
+        const exact = [target, `${target}.md`, `${target}/README.md`, `${target}/index.md`].find((p) =>
+            docFileByPath.has(p),
+          ),
+          tail = pathPart.replace(/^(?:\.{1,2}\/|\/)+/, '').replace(/\/$/, ''),
+          matches =
+            exact || !tail
+              ? []
+              : allDocFiles.filter((f) => [tail, `${tail}.md`].some((t) => f.path === t || f.path.endsWith(`/${t}`)));
+        if (exact) {
+          return docFileByPath.get(exact);
         }
-        for (const f of allDocFiles) {
-          if (f.path.endsWith(`/${pathPart}`) || f.path === pathPart) {
-            return f;
-          }
-        }
-        return null;
+        return matches.length === 1 ? matches[0] : null;
       }
       function resolveAnchor(fileId, anchor) {
         const slug = slugify(anchor),
