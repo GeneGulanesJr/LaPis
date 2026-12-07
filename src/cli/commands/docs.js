@@ -15,6 +15,7 @@ const path = require('path'),
     'index-docs': '--path P --name X [--ignore GLOB]',
     'doc-coverage': '--repo X [--doc-repo X]',
     'list-doc-repos': '',
+    'remove-doc-repo': '--repo X',
   };
 
 function _dispatchDoc(cmd, repoName, fn, deps) {
@@ -77,6 +78,17 @@ function register(commands, deps) {
     );
     return { repos: rows, total: rows.length };
   };
+  // Files, sections, links, terms, code blocks and FTS rows go with the repo (ON DELETE CASCADE + ds_fts_delete).
+  commands['remove-doc-repo'] = (args) =>
+    _dispatchDoc(
+      'remove-doc-repo',
+      args.repo,
+      (r) => {
+        getDb().prepare('DELETE FROM doc_repos WHERE id = ?').run(r.id);
+        return { success: true, repo: args.repo, removed: true };
+      },
+      dispatchDeps,
+    );
   commands['reindex-docs'] = async (args) =>
     _dispatchDoc(
       'reindex-docs',
