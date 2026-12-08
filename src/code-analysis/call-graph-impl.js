@@ -494,18 +494,25 @@ function buildCallGraph(db, repoId, opts = {}) {
          * Primary: look up in scope_resolution tables, prefer innermost scope.
          * Fallback: existing heuristic cascade for cases not covered by scope tables.
          */
-        // `push() { this.items.push(x) }` or `open() { Connection::open() }` calls some other push or open.
+        // `push() { this.items.push(x) }`, `const push = (d) => queue.push(d)` and `open() { Connection::open() }`
+        // Call some other push or open. Only a function reaches itself by a bare call: methods and object
+        // Properties are not lexical bindings. shortcut: drops `module.exports.f()` inside f, rare in practice.
         function resolveCallee(calleeName, callerSym, receiver, fileContent, callLine) {
           lookupCallee(calleeName, callerSym, receiver, fileContent, callLine);
           if (
             _rr.calleeSymbolId === callerSym.id &&
-            callerSym.parent_name &&
             !SELF_RECEIVERS.has(receiver) &&
-            receiver !== callerSym.parent_name &&
+            (receiver ? receiver !== callerSym.parent_name : callerSym.parent_name || callerSym.kind === 'method') &&
             EXPLICIT_SELF_FILE.test(fileById.get(callerSym.file_id)?.path || '')
           ) {
-            _rr.calleeSymbolId = null;
-            _rr.confidence = 0.5;
+            // `popupHTML: (code) => popupHTML(code)` calls the file's function popupHTML.
+            const other =
+              !receiver &&
+              (symbolsByFileAndName.get(callerSym.file_id)?.get(calleeName) || []).find(
+                (s) => s.id !== callerSym.id && !s.parent_name && s.kind !== 'method',
+              );
+            _rr.calleeSymbolId = other ? other.id : null;
+            _rr.confidence = other ? 0.9 : 0.5;
           }
         }
 
