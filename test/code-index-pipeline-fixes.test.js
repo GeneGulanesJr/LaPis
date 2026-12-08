@@ -579,7 +579,7 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(superCalls('emit')).toEqual(['Emitter -> null']); // Superclass outside the repo, not lib.js's emit()
   });
 
-  it('a method resolves to itself only through this, self or its class', async () => {
+  it('a symbol resolves to itself only through this, self, its class or a bare call in a function', async () => {
     const repo = makeRepo('selfcalls', {
         'src/util.js': 'export function close() {\n  return 0\n}\n',
         'src/store.js': [
@@ -592,6 +592,17 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
         ].join('\n'),
         'src/s3.py':
           'class S3:\n    def download_file(self, key):\n        return self._client.download_file(key)\n\n    def again(self, n):\n        return self.again(n - 1)\n',
+        'src/plain.js': [
+          'export const send = (d) => queue.send(d)',
+          'export function now(clock) {\n  return clock.now()\n}',
+          'export function visit(n) {\n  return n ? visit(n - 1) : 0\n}',
+          'export const api = {',
+          '  popupHTML: (code) => popupHTML(code),',
+          '  retry(n) {\n    return n ? this.retry(n - 1) : 0\n  },',
+          '}',
+          'function popupHTML(code) {\n  return code\n}\n',
+        ].join('\n'),
+        'src/args.py': 'def parse_args(p):\n    return p.parse_args()\n',
       }),
       id = (await indexRepository(deps(), repo.dir, 'selfcalls'), repoId('selfcalls')),
       // `file:Parent.name@confidence` for each call of `name` made by `caller`; null when unresolved.
@@ -615,5 +626,18 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     expect(callee('walk', 'walk')).toEqual(['store.js:Store.walk@0.95']); // Real recursion through `this`
     expect(callee('download_file', 'download_file')).toEqual([null]);
     expect(callee('again', 'again')).toEqual(['s3.py:S3.again@0.9']);
+    expect(callee('send', 'send')).toEqual([null]); // Some other object's send
+    expect(callee('now', 'now')).toEqual([null]);
+    expect(callee('parse_args', 'parse_args')).toEqual([null]);
+    expect(callee('visit', 'visit')).toEqual(['plain.js:visit@1']); // Real recursion
+    expect(callee('retry', 'retry')).toEqual(['plain.js:api.retry@0.95']); // Real recursion through `this`
+    // The property's bare call reaches the function popupHTML, not the property itself.
+    expect(
+      dbModule.sqlJson(
+        `SELECT t.kind FROM code_calls cc JOIN code_symbols c ON c.id = cc.caller_symbol_id
+         JOIN code_symbols t ON t.id = cc.callee_symbol_id WHERE cc.repo_id = ? AND c.name = 'popupHTML'`,
+        [id],
+      ),
+    ).toEqual([{ kind: 'function' }]);
   });
 });
