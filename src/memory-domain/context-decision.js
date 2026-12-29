@@ -35,6 +35,18 @@ function contextDecisionEnabled() {
 // never waits on (or is kept alive by) a slow provider.
 const PROMPT_FILTER_DEFAULTS = { threshold: 0.25, timeoutMs: 2000 };
 
+/**
+ * Whether the prompt context is judged at all: with `judgment.prompt_filter_only_over_budget`
+ * (default true) the judge runs only when the candidate block would not fit the
+ * injection budget anyway. Under the budget, dropping a candidate costs more
+ * than the extra memory costs, so the request is skipped. Set it to false to
+ * judge every prompt (the pre-budget behavior).
+ */
+function promptFilterOnlyOverBudget() {
+  const cfg = getConfig().judgment || {};
+  return cfg.prompt_filter_only_over_budget !== false;
+}
+
 function promptFilterSettings() {
   const cfg = getConfig().judgment || {};
   const threshold = Number(cfg.prompt_filter_threshold);
@@ -246,5 +258,6 @@ module.exports = {
   maybeContextDecisionSelection,
   judgePromptRelevance,
   promptFilterSettings,
+  promptFilterOnlyOverBudget,
   PROMPT_FILTER_DEFAULTS,
 };

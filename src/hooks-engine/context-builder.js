@@ -25,6 +25,7 @@ const CONTEXT_BUDGET_FLOOR = Object.freeze({
   max_injected_chars: 1800,
   token_budget: 500,
   prompt_inject_limit: 1,
+  navigation_inject_limit: 2, // the old navigation limit
   snippet_chars: 180,
   preflight: Object.freeze({ code: 3, memory: 2, docs: 1 }),
   search_max_rows: 50,
@@ -74,6 +75,10 @@ function getContextBudget(opts = {}) {
         c.prompt_inject_limit,
         positiveInt(defaults.prompt_inject_limit, CONTEXT.PROMPT_INJECT_LIMIT || 1),
       ),
+      navigation_inject_limit: positiveInt(
+        c.navigation_inject_limit,
+        positiveInt(defaults.navigation_inject_limit, CONTEXT.NAVIGATION_PROMPT_INJECT_LIMIT || 2),
+      ),
       snippet_chars: positiveInt(
         c.snippet_chars,
         positiveInt(defaults.snippet_chars, CONTEXT.PROMPT_MEMORY_SNIPPET_LENGTH || 180),
@@ -88,7 +93,9 @@ function getContextBudget(opts = {}) {
         positiveInt(defaults.search_max_rows, RESULT_LIMITS.SEARCH_MAX_ROWS || 50),
       ),
     },
-    window = positiveInt(opts.contextWindow, 0),
+    // Host-reported window wins; `context.window` (or LAPIS_CONTEXT_WINDOW) lets
+    // a host that cannot report one (Claude Code, Hermes, MCP hooks) declare it.
+    window = positiveInt(opts.contextWindow, 0) || positiveInt(c.window, 0),
     floor = CONTEXT_BUDGET_FLOOR,
     // A truncated content body is half a snippet, never below the old 100 chars.
     deriveTruncate = (snippetChars) => Math.max(CONTEXT.TRUNCATE_CONTENT_CHARS || 100, Math.round(snippetChars / 2));
@@ -111,6 +118,7 @@ function getContextBudget(opts = {}) {
     max_injected_chars: scaleInt(base.max_injected_chars, floor.max_injected_chars),
     token_budget: tokenBudget,
     prompt_inject_limit: scaleInt(base.prompt_inject_limit, floor.prompt_inject_limit),
+    navigation_inject_limit: scaleInt(base.navigation_inject_limit, floor.navigation_inject_limit),
     snippet_chars: snippetChars,
     preflight: {
       code: scaleInt(base.preflight.code, floor.preflight.code),
@@ -319,7 +327,10 @@ function buildContextBlock(bag) {
     const navigationPrompt = isNavigationPrompt(promptQuery),
       // Budget-driven: the old 1/2 slice hid almost every fetched memory, so a
       // larger contextLimit never changed what got rendered.
-      injectLimit = positiveInt(budget.prompt_inject_limit, CONTEXT.PROMPT_INJECT_LIMIT || 1);
+      injectLimit = positiveInt(
+        navigationPrompt ? budget.navigation_inject_limit : budget.prompt_inject_limit,
+        CONTEXT.PROMPT_INJECT_LIMIT || 1,
+      );
     lines.push('### Prompt-Matched Memory');
     for (const o of effectiveObservations.slice(0, injectLimit)) {
       // Only a code link gives trust a meaning; unlinked memories carry the default score, not a signal.

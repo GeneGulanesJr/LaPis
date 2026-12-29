@@ -85,6 +85,85 @@ describe('getContextBudget', () => {
   });
 });
 
+describe('navigation limit and explicit window override', () => {
+  test('navigation prompts get their own budget-scaled limit (8 default, 2 floor)', () => {
+    const flat = getContextBudget({ config: { context: DEFAULTS.context } }),
+      floor = getContextBudget({ config: { context: DEFAULTS.context }, contextWindow: 8000 });
+    expect(flat.prompt_inject_limit).toBe(5);
+    expect(flat.navigation_inject_limit).toBe(8);
+    // The old 2-vs-1 navigation ratio comes back at the small-window floor.
+    expect(floor.prompt_inject_limit).toBe(1);
+    expect(floor.navigation_inject_limit).toBe(2);
+  });
+
+  test('a navigation prompt renders more memories than a policy prompt', () => {
+    const obs = Array.from({ length: 9 }, (_, i) => ({
+        id: i + 1,
+        title: `Memory ${i + 1}`,
+        type: 'decision',
+        content: `**What**: thing ${i + 1}`,
+        scope: 'project',
+        trust_score: 0.8,
+      })),
+      render = (promptQuery) =>
+        buildContextBlock({
+          promptQuery,
+          currentProject: 'p',
+          projectDir: '/tmp/p',
+          cwdRepo: null,
+          isStale: false,
+          isNewProject: false,
+          effectiveObservations: obs,
+          personal: [],
+          effectiveStats: { total_memories: 9, total_personal: 0 },
+          topic: null,
+          budget: getContextBudget({ config: {} }),
+        }).join('\n'),
+      policy = render('what should the agent do'),
+      nav = render('where is the module path');
+    expect(policy).toContain('Memory 5');
+    expect(policy).not.toContain('Memory 6');
+    expect(nav).toContain('Memory 8');
+    expect(nav).not.toContain('Memory 9');
+  });
+
+  test('a host without a window API can declare one via context.window', () => {
+    // Claude Code / Hermes / MCP hooks have no model window in their payload.
+    const declared = getContextBudget({
+      config: { context: { ...DEFAULTS.context, window: 8000 } },
+    });
+    expect(declared.scaled).toBe(true);
+    expect(declared.window).toBe(8000);
+    expect(declared.token_budget).toBe(CONTEXT_BUDGET_FLOOR.token_budget);
+
+    // The host-reported window still wins over the declared one.
+    const reported = getContextBudget({
+      config: { context: { ...DEFAULTS.context, window: 8000 } },
+      contextWindow: 1_000_000,
+    });
+    expect(reported.token_budget).toBe(DEFAULTS.context.token_budget);
+  });
+
+  test('LAPIS_CONTEXT_WINDOW overrides the declared window', () => {
+    const prev = process.env.LAPIS_CONTEXT_WINDOW,
+      { resetConfigCache } = require('../config');
+    try {
+      process.env.LAPIS_CONTEXT_WINDOW = '64000';
+      resetConfigCache();
+      const b = getContextBudget();
+      expect(b.window).toBe(64000);
+      expect(b.token_budget).toBe(3200); // 64000 / 20
+    } finally {
+      if (prev === undefined) {
+        delete process.env.LAPIS_CONTEXT_WINDOW;
+      } else {
+        process.env.LAPIS_CONTEXT_WINDOW = prev;
+      }
+      resetConfigCache();
+    }
+  });
+});
+
 describe('capInjectedContext honors the budget', () => {
   test('default cap is the configured max_injected_chars', () => {
     const long = 'x'.repeat(20000),

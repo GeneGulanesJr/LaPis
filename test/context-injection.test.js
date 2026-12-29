@@ -357,7 +357,9 @@ describe('rich context injection', () => {
     expect(content).toContain('[architecture] Context hook module');
     expect(content).toContain('[architecture] Extension composition module');
     expect(content).toContain('[architecture] Memory 3');
-    expect(content).not.toContain('[architecture] Memory 6');
+    // Navigation prompts render navigation_inject_limit (8) of the nine.
+    expect(content).toContain('[architecture] Memory 6');
+    expect(content).not.toContain('[architecture] Memory 7');
   });
 });
 

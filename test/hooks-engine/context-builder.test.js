@@ -115,7 +115,7 @@ describe('hooks-engine context-builder: buildContextBlock', () => {
     expect(lines.join('\n')).not.toContain('(stale)');
   });
 
-  test('renders up to the budget prompt_inject_limit for every prompt kind', () => {
+  test('renders the budget limits per prompt kind (policy vs navigation)', () => {
     // Budget-driven since P1: the old hard-coded 1/2 slice hid fetched memories.
     const obs = [
       { type: 'decision', title: 'MatchedDecAlpha', trust_score: 0.95, content: '**What**: x\n**Where**: src/a.js' },
@@ -140,13 +140,13 @@ describe('hooks-engine context-builder: buildContextBlock', () => {
         promptQuery: 'where is the module path',
         effectiveObservations: sameTrust,
       }).join('\n');
-    for (const content of [policy, nav]) {
-      expect(content).toContain('MatchedDecAlpha');
-      expect(content).toContain('MatchedFixBeta');
-      expect(content).toContain('MatchedFixGamma');
-      expect(content).toContain('Matched1');
-      expect(content).not.toContain('Matched3');
-    }
+    // A policy prompt renders prompt_inject_limit (5): the first five of seven.
+    expect(policy).toContain('MatchedDecAlpha');
+    expect(policy).toContain('Matched1');
+    expect(policy).not.toContain('Matched3');
+    // A navigation prompt renders navigation_inject_limit (8): all seven here.
+    expect(nav).toContain('MatchedDecAlpha');
+    expect(nav).toContain('Matched3');
   });
 
   test('flags a memory only when its linked code changed', () => {

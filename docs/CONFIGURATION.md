@@ -94,9 +94,11 @@ tools) through `getContextBudget()` in `src/hooks-engine/context-builder.js`.
 | `context.max_injected_chars` | `12000` | `1800` | Ceiling on the auto-injected memory block (`capInjectedContext`). |
 | `context.token_budget` | `8000` | `500` | Tokens the `context` command may spend. |
 | `context.prompt_inject_limit` | `5` | `1` | Memories rendered per prompt (also the default `context` fetch limit). |
+| `context.navigation_inject_limit` | `8` | `2` | Memories rendered for a "where is X" navigation prompt (the old 2-vs-1 ratio, scaled). |
 | `context.snippet_chars` | `600` | `180` | Per-memory snippet length. `truncate_content_chars` derives from it (`snippet_chars / 2`, min 100). |
 | `context.preflight.{code,memory,docs}` | `10 / 5 / 3` | `3 / 2 / 1` | Preflight limits. |
 | `context.search_max_rows` | `200` | `50` | Candidate rows fetched per memory search. |
+| `context.window` | `0` (unset) | — | The model's context window in tokens, for hosts that cannot report it (Claude Code, Hermes, MCP hooks). `0`/unset → flat defaults. `LAPIS_CONTEXT_WINDOW` overrides it; a host-reported window (Pi `ctx.model.contextWindow`, MCP `contextWindow`) wins over it. |
 
 **Scaling from the model window.** When a transport knows the model's context
 window (Pi `ctx.model.contextWindow`, MCP `contextWindow`), the token budget is
@@ -104,6 +106,16 @@ window (Pi `ctx.model.contextWindow`, MCP `contextWindow`), the token budget is
 fields scale with it, clamped to the floors above. A 200k or 1M model therefore
 gets the flat defaults; an 8k model gets the small-window profile (exactly the
 pre-modernization constants). An unknown window always uses the flat defaults.
+
+**Hosts without a window API.** Claude Code, Hermes and the MCP hook processes
+cannot read the model's window from their payload. Declare it once —
+
+```jsonc
+{ "context": { "window": 200000 } }
+```
+
+or `LAPIS_CONTEXT_WINDOW=200000` — and every one of them scales the same way as
+Pi. With no window declared they use the flat defaults above.
 
 **Small-window profile.** To pin the old 2k–8k behavior regardless of the host,
 set the floors directly:
@@ -114,6 +126,7 @@ set the floors directly:
     "max_injected_chars": 1800,
     "token_budget": 2000,
     "prompt_inject_limit": 1,
+    "navigation_inject_limit": 2,
     "snippet_chars": 180,
     "preflight": { "code": 3, "memory": 2, "docs": 1 },
     "search_max_rows": 50
@@ -226,6 +239,7 @@ Provider-agnostic semantic judgments (search rerank, dedupe, trust-sync, the `la
     "breaker_cooldown_ms": 60000,
     "disables": {},            // per-surface opt-outs, e.g. { "dream": true }
     "prompt_filter_threshold": 0.25, // Claude Code prompt context: keep a candidate at p >= this
+    "prompt_filter_only_over_budget": true, // only ask the judge when the candidate block exceeds the context budget
     "prompt_filter_timeout_ms": 2000, // cap on that one request (no retries); fail open
     "surface_timeout_ms": 2000       // cap on each request of the other surfaces (no retries); fail open
   }
@@ -245,7 +259,8 @@ Environment overrides use precedence: env var > `config.jsonc` value > built-in 
 | `LAPIS_INDEX_ALLOW_NON_GIT` | (unset) | Set to `1` to let `index-repo` / `reindex-repo` index a directory without a `.git` entry. Home directories, standard user content dirs, and the filesystem root are always refused. |
 | `LAPIS_JUDGE_PROVIDER`, `LAPIS_JUDGE_TIMEOUT_MS`, `LAPIS_JUDGE_SURFACE_TIMEOUT_MS`, `LAPIS_JUDGE_LOCAL_ONLY`, `LAPIS_JUDGE_DISABLE_<SURFACE>`, `LAPIS_JUDGE_LOG` | (unset) | Environment overrides for the `judgment` config block. See [`JUDGMENT.md`](JUDGMENT.md). |
 | `LAPIS_LAYAMCP_URL`, `LAPIS_LAYAMCP_ENABLED`, `LAPIS_LAYAMCP_TIMEOUT_MS` | `http://127.0.0.1:8765`, `true`, `5000` | LayaMCP classification sidecar used by the classified save path. |
-| `LAPIS_CONTEXT_MAX_INJECTED_CHARS`, `LAPIS_CONTEXT_TOKEN_BUDGET`, `LAPIS_CONTEXT_PROMPT_INJECT_LIMIT`, `LAPIS_CONTEXT_SNIPPET_CHARS`, `LAPIS_CONTEXT_SEARCH_MAX_ROWS`, `LAPIS_CONTEXT_PREFLIGHT_CODE`, `LAPIS_CONTEXT_PREFLIGHT_MEMORY`, `LAPIS_CONTEXT_PREFLIGHT_DOCS` | (config `context.*`) | Per-field overrides of the `context` budget (positive integers; invalid values ignored). |
+| `LAPIS_CONTEXT_MAX_INJECTED_CHARS`, `LAPIS_CONTEXT_TOKEN_BUDGET`, `LAPIS_CONTEXT_PROMPT_INJECT_LIMIT`, `LAPIS_CONTEXT_NAVIGATION_INJECT_LIMIT`, `LAPIS_CONTEXT_SNIPPET_CHARS`, `LAPIS_CONTEXT_SEARCH_MAX_ROWS`, `LAPIS_CONTEXT_PREFLIGHT_CODE`, `LAPIS_CONTEXT_PREFLIGHT_MEMORY`, `LAPIS_CONTEXT_PREFLIGHT_DOCS` | (config `context.*`) | Per-field overrides of the `context` budget (positive integers; invalid values ignored). |
+| `LAPIS_CONTEXT_WINDOW` | (config `context.window`, unset) | Declares the model's context window (tokens) for hosts that cannot report one; enables the same budget scaling as Pi. |
 | `LAPIS_SEARCH_CONTENT_CHARS`, `LAPIS_SEARCH_FTS_TERMS`, `LAPIS_SEARCH_CANDIDATE_MULTIPLIER`, `LAPIS_SEARCH_BODY_MATCH_LINES`, `LAPIS_SEARCH_BODY_MATCH_CHARS`, `LAPIS_SEARCH_OUTLINE_FILES` | (config `search.*`) | Overrides of the one-shot retrieval sizing. |
 | `LAPIS_DREAM_FIRST_TURN`, `LAPIS_DREAM_EVERY_N_TURNS`, `LAPIS_DREAM_SESSION_END_MIN_TURNS`, `LAPIS_CHECKPOINT_INTERVAL`, `LAPIS_CHECKPOINT_EDIT_TRIGGER` | (config `dream.*` / `checkpoint.*`) | Overrides of the long-session cadence. |
 | `LAPIS_RETENTION_SESSION_SUMMARIES`, `LAPIS_RETENTION_PROMPTS`, `LAPIS_RETENTION_SESSIONS` | (config `retention.*`) | Overrides of the per-project history retention. |

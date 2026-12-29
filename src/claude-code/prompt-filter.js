@@ -189,6 +189,27 @@ function buildCandidates({ memories, suggestions, preflight, summarize }) {
 // The log writer is shared with the other judgment surfaces (src/judgment/log.js).
 const { judgmentLogPath, writeJudgmentLog } = require('../judgment/log');
 
+/**
+ * Rendered size of the candidate block, in characters: what the injected
+ * context would cost if every candidate were kept. Conservative (adds 40 chars
+ * of list framing per candidate) and cheap — no join, no serialization.
+ */
+function candidateBlockChars(candidates) {
+  let chars = 0;
+  for (const candidate of candidates) {
+    const f = (candidate && candidate.fields) || {};
+    chars +=
+      String(f.title || '').length +
+      String(f.snippet || '').length +
+      String(f.symbol || '').length +
+      String(f.file || '').length +
+      String(f.signature || '').length +
+      String(f.project || '').length +
+      40;
+  }
+  return chars;
+}
+
 function countByKind(refs, keep) {
   const kept = { memory: 0, suggestion: 0, code: 0, file: 0 },
     dropped = { memory: 0, suggestion: 0, code: 0, file: 0 };
@@ -216,7 +237,7 @@ async function filterPromptContext({ prompt, bag, preflight, baseDirs = [] }, op
     const contextDecision = require('../memory-domain/context-decision'),
       judge = opts.judge || contextDecision.judgePromptRelevance,
       { threshold } = contextDecision.promptFilterSettings(),
-      { summarizeMemoryContent } = require('../hooks-engine/context-builder'),
+      { summarizeMemoryContent, getContextBudget } = require('../hooks-engine/context-builder'),
       memories = bag ? bag.effectiveObservations || [] : [],
       suggestions = bag ? bag.crossProjectSuggestions || [] : [],
       pre = prefilterPreflight(preflight, baseDirs),
@@ -228,6 +249,24 @@ async function filterPromptContext({ prompt, bag, preflight, baseDirs = [] }, op
       });
     record.threshold = threshold;
     record.missing_paths = pre.dropped;
+
+    // Budget gate: when the whole candidate block already fits the injection
+    // budget, judging it spends a request to drop context the model has room
+    // for. Skipped → null → the caller renders the unfiltered inputs.
+    if (
+      candidates.length > 0 &&
+      contextDecision.promptFilterOnlyOverBudget() &&
+      candidateBlockChars(candidates) <= getContextBudget().max_injected_chars
+    ) {
+      log({
+        ...record,
+        status: 'skipped',
+        reason: `candidates fit the context budget (${candidateBlockChars(candidates)} chars)`,
+        candidates: candidates.length,
+        ms: now() - started,
+      });
+      return null;
+    }
 
     let keep = [];
     if (candidates.length > 0) {
@@ -302,6 +341,7 @@ module.exports = {
   prefilterCodingContext,
   finalizePreflight,
   buildCandidates,
+  candidateBlockChars,
   fileExists,
   judgmentLogPath,
   writeJudgmentLog,

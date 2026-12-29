@@ -36,9 +36,16 @@ const path = require('path'),
       max_injected_chars: 12000, // auto-injected block ceiling (was 1800)
       token_budget: 8000, // tokens the context command may spend (was 2000)
       prompt_inject_limit: 5, // memories rendered per prompt (was 1)
+      // "Where is X" navigation prompts get more hits than a policy prompt
+      // (the old 2-vs-1 ratio, scaled by the budget).
+      navigation_inject_limit: 8,
       snippet_chars: 600, // per-memory snippet length (was 180)
       preflight: { code: 10, memory: 5, docs: 3 }, // was 3/2/1
       search_max_rows: 200, // candidate rows fetched per search (was 50)
+      // Model context window in tokens for hosts that cannot report it
+      // (Claude Code, Hermes, MCP hooks). Unset → flat defaults. Prefer the
+      // host-reported window where one exists (Pi ctx.model.contextWindow).
+      window: 0,
     },
     // memory-search payload: one-shot retrieval returns the content, not just a
     // snippet, so acting on a hit no longer needs a memory-get round trip.
@@ -133,6 +140,9 @@ const path = require('path'),
       // memory costs less than dropping it. Still only active when judgment is
       // explicitly opted in (provider=decision + key).
       prompt_filter_threshold: 0.25,
+      // Only ask the judge when the candidate block would not fit the context
+      // budget anyway; under the budget the request is skipped (unfiltered).
+      prompt_filter_only_over_budget: true,
       prompt_filter_timeout_ms: 2000,
       // Cap on each judged request of the other surfaces (recall, dedupe, trust,
       // guard, autosave, dream): contract race + wire abort, no wire retries.
@@ -298,6 +308,8 @@ function applyEnvOverrides(config) {
       ['LAPIS_CONTEXT_MAX_INJECTED_CHARS', 'max_injected_chars'],
       ['LAPIS_CONTEXT_TOKEN_BUDGET', 'token_budget'],
       ['LAPIS_CONTEXT_PROMPT_INJECT_LIMIT', 'prompt_inject_limit'],
+      ['LAPIS_CONTEXT_NAVIGATION_INJECT_LIMIT', 'navigation_inject_limit'],
+      ['LAPIS_CONTEXT_WINDOW', 'window'],
       ['LAPIS_CONTEXT_SNIPPET_CHARS', 'snippet_chars'],
       ['LAPIS_CONTEXT_SEARCH_MAX_ROWS', 'search_max_rows'],
     ]) {
