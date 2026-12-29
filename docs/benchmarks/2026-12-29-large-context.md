@@ -167,6 +167,32 @@ effectively memory-off arm. Second defect: 2 runs (both `refactor-fts5-rank`, on
 `feature-session-summary` ON) graded 0/1 tests with "No test files found" at the pinned `cf6b83b`
 checkout. The full `--runs 3` matrix was **not** run (needs the owner's go-ahead and the harness fix).
 
+### Fixed-harness re-run (`fix(bench): seed and index the realworld memory-on worktree`)
+
+The memory-on worktree is now seeded with an isolated `HOME`/`LAPIS_HOME` and indexed synchronously
+under the task fixture's repo name before Pi runs. Re-ran `--only-short --runs 1`:
+
+| Metric | memory-off | memory-on |
+|---|---|---|
+| Solved | 3/8 | 1/8 |
+| Tests passed | 4/8 | 3/8 |
+| Median active tokens | 64,871.5 | 51,436 |
+| Median wall time | 49.0 s | 63.8 s |
+| Median tool calls | 23.5 | 13.5 |
+| Median assistant turns | 11.5 | 9 |
+| Wrong-file edits | 1 | 2 |
+| Memory tool calls | 0 | 9 |
+| Median trajectory score | 0.974 | 0.998 |
+
+**Harness fix verified:** 6/8 memory-on runs now show `Project: PiMemoryExtension`, a code index
+(290 files / 7,783 symbols) and `### Prompt-Matched Memory` with the seeded memories
+(`negative-control-readme` has no seed by design; `staleness-code-index` stores its seed but the
+prompt match does not select it). The ON arm used 9 memory tool calls vs 0, with fewer tool calls
+and turns and lower active tokens. The solved-rate comparison (3/8 vs 1/8) is **inconclusive at
+n=1** — model variance; the grader "No test files found" defect still hits 3 runs
+(`feature-session-summary` ON, `refactor-fts5-rank` both sides). Next: fix the grader pins and run
+`--runs 3`.
+
 ## Findings, root causes, recommendations
 
 1. **Paired effective-token metric is confounded** (harness): ON-side fixed prompt is ~5× OFF
@@ -176,9 +202,10 @@ checkout. The full `--runs 3` matrix was **not** run (needs the owner's go-ahead
    production change.
 2. **Realworld memory-on gets 0 seeded memories** (harness + product): project label derived from
    cwd basename → worktrees (and any agent working in a git worktree) get a separate memory project;
-   fixtures also seed `PiMemoryExtension` while the repo is indexed as `LaPis`. Recommendation:
-   resolve the project label from the git root/remote (or seed + index per worktree), re-run the
-   smoke before any full matrix. Product-level worktree memory continuity deserves its own issue.
+   fixtures also seed `PiMemoryExtension` while the repo is indexed as `LaPis`. **Harness part fixed**
+   (isolated HOME/LAPIS_HOME seeding + synchronous worktree indexing under the fixture repo name; see
+   Fixed-harness re-run above). Remaining: resolve the project label from the git root/remote for
+   worktrees outside the repo tree (product follow-up), then run the `--runs 3` matrix.
 3. **Realworld grader expects tests missing at the pinned checkout** (`cf6b83b`): 2 runs "No test
    files found". Pin tasks to a tree that contains their tests or make the grader tolerate
    missing test files.

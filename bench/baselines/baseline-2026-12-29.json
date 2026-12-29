@@ -907,6 +907,39 @@
         "recommendation": "resolve project label from the repo root (git common dir / package name) or seed memories under the worktree project label and index the worktree; then re-run the smoke before the full matrix."
       },
       "verdict": "INVALID as a memory comparison (memory-on had 0 seeded memories); see harness_defect. Smoke harness plumbing works; full matrix NOT run pending owner go-ahead and the harness fix."
+    },
+    "realworld_fixed_harness": {
+      "report": "bench/realworld/results/realworld-2026-12-29T22-01-46-222Z/report.json",
+      "command": "node bench/realworld/bench-pi-realworld.js --only-short --runs 1 (after fix(bench): seed and index the realworld memory-on worktree)",
+      "runs": 1,
+      "tasks": 8,
+      "memory_off": {
+        "solved": 3,
+        "tests_passed": 4,
+        "median_active_tokens": 64871.5,
+        "median_wall_ms": 48957.5,
+        "median_tool_calls": 23.5,
+        "median_turns": 11.5,
+        "wrong_file_edits": 1,
+        "constraint_violations": 0,
+        "median_trajectory_score": 0.974,
+        "memory_tool_calls": 0
+      },
+      "memory_on": {
+        "solved": 1,
+        "tests_passed": 3,
+        "median_active_tokens": 51436,
+        "median_wall_ms": 63818.5,
+        "median_tool_calls": 13.5,
+        "median_turns": 9,
+        "wrong_file_edits": 2,
+        "constraint_violations": 0,
+        "median_trajectory_score": 0.9975,
+        "memory_tool_calls": 9
+      },
+      "memory_injection": "6/8 memory-on runs show Project: PiMemoryExtension, a code index (290 files / 7,783 symbols) and ### Prompt-Matched Memory with the seeded memories; negative-control-readme has no seed by design; staleness-code-index seed is stored but not selected by prompt match (2 observations + 1 session_summary present)",
+      "still_open": "single run (model variance); grader still reports \"No test files found\" at cf6b83b for feature-session-summary (ON) and refactor-fts5-rank (both sides)",
+      "verdict": "harness fix verified: ON arm now gets seeded memories + code index and used 9 memory tool calls vs 0 OFF, with lower median tool calls (23.5->13.5), turns (11.5->9) and active tokens (64,871->51,436). Solved-rate comparison (3/8 OFF vs 1/8 ON) is inconclusive at n=1. Run --runs 3 after fixing the grader task pins."
     }
   },
   "drift_vs_2026_10_05": {
