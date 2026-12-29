@@ -15,7 +15,10 @@ const fs = require('fs'),
   path = require('path'),
   { spawn } = require('child_process'),
   DEFAULT_TASKS = path.join(__dirname, 'fixtures', 'pi-memory-tasks.json'),
-  PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json'],
+  // models-store.json caches the provider model catalog (e.g. minimax/DeepSeek-Flash).
+  // Without it the memory-off side cannot resolve the default model and silently
+  // falls back to another provider, breaking the paired control.
+  PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json', 'models-store.json'],
   MEMORY_OFF_EMPTY_SETTINGS = new Set(['packages']),
   CACHE_READ_TOKEN_WEIGHT = 0.1;
 

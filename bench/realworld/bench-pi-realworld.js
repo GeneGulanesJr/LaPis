@@ -27,7 +27,7 @@ const fs = require('fs'),
   FIXTURES_DIR = path.join(__dirname, 'fixtures'),
   DEFAULT_RUNS = 3,
   DEFAULT_TIMEOUT_MS = 30 * 60 * 1000,
-  PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json'];
+  PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json', 'models-store.json'];
 
 // ══════════════════════════════════════════════════════════
 // ARG PARSING
