@@ -19,6 +19,13 @@ const path = require('path'),
       warning_threshold: 0.6,
     },
     compact_every_n_sessions: 5,
+    // Index-quality knobs (P3). Changing symbol_body_lines changes the indexed
+    // body_preview, so an existing index keeps its old values until the repo is
+    // reindexed (`memory-code reindex-repo --repo <name> --mode full`).
+    // The pre-P3 value was 5 lines: the small-window profile is
+    // `{ symbol_body_lines: 5 }` in config.jsonc.
+    symbol_body_lines: 50, // body_preview lines kept per symbol (was 5)
+    symbol_body_bytes: 8192, // hard cap on a body_preview's size
     context_limit: 5, // Used by memory-store.js context command — do not remove
     // Context budget for the model's window. These are the large-context
     // defaults; a transport that knows the model window scales them down with
@@ -252,6 +259,15 @@ function applyEnvOverrides(config) {
       (config[section] || (config[section] = {}))[key] = !['0', 'false', 'off', 'no'].includes(
         flag.trim().toLowerCase(),
       );
+    }
+  }
+  for (const [envName, key] of [
+    ['LAPIS_SYMBOL_BODY_LINES', 'symbol_body_lines'],
+    ['LAPIS_SYMBOL_BODY_BYTES', 'symbol_body_bytes'],
+  ]) {
+    const n = parseInt(process.env[envName], 10);
+    if (Number.isFinite(n) && n > 0) {
+      config[key] = n;
     }
   }
   const oc = config.output_compression || (config.output_compression = {});

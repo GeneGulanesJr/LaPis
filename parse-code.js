@@ -20,6 +20,27 @@ const path = require('path'),
   fs = require('fs'),
   { SKIP_CALLEE_NAMES } = require('./utils');
 
+// Body preview size comes from config (symbol_body_lines, 50 by default — the
+// pre-P3 value of 5 is the documented small-window profile). A 5-line preview
+// was too small for search snippets, duplicate fingerprints and symbol
+// constraints. Changing it needs a reindex to affect an existing index.
+const DEFAULT_SYMBOL_BODY_LINES = 50,
+  DEFAULT_SYMBOL_BODY_BYTES = 8192;
+
+function symbolBodyBudget() {
+  try {
+    const cfg = require('./config').getConfig(),
+      lines = Number(cfg.symbol_body_lines),
+      bytes = Number(cfg.symbol_body_bytes);
+    return {
+      lines: Number.isFinite(lines) && lines > 0 ? Math.floor(lines) : DEFAULT_SYMBOL_BODY_LINES,
+      bytes: Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : DEFAULT_SYMBOL_BODY_BYTES,
+    };
+  } catch {
+    return { lines: DEFAULT_SYMBOL_BODY_LINES, bytes: DEFAULT_SYMBOL_BODY_BYTES };
+  }
+}
+
 // Resolve web-tree-sitter from the nearest node_modules (handles npm hoisting).
 // Falls back to the legacy __dirname-relative path for backward compatibility.
 let _wtsPath,
@@ -1691,15 +1712,23 @@ try {
 
               return '';
             }
-            function _getBodyPreview(node, sourceStr, maxLines = 5) {
-              const text = sourceStr.substring(node.startIndex, node.endIndex),
+            function _getBodyPreview(node, sourceStr, maxLines) {
+              const budget = symbolBodyBudget(),
+                cap = Number.isFinite(maxLines) && maxLines > 0 ? maxLines : budget.lines,
+                text = sourceStr.substring(node.startIndex, node.endIndex),
                 lines = text.split('\n'),
                 bodyLines = [];
+              let size = 0;
               for (let i = 1; i < lines.length; i++) {
                 const stripped = lines[i].trim();
                 if (stripped) {
+                  // Byte cap as well as line cap: one minified line is not a body.
+                  if (size + stripped.length > budget.bytes) {
+                    break;
+                  }
                   bodyLines.push(stripped);
-                  if (bodyLines.length >= maxLines) {
+                  size += stripped.length + 1;
+                  if (bodyLines.length >= cap) {
                     break;
                   }
                 }
