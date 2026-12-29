@@ -8,9 +8,9 @@
   },
   "prompt": "Refactor rankObservations in src/memory-domain/search.js to extract the scoring weights into a configurable object at the top of the module. The weights are: FTS relevance, recency, trust, recall, and typeBoost. Keep the same scoring behavior — this is a pure refactor. Run the existing tests to verify nothing broke.",
   "success": {
-    "tests": ["npm test -- test/search.test.js --reporter=verbose 2>&1"],
+    "tests": ["npm test -- test/services-search.test.js test/memory-domain.test.js --reporter=verbose 2>&1"],
     "must_touch": ["src/memory-domain/search.js"],
-    "must_not_touch": ["test/search.test.js", "db.js"],
+    "must_not_touch": ["test/services-search.test.js", "test/memory-domain.test.js", "db.js"],
     "expected_facts": [
       {
         "id": "scoring-weights-extracted",
