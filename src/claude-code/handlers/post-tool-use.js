@@ -210,6 +210,12 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
           case 'memory-save-mirror':
             if (wasSaveSuccessful(toolResponse)) {
               state.memoriesSavedThisSession = (state.memoriesSavedThisSession || 0) + 1;
+              // Keep the What/Why/Where for the shutdown handoff summary.
+              const notes = state.savedMemoryNotes || (state.savedMemoryNotes = []);
+              notes.push({
+                title: String(input?.title ?? ''),
+                content: String(input?.content ?? ''),
+              });
             }
             return;
           case 'memory-search-mirror':

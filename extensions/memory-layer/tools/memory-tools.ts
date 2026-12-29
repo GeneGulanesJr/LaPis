@@ -49,6 +49,10 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       try {
         deps.state.memoriesSavedThisSession++;
+        // Remember what was saved this session so the shutdown summary can hand
+        // it off (What/Why/Where), not just a count.
+        const savedNotes = deps.state.savedMemoryNotes || (deps.state.savedMemoryNotes = []);
+        savedNotes.push({ title: String(params.title ?? ''), content: String(params.content ?? '') });
         const result = await deps.mem('save', {
           title: params.title,
           content: params.content,

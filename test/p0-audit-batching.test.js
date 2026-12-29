@@ -42,7 +42,7 @@ describe('claude-code stop audit batching + repo resolution', () => {
     stateStore.saveState('s1', {
       ...realStateStore.defaultState(),
       sessionId: 1,
-      turnCount: 9,
+      turnCount: 24,
       currentProject: 'p',
       editedFiles: edited,
     });
@@ -51,7 +51,7 @@ describe('claude-code stop audit batching + repo resolution', () => {
       dispatch,
       stateStore,
       claudeSessionId: 's1',
-      turnCount: 10,
+      turnCount: 25,
       project: 'p',
       repos: [{ name: 'Proj', path: repoPath }],
       now: Date.now(),
@@ -73,7 +73,7 @@ describe('claude-code stop audit batching + repo resolution', () => {
     stateStore.saveState('s2', {
       ...realStateStore.defaultState(),
       sessionId: 1,
-      turnCount: 9,
+      turnCount: 24,
       currentProject: 'p',
       editedFiles: edited,
     });
@@ -82,7 +82,7 @@ describe('claude-code stop audit batching + repo resolution', () => {
       dispatch,
       stateStore,
       claudeSessionId: 's2',
-      turnCount: 10,
+      turnCount: 25,
       project: 'p',
       repos: [{ name: 'Proj', path: repoPath }],
       now: Date.now(),
@@ -100,7 +100,7 @@ describe('claude-code stop audit batching + repo resolution', () => {
     stateStore.saveState('s3', {
       ...realStateStore.defaultState(),
       sessionId: 1,
-      turnCount: 9,
+      turnCount: 24,
       currentProject: 'p',
       editedFiles: [path.resolve('/elsewhere/x.js')],
     });
@@ -109,7 +109,7 @@ describe('claude-code stop audit batching + repo resolution', () => {
       dispatch,
       stateStore,
       claudeSessionId: 's3',
-      turnCount: 10,
+      turnCount: 25,
       project: 'p',
       repos: [{ name: 'Proj', path: path.resolve('/work/proj') }],
       now: Date.now(),

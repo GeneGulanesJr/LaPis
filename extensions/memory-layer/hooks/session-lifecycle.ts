@@ -7,6 +7,7 @@ import { detectProject } from '../host/project-detector';
 
 // Engine delegation (pure transport-agnostic core).
 import { buildSessionSummary } from '../../../src/hooks-engine/session-summary.js';
+import { shouldDreamAtSessionEnd } from '../../../src/hooks-engine/passive-capture.js';
 import { runDecisionPostCompact } from './decision-post-compact.ts';
 import { loadPinnedPolicies } from '../host/pinned-policies.ts';
 import { diffLostTopics } from '../host/decision-lost-topics.ts';
@@ -216,10 +217,16 @@ export function registerSessionShutdown(pi: ExtensionAPI, deps: SessionDeps) {
         turnCount: deps.state.turnCount,
         memoriesSaved: deps.state.memoriesSavedThisSession,
         editedFiles: deps.state.editedFiles,
+        savedMemories: deps.state.savedMemoryNotes || [],
         cwd: process.cwd(),
       }),
       runShutdownWork = async () => {
         try {
+          // Session-end fallback: a session that never hit a dream cadence point
+          // still gets one Dream Cycle before it closes.
+          if (shouldDreamAtSessionEnd(deps.state.turnCount, deps.state.dreamTriggeredThisSession)) {
+            await deps.memCmd('dream').catch(() => {});
+          }
           await deps.mem('session-summary', {
             content: summaryContent,
             project: deps.state.currentProject,

@@ -17,7 +17,15 @@ const COVERS = {
   pytest: /\.py$/i,
   gnatprove: /\.(?:ads|adb|adc|gpr)$/i,
 };
-const MAX_LISTED = 5;
+const { getConfig } = require('../../config');
+
+// Gate message sizes are config-driven (config.verification.gate_max_listed,
+// 25 by default — the old hard-coded 5 hid almost every offending file).
+const DEFAULT_MAX_LISTED = 25;
+function maxListed(config) {
+  const n = (config || getConfig()).verification?.gate_max_listed;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_LISTED;
+}
 
 // Each latest run, plus the last full run behind a partial one: running one
 // passing test file must not hide what the full suite last reported.
@@ -67,7 +75,8 @@ function relEdited(root, editedFiles) {
  * @param editedFiles files the agent edited this session (absolute or repo-relative)
  * @returns { block: false } | { block: true, reason, fresh, unchecked }
  */
-function evaluateGate(state, baseline, editedFiles) {
+function evaluateGate(state, baseline, editedFiles, options = {}) {
+  const MAX_LISTED = maxListed(options.config);
   if (!state || !state.repo_root || !Array.isArray(state.runs) || !state.runs.length) {
     return { block: false };
   }
@@ -120,4 +129,4 @@ function evaluateGate(state, baseline, editedFiles) {
   return { block: true, reason: lines.join('\n'), fresh, unchecked };
 }
 
-module.exports = { failureKeys, gateBaseline, evaluateGate, COVERS };
+module.exports = { failureKeys, gateBaseline, evaluateGate, COVERS, maxListed, DEFAULT_MAX_LISTED };

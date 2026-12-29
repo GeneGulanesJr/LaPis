@@ -68,6 +68,27 @@ const path = require('path'),
     auto_index: {
       enabled: true,
     },
+    // Dream Cycle cadence: first run at dream.first_turn, then every
+    // dream.every_n_turns so a long session keeps getting cleaned.
+    dream: {
+      first_turn: 50,
+      every_n_turns: 50,
+      session_end_min_turns: 10, // session-end fallback when it never dreamed
+    },
+    // Progress checkpoint cadence (one shared interval for Pi + Claude Code).
+    // edit_trigger: also checkpoint after this many new edited files.
+    checkpoint: {
+      interval: 25,
+      edit_trigger: 5,
+    },
+    // History retention. Larger than the old 1/10/10 so a week of work is not
+    // pruned away; soft-deleted rows are still purged after
+    // TIME_WINDOWS.PURGE_SOFT_DELETED_DAYS.
+    retention: {
+      session_summaries: 10, // per project (was 1)
+      prompts: 50, // per project (was 10)
+      sessions: 25, // per project session_log rows (was 10)
+    },
     // Check results (src/verification): capture tsc/ESLint/Vitest/Jest/pytest
     // output the agent runs, show the latest results in context, and (gate)
     // refuse "done" while the session left new failures or unchecked edits.
@@ -76,6 +97,10 @@ const path = require('path'),
       enabled: true,
       gate: true,
       gate_max_blocks: 3, // per session, so an agent is never trapped
+      // Gate message + check-state rendering sizes (were hard-coded 5/3/220).
+      gate_max_listed: 25,
+      gate_max_checks_shown: 10,
+      gate_max_line: 400,
       // Input cap (chars) on the check output the parsers see. The whole output
       // is parsed up to this cap; only output beyond it is tail-sliced.
       max_output_chars: 4 * 1024 * 1024,
@@ -97,7 +122,10 @@ const path = require('path'),
       // candidate is injected when the judged probability that it is relevant
       // to the prompt is at least this; the whole request is capped at
       // prompt_filter_timeout_ms (fail open = today's output).
-      prompt_filter_threshold: 0.5,
+      // Lowered from 0.5: with a large window, keeping a marginally-relevant
+      // memory costs less than dropping it. Still only active when judgment is
+      // explicitly opted in (provider=decision + key).
+      prompt_filter_threshold: 0.25,
       prompt_filter_timeout_ms: 2000,
       // Cap on each judged request of the other surfaces (recall, dedupe, trust,
       // guard, autosave, dream): contract race + wire abort, no wire retries.
@@ -262,6 +290,21 @@ function applyEnvOverrides(config) {
         ctx[key] = v;
       }
     }
+    for (const [envName, section, key] of [
+      ['LAPIS_DREAM_FIRST_TURN', 'dream', 'first_turn'],
+      ['LAPIS_DREAM_EVERY_N_TURNS', 'dream', 'every_n_turns'],
+      ['LAPIS_DREAM_SESSION_END_MIN_TURNS', 'dream', 'session_end_min_turns'],
+      ['LAPIS_CHECKPOINT_INTERVAL', 'checkpoint', 'interval'],
+      ['LAPIS_CHECKPOINT_EDIT_TRIGGER', 'checkpoint', 'edit_trigger'],
+      ['LAPIS_RETENTION_SESSION_SUMMARIES', 'retention', 'session_summaries'],
+      ['LAPIS_RETENTION_PROMPTS', 'retention', 'prompts'],
+      ['LAPIS_RETENTION_SESSIONS', 'retention', 'sessions'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        (config[section] || (config[section] = {}))[key] = v;
+      }
+    }
     for (const [envName, key] of [
       ['LAPIS_CONTEXT_PREFLIGHT_CODE', 'code'],
       ['LAPIS_CONTEXT_PREFLIGHT_MEMORY', 'memory'],
@@ -332,6 +375,9 @@ function loadConfig() {
       'output_compression',
       'context',
       'search',
+      'dream',
+      'checkpoint',
+      'retention',
     ]) {
       merged[section] = deepMerge(DEFAULTS[section], merged[section] || {});
     }

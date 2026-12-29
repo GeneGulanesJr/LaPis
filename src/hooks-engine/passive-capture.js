@@ -61,20 +61,89 @@ function buildAutoDecisionPayload({ text, capture, project, sessionId }) {
   };
 }
 
+// Cadence defaults. The live values come from config.dream / config.checkpoint;
+// these are the fallbacks when a caller passes nothing (and for old tests).
+const DEFAULT_CHECKPOINT_INTERVAL = 25,
+  DEFAULT_DREAM_FIRST_TURN = 50,
+  DEFAULT_DREAM_EVERY = 50;
+
+function positiveInt(value, fallback) {
+  const n = typeof value === 'number' ? value : parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+/** Shared checkpoint interval (config.checkpoint.interval, default 25). */
+function checkpointInterval(config) {
+  const cfg = config || safeConfig();
+  return positiveInt(cfg?.checkpoint?.interval, DEFAULT_CHECKPOINT_INTERVAL);
+}
+
+/** Checkpoint also fires after this many newly edited files (config.checkpoint.edit_trigger). */
+function checkpointEditTrigger(config) {
+  const cfg = config || safeConfig();
+  return positiveInt(cfg?.checkpoint?.edit_trigger, 5);
+}
+
+/** config when it can be read, else an empty object (pure helpers never throw). */
+function safeConfig() {
+  try {
+    return require('../../config').getConfig();
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Whether a progress checkpoint should fire this turn.
- * Mirrors passive-capture.ts:119 (turnCount % CHECKPOINT_INTERVAL === 0 && turnCount !== 0).
+ * Turn-interval boundary (turn % interval === 0 && turn !== 0) **or** the
+ * edit-count trigger: `editedSinceCheckpoint` new files since the last
+ * checkpoint (config.checkpoint.edit_trigger).
  */
-function shouldCheckpoint(turn, interval = 10) {
-  return turn % interval === 0 && turn !== 0;
+function shouldCheckpoint(turn, interval = DEFAULT_CHECKPOINT_INTERVAL, editedSinceCheckpoint = 0) {
+  if (turn !== 0 && turn % interval === 0) {
+    return true;
+  }
+  const trigger = checkpointEditTrigger();
+  return trigger > 0 && editedSinceCheckpoint >= trigger;
 }
 
 /**
  * Whether the Dream Cycle should trigger this turn.
- * Mirrors passive-capture.ts:92 (turn === 50 && !already).
+ * Fires first at `firstTurn` (config.dream.first_turn, default 50) and then
+ * every `every` turns (config.dream.every_n_turns, default 50) for the rest of
+ * a long session: `turn >= firstAt && (turn - firstAt) % every === 0`.
+ *
+ * `lastFire` is the turn the dream last fired on (0/null = never). The legacy
+ * boolean `true` ("already dreamed") still disables every further run.
+ *
+ * @param {number} turn
+ * @param {number|boolean} [lastFire]
+ * @param {{firstTurn?: number, every?: number}} [opts]
  */
-function shouldDream(turn, already, threshold = 50) {
-  return turn === threshold && !already;
+function shouldDream(turn, lastFire = 0, opts = {}) {
+  if (lastFire === true) {
+    return false;
+  }
+  const cfg = safeConfig(),
+    firstTurn = positiveInt(opts.firstTurn, positiveInt(cfg?.dream?.first_turn, DEFAULT_DREAM_FIRST_TURN)),
+    every = positiveInt(opts.every, positiveInt(cfg?.dream?.every_n_turns, DEFAULT_DREAM_EVERY));
+  if (!(turn >= firstTurn && (turn - firstTurn) % every === 0)) {
+    return false;
+  }
+  return !(typeof lastFire === 'number' && lastFire === turn);
+}
+
+/**
+ * Session-end fallback: run the Dream Cycle when the session never dreamed but
+ * was long enough to have deserved one (config.dream.session_end_min_turns).
+ */
+function shouldDreamAtSessionEnd(turn, everDreamed, config) {
+  if (everDreamed) {
+    return false;
+  }
+  const cfg = config || safeConfig(),
+    minTurns = positiveInt(cfg?.dream?.session_end_min_turns, 10);
+  return turn >= minTurns;
 }
 
 /**
@@ -88,9 +157,15 @@ function isAutoDecisionCoolingDown(lastSave, now = Date.now(), cooldown = 60000)
 module.exports = {
   AUTO_CAPTURE_PREFIX,
   AUTO_CAPTURE_TTL,
+  DEFAULT_CHECKPOINT_INTERVAL,
+  DEFAULT_DREAM_FIRST_TURN,
+  DEFAULT_DREAM_EVERY,
   isAutoCaptured,
   buildAutoDecisionPayload,
+  checkpointInterval,
+  checkpointEditTrigger,
   shouldCheckpoint,
   shouldDream,
+  shouldDreamAtSessionEnd,
   isAutoDecisionCoolingDown,
 };

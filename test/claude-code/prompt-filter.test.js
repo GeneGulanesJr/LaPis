@@ -271,11 +271,12 @@ describe('prompt filter — relevant candidates stay', () => {
 
   it('a relevant memory ranked below an irrelevant one takes the injection slot', async () => {
     setEnv(ON);
-    // Liquid, 2026-10-16: 0.99 / 0.30 / 0.38 for these three on this prompt.
+    // Liquid, 2026-10-16, gave 0.99 / 0.30 / 0.38 for these three on this prompt.
+    // The threshold is 0.25 now (was 0.5), so the irrelevant pair sits below it.
     stubLiquid({
       'retell-sdk UPGRADED 5.66.1 → 6.2.5 on 2026-10-12 after a sandbox test + passing canary sim': 0.99,
-      'SDK downgrade: retell-sdk 6.0.1 → 5.66.1 [SUPERSEDED]': 0.3,
-      'R97 PUBLISHED 2026-10-13 (Aila v245 flows / v246 form)': 0.38,
+      'SDK downgrade: retell-sdk 6.0.1 → 5.66.1 [SUPERSEDED]': 0.2,
+      'R97 PUBLISHED 2026-10-13 (Aila v245 flows / v246 form)': 0.1,
     });
     const { text } = await runPrompt({
       prompt: 'When did we upgrade retell-sdk to 6.2.5 and what was the canary sim?',
@@ -420,7 +421,7 @@ describe('prompt filter — one request, gates and fail-open', () => {
       surface: 'context',
       hook: 'UserPromptSubmit',
       status: 'ok',
-      threshold: 0.5,
+      threshold: 0.25,
       kept: { memory: 0, suggestion: 1, code: 0, file: 0 },
       dropped: { memory: 1, suggestion: 1, code: 0, file: 0 },
     });
@@ -443,8 +444,8 @@ describe('filterPromptContext — mocked judge', () => {
     crossProjectSuggestions: [sug(3, 'c', 'P')],
   };
 
-  it('threshold 0.5 is inclusive; sections emptied by the judge come back empty', async () => {
-    const judge = vi.fn(async () => ({ status: 'ok', p: [0.5, 0.49, 0.1] })),
+  it('the 0.25 threshold is inclusive; sections emptied by the judge come back empty', async () => {
+    const judge = vi.fn(async () => ({ status: 'ok', p: [0.25, 0.24, 0.1] })),
       r = await filterPromptContext({ prompt: 'x', bag, preflight: null }, { judge, log: () => {} });
     expect(r.bag.effectiveObservations.map((o) => o.id)).toEqual([1]);
     expect(r.bag.crossProjectSuggestions).toEqual([]);

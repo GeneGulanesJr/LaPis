@@ -104,7 +104,11 @@ export function isCodeFile(filePath: string): boolean {
 
 export const REPO_CACHE_TTL = 5 * 60 * 1000;
 export const AUTO_DECISION_COOLDOWN = 60000;
-export const CHECKPOINT_INTERVAL = 10;
+// Checkpoint cadence is config-driven (config.checkpoint, see checkpointInterval()
+// in src/hooks-engine/passive-capture.js) — the old CHECKPOINT_INTERVAL = 10
+// constant was duplicated in the Claude Code handler and drifted. Re-exported
+// for backwards compatibility only.
+export const CHECKPOINT_INTERVAL = 25;
 
 export const state = {
   nativeChecked: false as boolean,
@@ -119,6 +123,13 @@ export const state = {
   exploredFiles: new Set<string>(),
   turnCount: 0 as number,
   dreamTriggeredThisSession: false as boolean,
+  // Turn the Dream Cycle last fired on (0 = never). Lets a long session dream
+  // again on the cadence instead of exactly once at turn 50.
+  lastDreamTurn: 0 as number,
+  // What/Why/Where of memories saved this session, for the session summary.
+  savedMemoryNotes: [] as Array<{ title: string; content: string }>,
+  // Edited files at the last checkpoint, so the edit-count trigger can fire.
+  editedAtLastCheckpoint: 0 as number,
   lastAutoDecisionSave: 0 as number,
   hasInjectedContext: false as boolean,
   editedFiles: new Set<string>(),

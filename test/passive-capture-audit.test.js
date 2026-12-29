@@ -24,7 +24,7 @@ async function registered(handlers, deps) {
 }
 
 describe('passive-capture checkpoint audit', () => {
-  test('index.ts wires the deps the turn-10 audit uses, and audit-diff runs', async () => {
+  test('index.ts wires the deps the checkpoint audit uses, and audit-diff runs', async () => {
     const noop = () => {},
       fakePi = {
         on: noop,
@@ -46,7 +46,7 @@ describe('passive-capture checkpoint audit', () => {
       repoPath = path.resolve('/work/proj'),
       mem = vi.fn(async () => ({})),
       state = {
-        turnCount: 9,
+        turnCount: 24,
         dreamTriggeredThisSession: true,
         currentProject: 'proj',
         sessionId: 1,
@@ -68,7 +68,7 @@ describe('passive-capture checkpoint audit', () => {
     await handlers.get('turn_end')({}, {});
     expect(mem).toHaveBeenCalledWith(
       'audit-diff',
-      expect.objectContaining({ repo: 'Proj', task: 'checkpoint turn 10' }),
+      expect.objectContaining({ repo: 'Proj', task: 'checkpoint turn 25' }),
     );
     expect(typeof wired.getKnownRepos).toBe('function');
   });
@@ -78,7 +78,7 @@ describe('passive-capture checkpoint audit', () => {
       handlers = new Map(),
       mem = vi.fn(async () => ({})),
       state = {
-        turnCount: 9,
+        turnCount: 24,
         dreamTriggeredThisSession: true,
         currentProject: 'proj',
         sessionId: 1,

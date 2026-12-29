@@ -26,17 +26,19 @@ const path = require('node:path'),
   { readTranscriptStream } = require('../hooks-engine/transcript-reader'),
   {
     buildAutoDecisionPayload,
+    checkpointInterval,
     shouldCheckpoint,
     shouldDream,
+    shouldDreamAtSessionEnd,
     isAutoDecisionCoolingDown,
   } = require('../../hooks-engine/passive-capture'),
   { getConfig } = require('../../../config'),
   { gateEnabled } = require('../../verification'),
   { evaluateGate } = require('../../verification/gate'),
   { AUDIT_DIFF } = require('../../../constants'),
-  // Thresholds mirror extensions/memory-layer/state.ts (CHECKPOINT_INTERVAL /
-  // AUTO_DECISION_COOLDOWN) and the hooks-engine passive-capture defaults.
-  CHECKPOINT_EVERY = 10,
+  // Cooldown mirrors AUTO_DECISION_COOLDOWN in extensions/memory-layer/state.ts.
+  // The checkpoint interval is config-driven (checkpointInterval()) — the old
+  // hard-coded 10 was duplicated here and in state.ts and drifted.
   COOLDOWN_MS = 60000;
 
 function extractInlineAssistantText(payload) {
@@ -253,12 +255,15 @@ async function runStopCapture({
       }
     }
 
-    // Dream: claim the once-per-session flag under lock, dispatch outside it.
+    // Dream: cadence-driven (first at dream.first_turn, then every
+    // dream.every_n_turns). The latch stores the last fire turn, so a long
+    // session dreams repeatedly instead of exactly once.
     {
       const runDream = await mutate((state) => {
-        if (!shouldDream(turnCount, state.dreamTriggeredThisSession)) {
+        if (!shouldDream(turnCount, state.lastDreamTurn || 0)) {
           return false;
         }
+        state.lastDreamTurn = turnCount;
         state.dreamTriggeredThisSession = true;
         return true;
       });
@@ -293,13 +298,21 @@ async function runStopCapture({
           }
         }
 
-        if (shouldCheckpoint(turnCount, CHECKPOINT_EVERY)) {
-          const snapshot = await mutate((state) => ({
-            sessionId: state.sessionId,
-            turnCount: state.turnCount,
-            memoriesSavedThisSession: state.memoriesSavedThisSession,
-            editedFiles: state.editedFiles,
-          }));
+        // Turn-interval boundary OR checkpoint.edit_trigger new edited files.
+        const due = await mutate((state) => {
+          const since = Math.max(0, (state.editedFiles || []).length - (state.editedAtLastCheckpoint || 0));
+          return shouldCheckpoint(turnCount, checkpointInterval(), since) ? since : -1;
+        });
+        if (due >= 0) {
+          const snapshot = await mutate((state) => {
+            state.editedAtLastCheckpoint = (state.editedFiles || []).length;
+            return {
+              sessionId: state.sessionId,
+              turnCount: state.turnCount,
+              memoriesSavedThisSession: state.memoriesSavedThisSession,
+              editedFiles: state.editedFiles,
+            };
+          });
           await checkpoint({ dispatch, state: snapshot, project, repos });
         }
       }
@@ -309,4 +322,20 @@ async function runStopCapture({
   }
 }
 
-module.exports = { handleStop, handleVerifyGate, runStopCapture };
+/**
+ * Session-end fallback: a session that never dreamed but ran long enough still
+ * gets one Dream Cycle before it closes (config.dream.session_end_min_turns).
+ */
+async function maybeDreamAtSessionEnd({ dispatch, state }) {
+  try {
+    if (!shouldDreamAtSessionEnd((state && state.turnCount) || 0, Boolean(state && state.dreamTriggeredThisSession))) {
+      return false;
+    }
+    await dispatch('dream', {});
+    return true;
+  } catch {
+    return false; // Dream at session end is best-effort.
+  }
+}
+
+module.exports = { handleStop, handleVerifyGate, runStopCapture, maybeDreamAtSessionEnd };

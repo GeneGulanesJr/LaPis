@@ -33,7 +33,7 @@ function contextDecisionEnabled() {
 
 // Prompt-path wire settings: a tight cap and no retries, so a hook process
 // never waits on (or is kept alive by) a slow provider.
-const PROMPT_FILTER_DEFAULTS = { threshold: 0.5, timeoutMs: 2000 };
+const PROMPT_FILTER_DEFAULTS = { threshold: 0.25, timeoutMs: 2000 };
 
 function promptFilterSettings() {
   const cfg = getConfig().judgment || {};
