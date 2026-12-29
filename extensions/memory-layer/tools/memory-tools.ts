@@ -4,6 +4,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from './schema';
 import { normalizeToolResult } from './tool-result';
 import { renderCompactToolResult } from './render';
+import { getContextBudget } from '../../../src/hooks-engine/context-builder.js';
 
 interface MemoryDeps {
   state: typeof state;
@@ -611,7 +612,11 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     parameters: Type.Object({
       query: Type.String({ description: 'Topic or keyword' }),
       deep: Type.Optional(Type.Boolean({ description: 'More results', default: false })),
-      'token-budget': Type.Optional(Type.Number({ description: 'Max tokens to use (default: 2000)', default: 2000 })),
+      'token-budget': Type.Optional(
+        Type.Number({
+          description: 'Max tokens to use (default: the context budget, config.context.token_budget)',
+        }),
+      ),
     }),
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
@@ -623,11 +628,12 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
             isError: true,
           };
         }
-        const tokenBudget = params['token-budget'] || 2000,
+        const budget = getContextBudget(),
+          tokenBudget = params['token-budget'] || budget.token_budget,
           result = await deps.mem('context', {
             project: deps.state.currentProject,
             query: params.query,
-            limit: '50',
+            limit: String(budget.search_max_rows),
             'token-budget': String(tokenBudget),
             deep: params.deep ? 'true' : 'false',
             ...(deps.state.sessionId ? { 'session-id': String(deps.state.sessionId) } : {}),

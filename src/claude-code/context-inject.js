@@ -15,7 +15,12 @@
 
 const path = require('node:path'),
   { CONTEXT } = require('../../constants'),
-  { buildContextBlock, capInjectedContext, appendExtensionHint } = require('../hooks-engine/context-builder'),
+  {
+    buildContextBlock,
+    capInjectedContext,
+    appendExtensionHint,
+    getContextBudget,
+  } = require('../hooks-engine/context-builder'),
   { findMatchingRepo, resolveCwd } = require('../hooks-engine/project'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   { getConfig } = require('../../config'),
@@ -26,11 +31,12 @@ const path = require('node:path'),
  * Returns { contextResult, crossProjectResult } (each may be null on failure).
  */
 async function fetchContext({ dispatch, project, limit, query, sessionId, extraArgs }) {
-  const baseArgs = {
+  const budget = getContextBudget(),
+    baseArgs = {
       ...extraArgs,
       project,
       limit: String(limit),
-      'token-budget': String(CONTEXT.TOKEN_BUDGET_DEFAULT || 2000),
+      'token-budget': String(budget.token_budget),
       ...(sessionId ? { 'session-id': String(sessionId) } : {}),
       ...(query ? { query } : {}),
     },
@@ -42,7 +48,7 @@ async function fetchContext({ dispatch, project, limit, query, sessionId, extraA
   const crossProjectResult = await dispatch('context', {
     'all-projects': 'true',
     limit: String(CONTEXT.PROJECT_SUMMARY_LIMIT),
-    'token-budget': String(CONTEXT.TOKEN_BUDGET_DEFAULT || 2000),
+    'token-budget': String(budget.token_budget),
     ...(sessionId ? { 'session-id': String(sessionId) } : {}),
   });
   return { contextResult: null, crossProjectResult };
@@ -68,7 +74,8 @@ async function fetchCheckState(dispatch, cwd) {
  * @returns {Promise<object|null>}
  */
 async function collectContext({ dispatch, getKnownRepos, project, cwd, query = null, sessionId = null, contextArgs }) {
-  const limit = query ? CONTEXT.PROMPT_RELEVANT_LIMIT : CONTEXT.PROJECT_SUMMARY_LIMIT,
+  const budget = getContextBudget(),
+    limit = query ? budget.prompt_inject_limit : CONTEXT.PROJECT_SUMMARY_LIMIT,
     [{ contextResult, crossProjectResult }, checkState] = await Promise.all([
       fetchContext({
         dispatch,
@@ -95,12 +102,12 @@ async function collectContext({ dispatch, getKnownRepos, project, cwd, query = n
     resolvedCwd = path.resolve(resolveCwd(cwd)),
     cwdRepo = findMatchingRepo(resolvedCwd, repos);
 
-  let effectiveObservations = [];
-  if (query) {
-    const matched = isNewProject ? crossProjectResult.observations || [] : observations;
+  const matched = isNewProject ? crossProjectResult.observations || [] : observations,
     // Regex auto-captures are unreviewed claims: searchable, never injected as facts.
+    // Applied for BOTH paths — gating on `query` made session-start and
+    // post-compact inject zero memories (the project summary fetches
+    // observations with no query).
     effectiveObservations = matched.filter((o) => o && !isAutoCaptured(o));
-  }
   return {
     promptQuery: query,
     currentProject: project,
@@ -118,6 +125,7 @@ async function collectContext({ dispatch, getKnownRepos, project, cwd, query = n
     crossProjectSuggestions: effectiveContext.cross_project_suggestions || [],
     checkState,
     repos,
+    budget,
   };
 }
 
@@ -145,7 +153,7 @@ async function assembleContextLines(opts) {
   if (!bag) {
     return null;
   }
-  return { lines: renderContextLines(bag), cwdRepo: bag.cwdRepo };
+  return { lines: renderContextLines(bag), cwdRepo: bag.cwdRepo, budget: bag.budget };
 }
 
 /** Capped convenience wrapper returning the final markdown string (or null). */
@@ -159,7 +167,7 @@ async function buildInjectedContext(opts) {
   if (!assembled) {
     return null;
   }
-  return capInjectedContext(assembled.lines.join('\n'));
+  return capInjectedContext(assembled.lines.join('\n'), assembled.budget);
 }
 
 module.exports = {

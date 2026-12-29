@@ -62,9 +62,11 @@ describe('hooks-engine context-builder: capInjectedContext', () => {
   });
 
   test('truncates over limit with ellipsis', () => {
-    const long = 'a'.repeat(5000),
+    // The configured ceiling (config.context.max_injected_chars) is 12000.
+    const long = 'a'.repeat(20000),
       out = capInjectedContext(long);
     expect(out.length).toBeLessThan(long.length);
+    expect(out.length).toBe(12000);
     expect(out.endsWith('…')).toBe(true);
   });
 });
@@ -113,24 +115,38 @@ describe('hooks-engine context-builder: buildContextBlock', () => {
     expect(lines.join('\n')).not.toContain('(stale)');
   });
 
-  test('injects one memory for policy prompts, two for navigation', () => {
+  test('renders up to the budget prompt_inject_limit for every prompt kind', () => {
+    // Budget-driven since P1: the old hard-coded 1/2 slice hid fetched memories.
     const obs = [
-        { type: 'decision', title: 'MatchedDecAlpha', trust_score: 0.95, content: '**What**: x\n**Where**: src/a.js' },
-        { type: 'bugfix', title: 'MatchedFixBeta', trust_score: 0.95, content: '**What**: y\n**Where**: src/b.js' },
-      ],
+      { type: 'decision', title: 'MatchedDecAlpha', trust_score: 0.95, content: '**What**: x\n**Where**: src/a.js' },
+      { type: 'bugfix', title: 'MatchedFixBeta', trust_score: 0.95, content: '**What**: y\n**Where**: src/b.js' },
+      { type: 'bugfix', title: 'MatchedFixGamma', trust_score: 0.95, content: '**What**: z\n**Where**: src/c.js' },
+    ];
+    const more = Array.from({ length: 4 }, (_, i) => ({
+        type: 'decision',
+        title: `Matched${i}`,
+        trust_score: 0.9,
+        content: '**What**: x',
+      })),
+      // 7 observations; the budget renders the first 5.
+      sameTrust = [obs[0], obs[1], obs[2], ...more],
       policy = buildContextBlock({
         ...baseBag,
         promptQuery: 'what should the agent do',
-        effectiveObservations: obs,
-      }),
-      nav = (() => {
-        expect(policy.join('\n')).toContain('MatchedDecAlpha');
-        expect(policy.join('\n')).not.toContain('MatchedFixBeta');
-
-        return buildContextBlock({ ...baseBag, promptQuery: 'where is the module path', effectiveObservations: obs });
-      })();
-    expect(nav.join('\n')).toContain('MatchedDecAlpha');
-    expect(nav.join('\n')).toContain('MatchedFixBeta');
+        effectiveObservations: sameTrust,
+      }).join('\n'),
+      nav = buildContextBlock({
+        ...baseBag,
+        promptQuery: 'where is the module path',
+        effectiveObservations: sameTrust,
+      }).join('\n');
+    for (const content of [policy, nav]) {
+      expect(content).toContain('MatchedDecAlpha');
+      expect(content).toContain('MatchedFixBeta');
+      expect(content).toContain('MatchedFixGamma');
+      expect(content).toContain('Matched1');
+      expect(content).not.toContain('Matched3');
+    }
   });
 
   test('flags a memory only when its linked code changed', () => {

@@ -11,6 +11,7 @@ import {
   buildContextBlock,
   buildSourceLookupGuidance,
   capInjectedContext,
+  getContextBudget,
 } from '../../../src/hooks-engine/context-builder.js';
 import { isAutoCaptured } from '../../../src/hooks-engine/passive-capture.js';
 import {
@@ -55,7 +56,13 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       return;
     }
 
-    const promptQuery = extractUserPrompt(event);
+    const promptQuery = extractUserPrompt(event),
+      // The Pi host exposes the active model's window: the budget scales with it
+      // (clamp(window/20, floor, configured)); unknown → the flat defaults.
+      budget = getContextBudget({
+        contextWindow: (ctx as any)?.model?.contextWindow,
+        config: deps.getConfig ? deps.getConfig() : undefined,
+      });
     if (isSourceAuthoritativePrompt(promptQuery)) {
       const repos = await deps.getKnownRepos(),
         guidance = buildSourceLookupGuidance(repos, ctx.cwd, deps.state.currentProject);
@@ -71,7 +78,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       return;
     }
 
-    const defaultContextLimit = promptQuery ? CONTEXT.PROMPT_RELEVANT_LIMIT : CONTEXT.PROJECT_SUMMARY_LIMIT,
+    const defaultContextLimit = promptQuery ? budget.prompt_inject_limit : CONTEXT.PROJECT_SUMMARY_LIMIT,
       configuredContextLimit = Number(deps.getSettings?.()?.contextLimit),
       contextLimit =
         Number.isFinite(configuredContextLimit) && configuredContextLimit > 0
@@ -80,7 +87,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       contextResult = await deps.mem('context', {
         project: deps.state.currentProject,
         limit: String(contextLimit),
-        'token-budget': String(CONTEXT.TOKEN_BUDGET_DEFAULT || 2000),
+        'token-budget': String(budget.token_budget),
         ...(promptQuery ? { query: promptQuery } : {}),
         ...(deps.state.sessionId ? { 'session-id': String(deps.state.sessionId) } : {}),
       }),
@@ -92,7 +99,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       crossProjectResult = await deps.mem('context', {
         'all-projects': 'true',
         limit: String(CONTEXT.PROJECT_SUMMARY_LIMIT),
-        'token-budget': String(CONTEXT.TOKEN_BUDGET_DEFAULT || 2000),
+        'token-budget': String(budget.token_budget),
         ...(deps.state.sessionId ? { 'session-id': String(deps.state.sessionId) } : {}),
       });
     }
@@ -141,12 +148,11 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
         return crossProjectResult !== null && !projectContext;
       })();
     {
-      let effectiveObservations: any[] = [];
-      if (promptQuery) {
-        const matched = isNewProject ? (crossProjectResult!.observations as any[]) || [] : observations;
-        // Regex auto-captures are unreviewed claims: searchable, never injected as facts.
+      // Auto-captures are unreviewed claims: searchable, never injected as facts.
+      // Applies to the plain project summary too (no prompt) — dropping them
+      // unconditionally injected zero memories at session start.
+      const matched = isNewProject ? (crossProjectResult!.observations as any[]) || [] : observations,
         effectiveObservations = matched.filter((o) => o && !isAutoCaptured(o));
-      }
       const effectiveStats = isNewProject ? (crossProjectResult!.stats as any) : stats;
 
       deps.state.hasInjectedContext = true;
@@ -171,6 +177,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
             crossProjectSuggestions: effectiveContext.cross_project_suggestions || [],
             checkState,
             repos,
+            budget,
           });
 
         if (!cwdRepo) {
@@ -190,9 +197,9 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
             preflightResult = await deps.mem('preflight', {
               repo: cwdRepo.name,
               task: promptQuery,
-              'code-limit': String(CONTEXT.PREFLIGHT_CODE_LIMIT || 3),
-              'memory-limit': String(CONTEXT.PREFLIGHT_MEMORY_LIMIT || 2),
-              'doc-limit': String(CONTEXT.PREFLIGHT_DOC_LIMIT || 1),
+              'code-limit': String(budget.preflight.code),
+              'memory-limit': String(budget.preflight.memory),
+              'doc-limit': String(budget.preflight.docs),
             });
             if (preflightResult && !preflightResult.error) {
               appendPreflightBlock(lines, preflightResult);
@@ -224,7 +231,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
         return {
           message: {
             customType: 'memory-context',
-            content: capInjectedContext(lines.join('\n')),
+            content: capInjectedContext(lines.join('\n'), budget),
             display: false,
           },
         };

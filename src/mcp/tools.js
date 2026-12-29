@@ -55,6 +55,9 @@ const CODE_MODE_TO_COMMAND = {
   CODE_MODES = Object.keys(CODE_MODE_TO_COMMAND),
   DOC_MODES = Object.keys(DOC_MODE_TO_COMMAND);
 
+// One context-budget accessor shared with the Pi/Claude Code/Hermes transports.
+const { getContextBudget } = require('../hooks-engine/context-builder');
+
 // --- small JSON-schema helpers (plain objects — no Zod, per SDK low-level Server) ---
 
 /**
@@ -336,14 +339,20 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
       inputSchema: obj({
         query: { schema: str('Topic or keyword') },
         deep: { schema: opt(bool('More results')), optional: true },
-        token_budget: { schema: opt(num('Max tokens to use (default: 2000)')), optional: true },
+        token_budget: {
+          schema: opt(num('Max tokens to use (default: the context budget, config.context.token_budget)')),
+          optional: true,
+        },
       }),
       toCommand(p, ctx) {
-        const tokenBudget = p.token_budget || 2000,
+        // Same budget accessor every transport reads; ctx.contextWindow lets a
+        // host that knows the model window scale it.
+        const budget = getContextBudget({ contextWindow: ctx?.contextWindow }),
+          tokenBudget = p.token_budget || budget.token_budget,
           args = {
             project: ctx.project || 'unknown',
             query: p.query,
-            limit: '50',
+            limit: String(budget.search_max_rows),
             [kebab('token_budget')]: String(tokenBudget),
             deep: p.deep ? 'true' : 'false',
           };

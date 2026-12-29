@@ -319,7 +319,15 @@ describe('rich context injection', () => {
     expect(deps.state.currentProject).toBe('netcrawl');
   });
 
-  test('navigation prompts can include two related memories but no more', async () => {
+  test('navigation prompts render up to the context budget prompt_inject_limit', async () => {
+    // Budget-driven since P1: the old hard-coded 1/2 slice ignored both the
+    // fetched count and the configured budget. The default budget is 5.
+    const observations = Array.from({ length: 7 }, (_, i) => ({
+      type: 'architecture',
+      title: `Memory ${i + 1}`,
+      trust_score: 0.95,
+      content: `**Where**: extensions/memory-layer/hooks/context-injection.ts wires startup context ${i + 1}`,
+    }));
     const deps = buildDeps({
         mem: vi.fn().mockResolvedValue({
           observations: [
@@ -335,12 +343,7 @@ describe('rich context injection', () => {
               trust_score: 0.95,
               content: '**Where**: extensions/memory-layer/index.ts registers the hooks',
             },
-            {
-              type: 'architecture',
-              title: 'Extra unrelated memory',
-              trust_score: 0.95,
-              content: '**Where**: src/extra.js should not be injected',
-            },
+            ...observations,
           ],
           personal: [],
           stats: { total_memories: 10, total_personal: 0, active_workflows: 0 },
@@ -353,7 +356,8 @@ describe('rich context injection', () => {
 
     expect(content).toContain('[architecture] Context hook module');
     expect(content).toContain('[architecture] Extension composition module');
-    expect(content).not.toContain('Extra unrelated memory');
+    expect(content).toContain('[architecture] Memory 3');
+    expect(content).not.toContain('[architecture] Memory 6');
   });
 });
 

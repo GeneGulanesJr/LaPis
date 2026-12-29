@@ -1,0 +1,320 @@
+// P1: the model-aware context budget. One accessor (getContextBudget) with flat
+// large-context defaults from config.context, scaling down for small windows,
+// shared by Pi, Claude Code, Hermes, MCP and the memory tools.
+const path = require('node:path'),
+  {
+    getContextBudget,
+    capInjectedContext,
+    buildContextBlock,
+    CONTEXT_BUDGET_FLOOR,
+  } = require('../src/hooks-engine/context-builder'),
+  { DEFAULTS } = require('../config');
+
+describe('getContextBudget', () => {
+  test('flat large-context defaults when no window is known', () => {
+    const b = getContextBudget({ config: { context: DEFAULTS.context } });
+    expect(b).toMatchObject({
+      max_injected_chars: 12000,
+      token_budget: 8000,
+      prompt_inject_limit: 5,
+      snippet_chars: 600,
+      preflight: { code: 10, memory: 5, docs: 3 },
+      search_max_rows: 200,
+      window: null,
+      scaled: false,
+    });
+    expect(b.truncate_content_chars).toBe(300); // derived: snippet_chars / 2
+  });
+
+  test('scales down for a small window to the documented floor', () => {
+    const b = getContextBudget({ config: { context: DEFAULTS.context }, contextWindow: 8000 });
+    expect(b).toMatchObject({
+      token_budget: CONTEXT_BUDGET_FLOOR.token_budget,
+      max_injected_chars: CONTEXT_BUDGET_FLOOR.max_injected_chars,
+      prompt_inject_limit: CONTEXT_BUDGET_FLOOR.prompt_inject_limit,
+      snippet_chars: CONTEXT_BUDGET_FLOOR.snippet_chars,
+      preflight: { ...CONTEXT_BUDGET_FLOOR.preflight },
+      search_max_rows: CONTEXT_BUDGET_FLOOR.search_max_rows,
+      scaled: true,
+      window: 8000,
+    });
+    expect(b.truncate_content_chars).toBe(100);
+  });
+
+  test('scales proportionally at 128k and stays capped at the configured max for 200k+', () => {
+    const mid = getContextBudget({ config: { context: DEFAULTS.context }, contextWindow: 128000 });
+    expect(mid.token_budget).toBe(6400); // 128k/20
+    expect(mid.prompt_inject_limit).toBe(4);
+
+    for (const w of [200000, 1000000]) {
+      const big = getContextBudget({ config: { context: DEFAULTS.context }, contextWindow: w });
+      expect(big.token_budget).toBe(DEFAULTS.context.token_budget);
+      expect(big.max_injected_chars).toBe(DEFAULTS.context.max_injected_chars);
+      expect(big.prompt_inject_limit).toBe(DEFAULTS.context.prompt_inject_limit);
+    }
+  });
+
+  test('config.context values override the defaults', () => {
+    const b = getContextBudget({ config: { context: { token_budget: 3000, preflight: { code: 7 } } } });
+    expect(b.token_budget).toBe(3000);
+    expect(b.preflight.code).toBe(7);
+    expect(b.preflight.memory).toBe(5); // untouched default
+  });
+
+  test('a partial config object never yields NaN or zero budgets', () => {
+    const b = getContextBudget({ config: { context: { token_budget: 'nope', snippet_chars: 0 } } });
+    expect(b.token_budget).toBeGreaterThan(0);
+    expect(b.snippet_chars).toBeGreaterThan(0);
+  });
+
+  test('env overrides flow through getConfig (LAPIS_CONTEXT_TOKEN_BUDGET)', () => {
+    const prev = process.env.LAPIS_CONTEXT_TOKEN_BUDGET,
+      { resetConfigCache } = require('../config');
+    try {
+      process.env.LAPIS_CONTEXT_TOKEN_BUDGET = '4321';
+      resetConfigCache();
+      expect(getContextBudget().token_budget).toBe(4321);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.LAPIS_CONTEXT_TOKEN_BUDGET;
+      } else {
+        process.env.LAPIS_CONTEXT_TOKEN_BUDGET = prev;
+      }
+      resetConfigCache();
+    }
+  });
+});
+
+describe('capInjectedContext honors the budget', () => {
+  test('default cap is the configured max_injected_chars', () => {
+    const long = 'x'.repeat(20000),
+      capped = capInjectedContext(long);
+    expect(capped.length).toBe(12000);
+    expect(capped.endsWith('…')).toBe(true);
+  });
+
+  test('an explicit budget sets the ceiling and short blocks pass through', () => {
+    const small = { max_injected_chars: 50 };
+    expect(capInjectedContext('x'.repeat(500), small).length).toBe(50);
+    expect(capInjectedContext('short', small)).toBe('short');
+  });
+});
+
+describe('rendered memory count follows the budget', () => {
+  const obs = (n) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: i + 1,
+      title: `Memory ${i + 1}`,
+      type: 'decision',
+      content: `**What**: thing ${i + 1}`,
+      scope: 'project',
+      trust_score: 0.8,
+    }));
+
+  const render = (bag) =>
+    buildContextBlock({
+      promptQuery: 'how does auth work',
+      currentProject: 'p',
+      projectDir: '/tmp/p',
+      cwdRepo: null,
+      isStale: false,
+      isNewProject: false,
+      effectiveObservations: bag.observations,
+      personal: [],
+      effectiveStats: { total_memories: 9, total_personal: 0 },
+      topic: null,
+      budget: bag.budget,
+    }).join('\n');
+
+  test('the default budget renders up to 5 memories', () => {
+    const content = render({ observations: obs(9), budget: getContextBudget({ config: {} }) });
+    expect(content).toContain('Memory 5');
+    expect(content).not.toContain('Memory 6');
+  });
+
+  test('a smaller budget renders fewer (the old 1-memory behavior is the floor)', () => {
+    const content = render({
+      observations: obs(9),
+      budget: getContextBudget({ config: {}, contextWindow: 8000 }),
+    });
+    expect(content).toContain('Memory 1');
+    expect(content).not.toContain('Memory 2');
+  });
+
+  test('the snippet length follows snippet_chars', () => {
+    const longObs = [
+      {
+        id: 1,
+        title: 'Long memory',
+        type: 'decision',
+        content: `**What**: ${'A'.repeat(2000)}`,
+        scope: 'project',
+        trust_score: 0.8,
+      },
+    ];
+    const big = render({ observations: longObs, budget: getContextBudget({ config: {} }) }),
+      small = render({
+        observations: longObs,
+        budget: getContextBudget({ config: {}, contextWindow: 8000 }),
+      });
+    const snippetOf = (s) => s.split('\n').find((l) => l.trim().startsWith('What: '));
+    expect(snippetOf(big).length).toBeGreaterThan(snippetOf(small).length);
+    expect(snippetOf(big).trim().length).toBeLessThanOrEqual(600);
+    expect(snippetOf(small).trim().length).toBeLessThanOrEqual(180);
+  });
+});
+
+describe('transports share one budget accessor', () => {
+  test('Pi hook passes the budget token-budget and preflight limits', async () => {
+    const { registerBeforeAgentStart } = await import('../extensions/memory-layer/hooks/context-injection.ts');
+    let handler;
+    const calls = [],
+      mem = vi.fn(async (cmd, args) => {
+        calls.push({ cmd, args });
+        return { observations: [], personal: [], stats: { total_memories: 1, total_personal: 0 } };
+      });
+    registerBeforeAgentStart(
+      { on: (_e, cb) => (handler = cb) },
+      {
+        state: { currentProject: 'p', hasInjectedContext: false, sessionId: 1 },
+        mem,
+        getKnownRepos: vi
+          .fn()
+          .mockResolvedValue([{ name: 'Repo', path: process.cwd(), file_count: 1, symbol_count: 2 }]),
+        isRepoStale: vi.fn().mockReturnValue(false),
+        getSettings: () => ({}),
+        getConfig: () => ({ context: DEFAULTS.context }),
+      },
+    );
+    await handler({ prompt: 'how does auth work?' }, { cwd: process.cwd(), model: { contextWindow: 1000000 } });
+    const contextCall = calls.find((c) => c.cmd === 'context');
+    expect(contextCall.args['token-budget']).toBe('8000');
+    // Default fetch limit is the budget's prompt_inject_limit (5), not the old 3.
+    expect(contextCall.args.limit).toBe('5');
+  });
+
+  test('Claude Code context-inject uses the same token budget', async () => {
+    const { fetchContext } = require('../src/claude-code/context-inject'),
+      calls = [],
+      dispatch = async (cmd, args) => {
+        calls.push({ cmd, args });
+        return { observations: [], personal: [], stats: {} };
+      };
+    await fetchContext({ dispatch, project: 'p', limit: 5, query: 'q' });
+    expect(calls[0].args['token-budget']).toBe('8000');
+  });
+
+  test('MCP memory-load-context uses the same budget and scales with ctx.contextWindow', () => {
+    const { tools } = require('../src/mcp/tools'),
+      tool = tools.find((t) => t.name === 'memory-load-context'),
+      flat = tool.toCommand({ query: 'auth' }, { project: 'p' }),
+      small = tool.toCommand({ query: 'auth' }, { project: 'p', contextWindow: 8000 });
+    expect(flat.args['token-budget']).toBe('8000');
+    expect(flat.args.limit).toBe('200');
+    expect(small.args['token-budget']).toBe('500');
+    expect(small.args.limit).toBe('50');
+  });
+
+  test('the Pi memory-load-context tool defaults to the same budget', () => {
+    const src = require('fs').readFileSync(
+      path.join(__dirname, '..', 'extensions', 'memory-layer', 'tools', 'memory-tools.ts'),
+      'utf8',
+    );
+    expect(src).toMatch(/getContextBudget\(\)/);
+    expect(src).not.toMatch(/params\['token-budget'\]\s*\|\|\s*2000/);
+  });
+});
+
+describe('preflight block survives capInjectedContext', () => {
+  test('a long memory block does not push a large preflight block out', () => {
+    const { appendPreflightBlock } = require('../src/hooks-engine/preflight-assembly'),
+      lines = buildContextBlock({
+        promptQuery: 'add duplicate notification prefs',
+        currentProject: 'p',
+        projectDir: '/tmp/p',
+        cwdRepo: null,
+        isStale: false,
+        isNewProject: false,
+        effectiveObservations: Array.from({ length: 5 }, (_, i) => ({
+          id: i + 1,
+          title: `Memory ${i}`,
+          type: 'decision',
+          content: `**What**: ${'details '.repeat(200)}`,
+          trust_score: 0.8,
+        })),
+        personal: [],
+        effectiveStats: { total_memories: 9, total_personal: 0 },
+        topic: null,
+      });
+    appendPreflightBlock(lines, {
+      risk: 'high',
+      recommended_action: 'Reuse the existing notification-prefs module.',
+      duplicate_warnings: [{ symbol: 'notificationPrefs', file: 'src/prefs.js' }],
+      likely_existing_code: [{ symbol: 'notificationPrefs', kind: 'function', file: 'src/prefs.js', line: 12 }],
+      related_files: ['src/prefs.js', 'test/prefs.test.js'],
+    });
+
+    const rendered = lines.join('\n'),
+      capped = capInjectedContext(rendered, getContextBudget({ config: {} }));
+    expect(rendered).toContain('### Preflight — Before Coding');
+    expect(capped).toContain('### Preflight — Before Coding');
+    // The ceiling is still enforced.
+    expect(capped.length).toBeLessThanOrEqual(12000);
+  });
+});
+
+describe('compaction planner threshold follows the model window', () => {
+  test('defaultThresholdFor: half the window, 100k when unknown', async () => {
+    const { defaultThresholdFor, readPlannerSettings } =
+      await import('../extensions/memory-layer/hooks/decision-compaction-planner.ts');
+    expect(defaultThresholdFor(undefined)).toBe(100_000);
+    expect(defaultThresholdFor(0)).toBe(100_000);
+    expect(defaultThresholdFor(200_000)).toBe(100_000);
+    expect(defaultThresholdFor(1_000_000)).toBe(500_000);
+    expect(defaultThresholdFor(8_000)).toBe(4000);
+
+    const withWindow = readPlannerSettings({ compaction: { judg: 'heuristic-legacy' } }, 1_000_000);
+    expect(withWindow.thresholdTokens).toBe(500_000);
+    const explicit = readPlannerSettings(
+      { compaction: { judg: 'heuristic-legacy', judgThresholdTokens: 1234 } },
+      1_000_000,
+    );
+    expect(explicit.thresholdTokens).toBe(1234);
+  });
+
+  test('the file ledger is not truncated to the last 20 entries', () => {
+    const src = require('fs').readFileSync(
+      path.join(__dirname, '..', 'extensions', 'memory-layer', 'hooks', 'decision-compaction-planner.ts'),
+      'utf8',
+    );
+    expect(src).not.toMatch(/readFiles\.slice\(-20\)/);
+    expect(src).not.toMatch(/modifiedFiles\.slice\(-20\)/);
+  });
+});
+
+describe('claude-code injects memories at session start (no query)', () => {
+  test('effectiveObservations are filled when query is null', async () => {
+    const { collectContext } = require('../src/claude-code/context-inject'),
+      bag = await collectContext({
+        dispatch: async () => ({
+          observations: [
+            { id: 1, title: 'Decision A', type: 'decision', content: 'a' },
+            {
+              id: 2,
+              title: 'Auto capture',
+              type: 'discovery',
+              content: '**What**: Auto-detected todo fix (confidence: 0.8)',
+            },
+          ],
+          personal: [],
+          stats: {},
+        }),
+        getKnownRepos: () => [],
+        project: 'p',
+        cwd: process.cwd(),
+        query: null,
+      });
+    expect(bag.effectiveObservations.map((o) => o.title)).toEqual(['Decision A']);
+    expect(bag.budget.token_budget).toBe(8000);
+  });
+});

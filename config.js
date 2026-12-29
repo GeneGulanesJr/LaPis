@@ -20,6 +20,19 @@ const path = require('path'),
     },
     compact_every_n_sessions: 5,
     context_limit: 5, // Used by memory-store.js context command — do not remove
+    // Context budget for the model's window. These are the large-context
+    // defaults; a transport that knows the model window scales them down with
+    // clamp(window/20, floor, configured) (see getContextBudget() in
+    // src/hooks-engine/context-builder.js). The legacy small-window profile is
+    // documented in docs/CONFIGURATION.md.
+    context: {
+      max_injected_chars: 12000, // auto-injected block ceiling (was 1800)
+      token_budget: 8000, // tokens the context command may spend (was 2000)
+      prompt_inject_limit: 5, // memories rendered per prompt (was 1)
+      snippet_chars: 600, // per-memory snippet length (was 180)
+      preflight: { code: 10, memory: 5, docs: 3 }, // was 3/2/1
+      search_max_rows: 200, // candidate rows fetched per search (was 50)
+    },
     tier_config_path: path.join(HOME, '.pi', 'memory', 'tier.jsonc'),
     // Auto-switch `index-repo` to async when file count exceeds this threshold.
     // Override with the LAPIS_ASYNC_INDEX_THRESHOLD env var or via config.jsonc.
@@ -215,6 +228,40 @@ function applyEnvOverrides(config) {
       oc.mode = m;
     }
   }
+  // context.* integer overrides (LAPIS_CONTEXT_TOKEN_BUDGET, …); invalid values
+  // are ignored so a typo never silently zeroes a budget.
+  {
+    const ctx = config.context || (config.context = {}),
+      positive = (value) => {
+        if (value === undefined || String(value).trim() === '') {
+          return null;
+        }
+        const n = parseInt(value, 10);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      };
+    for (const [envName, key] of [
+      ['LAPIS_CONTEXT_MAX_INJECTED_CHARS', 'max_injected_chars'],
+      ['LAPIS_CONTEXT_TOKEN_BUDGET', 'token_budget'],
+      ['LAPIS_CONTEXT_PROMPT_INJECT_LIMIT', 'prompt_inject_limit'],
+      ['LAPIS_CONTEXT_SNIPPET_CHARS', 'snippet_chars'],
+      ['LAPIS_CONTEXT_SEARCH_MAX_ROWS', 'search_max_rows'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        ctx[key] = v;
+      }
+    }
+    for (const [envName, key] of [
+      ['LAPIS_CONTEXT_PREFLIGHT_CODE', 'code'],
+      ['LAPIS_CONTEXT_PREFLIGHT_MEMORY', 'memory'],
+      ['LAPIS_CONTEXT_PREFLIGHT_DOCS', 'docs'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        (ctx.preflight || (ctx.preflight = {}))[key] = v;
+      }
+    }
+  }
   const j = config.judgment || (config.judgment = {});
   if (process.env.LAPIS_JUDGE_PROVIDER) j.provider = process.env.LAPIS_JUDGE_PROVIDER;
   // Deprecated alias (kept for one release): provider 'jev' was renamed
@@ -253,7 +300,7 @@ function loadConfig() {
     // nested judgment fields (provider/disables) — re-clone the section first
     // or every load would pollute the shared DEFAULTS object.
     merged.judgment = deepMerge(DEFAULTS.judgment, merged.judgment || {});
-    for (const section of ['auto_index', 'tool_guardrails', 'verification', 'output_compression']) {
+    for (const section of ['auto_index', 'tool_guardrails', 'verification', 'output_compression', 'context']) {
       merged[section] = deepMerge(DEFAULTS[section], merged[section] || {});
     }
     merged.db_path = expandTilde(merged.db_path);

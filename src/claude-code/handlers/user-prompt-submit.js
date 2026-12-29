@@ -18,8 +18,7 @@
  * rejecting — best-effort, never blocks the prompt.
  */
 
-const { CONTEXT } = require('../../../constants'),
-  { findMatchingRepo } = require('../../hooks-engine/project'),
+const { findMatchingRepo } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
   { isPreflightWorthyPrompt } = require('../../hooks-engine/prompt-classifiers'),
   {
@@ -28,7 +27,7 @@ const { CONTEXT } = require('../../../constants'),
     appendCodingContextBlock,
     unwrapAnalysisData,
   } = require('../../hooks-engine/preflight-assembly'),
-  { capInjectedContext } = require('../../hooks-engine/context-builder'),
+  { capInjectedContext, getContextBudget } = require('../../hooks-engine/context-builder'),
   { collectContext, renderContextLines } = require('../context-inject'),
   { contextDecisionEnabled } = require('../../memory-domain/context-decision'),
   { makeMutate } = require('../state-mutate'),
@@ -42,13 +41,14 @@ async function fetchPreflight({ dispatch, cwdRepo, prompt }) {
     return { ran: false, result: null };
   }
   try {
-    const result = await dispatch('preflight', {
-      repo: cwdRepo.name,
-      task: prompt,
-      'code-limit': String(CONTEXT.PREFLIGHT_CODE_LIMIT || 3),
-      'memory-limit': String(CONTEXT.PREFLIGHT_MEMORY_LIMIT || 2),
-      'doc-limit': String(CONTEXT.PREFLIGHT_DOC_LIMIT || 1),
-    });
+    const budget = getContextBudget(),
+      result = await dispatch('preflight', {
+        repo: cwdRepo.name,
+        task: prompt,
+        'code-limit': String(budget.preflight.code),
+        'memory-limit': String(budget.preflight.memory),
+        'doc-limit': String(budget.preflight.docs),
+      });
     return { ran: true, result };
   } catch {
     // Preflight is best-effort; never block context injection.
@@ -176,7 +176,8 @@ async function run({ payload, dispatch, getKnownRepos, getKnownProjects, stateSt
       return null;
     }
 
-    const additionalContext = capInjectedContext(lines.join('\n'));
+    const budget = bag?.budget || getContextBudget(),
+      additionalContext = capInjectedContext(lines.join('\n'), budget);
     if (!additionalContext) {
       return null;
     }

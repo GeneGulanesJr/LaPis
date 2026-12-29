@@ -42,8 +42,18 @@ export type PlannerSettings = {
   path: string | null;
 };
 
+/**
+ * Default fire threshold for a model window: half the window, capped by the
+ * 100k fallback used when the host reports no window. A 200k model keeps the
+ * old 100k floor; a 1M model waits until ~500k before compacting.
+ */
+export function defaultThresholdFor(windowTokens?: number): number {
+  const w = Number(windowTokens);
+  return Number.isFinite(w) && w > 0 ? Math.max(1000, Math.round(w * 0.5)) : 100_000;
+}
+
 /** Pull planner config from the merged settings object that pi passes to us. */
-export function readPlannerSettings(settings: any): PlannerSettings {
+export function readPlannerSettings(settings: any, windowTokens?: number): PlannerSettings {
   const compaction = settings?.compaction ?? {};
   const envName = process.env.PI_COMPACTION_JUDG?.trim() || null;
   const envPath = process.env.PI_COMPACTION_JUDG_PATH?.trim() || null;
@@ -60,7 +70,7 @@ export function readPlannerSettings(settings: any): PlannerSettings {
     (envEnabled && (envName !== null || envPath !== null || compaction.judg != null)) ||
     (name !== null && name !== 'default' && name !== 'noop') ||
     path !== null;
-  const threshold = envThreshold ?? clampPlainInt(compaction.judgThresholdTokens, 100_000);
+  const threshold = envThreshold ?? clampPlainInt(compaction.judgThresholdTokens, defaultThresholdFor(windowTokens));
   const dryRun = envDryRun || compaction.judgDryRun === true;
 
   return { enabled, thresholdTokens: threshold, dryRun, name, path };
@@ -85,8 +95,8 @@ export function createDecisionCompactionPlanner(): PlannerHooks {
   ensureBuiltinJudgStrategies();
   return {
     register(pi) {
-      pi.on('session_before_compact', async (event, _ctx) => {
-        const settings = readPlannerSettings((event as any).preparation?.settings);
+      pi.on('session_before_compact', async (event, ctx) => {
+        const settings = readPlannerSettings((event as any).preparation?.settings, (ctx as any)?.model?.contextWindow);
         if (!settings.enabled) return undefined; // OFF path — let pi default run
         if (!shouldFire(settings, event)) return undefined;
 
@@ -310,8 +320,10 @@ function assembleSummary(input: {
   if (fileOps.readFiles.length || fileOps.modifiedFiles.length) {
     lines.push('');
     lines.push('### File operations');
-    if (fileOps.readFiles.length) lines.push(`- read: ${fileOps.readFiles.slice(-20).join(', ')}`);
-    if (fileOps.modifiedFiles.length) lines.push(`- modified: ${fileOps.modifiedFiles.slice(-20).join(', ')}`);
+    // No slice cap: the file ledger is the context handoff, and cutting it to
+    // the last 20 files silently dropped everything the session read first.
+    if (fileOps.readFiles.length) lines.push(`- read: ${fileOps.readFiles.join(', ')}`);
+    if (fileOps.modifiedFiles.length) lines.push(`- modified: ${fileOps.modifiedFiles.join(', ')}`);
   }
   if (keep.length > 0) {
     lines.push('');

@@ -38,13 +38,15 @@ function detectMcpProject(cwd) {
  * Accepts an injected `dispatch` (defaults to the real gateway) so tests
  * can pass the SDK's InMemoryTransport without touching the real DB.
  *
- * @param {{ dispatch?: Function, project?: string }} [opts]
+ * @param {{ dispatch?: Function, project?: string, contextWindow?: number }} [opts]
  * @returns {Server}
  */
 function createServer(opts = {}) {
   const dispatch = opts.dispatch || require('../cli/gateway').dispatch,
     project = opts.project || detectMcpProject(),
-    ctx = { project },
+    // contextWindow lets a host that knows the model window scale the context
+    // budget (clamp(window/20, floor, configured)); absent → flat defaults.
+    ctx = { project, contextWindow: opts.contextWindow },
     server = new Server(
       { name: SERVER_NAME, version: SERVER_VERSION },
       {

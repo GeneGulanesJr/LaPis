@@ -43,8 +43,7 @@ const fs = require('node:fs'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   { loadState, saveState, sessionStateDir } = require('./state-store'),
   { verificationEnabled } = require('../verification'),
-  { CONTEXT } = require('../../constants'),
-  { capInjectedContext, buildContextBlock } = require('../hooks-engine/context-builder');
+  { capInjectedContext, buildContextBlock, getContextBudget } = require('../hooks-engine/context-builder');
 
 /** Absolute path to this repo's `memory-store.js` entry point. */
 function lapisEntry() {
@@ -292,7 +291,8 @@ function checkStateFor(cwd) {
  */
 function injectContext(payload) {
   try {
-    const userMessage = (payload.extra && payload.extra.user_message) || '',
+    const budget = getContextBudget(),
+      userMessage = (payload.extra && payload.extra.user_message) || '',
       st = !(!userMessage || !payload.cwd) ? loadState(sessionStateDir(), payload.session_id) : undefined,
       args = !(!userMessage || !payload.cwd)
         ? [
@@ -303,7 +303,7 @@ function injectContext(payload) {
             '--project',
             projectKey(payload.cwd),
             '--token-budget',
-            String(CONTEXT.TOKEN_BUDGET_DEFAULT || 2000),
+            String(budget.token_budget),
           ]
         : undefined;
     if (!userMessage || !payload.cwd) {
@@ -334,6 +334,7 @@ function injectContext(payload) {
             crossProjectSuggestions: parsed.cross_project_suggestions || [],
             checkState: checkStateFor(payload.cwd),
             repos,
+            budget,
           })
         : undefined;
     if (res.status !== 0 || !res.stdout) {
@@ -343,7 +344,7 @@ function injectContext(payload) {
       return null;
     }
     {
-      const block = capInjectedContext(lines.join('\n'));
+      const block = capInjectedContext(lines.join('\n'), budget);
       return { context: block };
     }
   } catch {
