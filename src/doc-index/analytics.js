@@ -1,6 +1,27 @@
 const fs = require('fs'),
   path = require('path'),
-  { RESULT_LIMITS } = require('../../constants');
+  { RESULT_LIMITS } = require('../../constants'),
+  { getConfig } = require('../../config');
+
+// Section excerpt kept on a search hit. `preflight.relevant_docs[].snippet` was
+// always empty because searchDocs deleted the content and returned no excerpt.
+const SNIPPET_CHARS = 240;
+
+function sectionSnippet(content, chars = SNIPPET_CHARS) {
+  if (typeof content !== 'string') {
+    return '';
+  }
+  const normalized = content
+    .replace(/```[\s\S]*?```/g, ' [code] ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized.length > chars ? `${normalized.slice(0, chars - 1)}…` : normalized;
+}
+
+function contentChars() {
+  const n = (getConfig().search || {}).content_chars;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1200;
+}
 
 function searchDocs(db, repoId, query, opts) {
   opts ||= {};
@@ -19,7 +40,12 @@ function searchDocs(db, repoId, query, opts) {
     sql += ' AND ds.role = ?';
     params.push(opts.role);
   }
-  sql += ` ORDER BY rank LIMIT ${RESULT_LIMITS.DOC_SEARCH_LIMIT}`;
+  // `top`/limit is honored instead of always returning DOC_SEARCH_LIMIT rows.
+  const asked = Number(opts.limit ?? opts.top),
+    limit = Number.isFinite(asked) && asked > 0 ? Math.floor(asked) : RESULT_LIMITS.DOC_SEARCH_LIMIT,
+    chars = contentChars();
+  sql += ' ORDER BY rank LIMIT ?';
+  params.push(limit);
   try {
     const results = db.prepare(sql).all(...params);
     for (const r of results) {
@@ -34,13 +60,21 @@ function searchDocs(db, repoId, query, opts) {
       }
       r.answerability = Math.min(
         1,
+        // No >3000-char penalty: long reference sections are often the best answer.
         (r.level >= 2 && r.level <= 4 ? 0.3 : 0.1) +
           roleScore +
-          (content.length > 100 && content.length < 3000 ? 0.2 : 0.1) +
+          (content.length > 100 ? 0.2 : 0.1) +
           (hasCode ? 0.2 : 0) +
           (codeRatio > 0.2 && codeRatio < 0.7 ? 0.1 : 0),
       );
-      delete r.content;
+      r.snippet = sectionSnippet(content);
+      // Section-content read path: pass `content: true` to get the body back
+      // (capped to search.content_chars) instead of only the excerpt.
+      if (opts.content) {
+        r.content = content.length > chars ? `${content.slice(0, chars - 1)}…` : content;
+      } else {
+        delete r.content;
+      }
       delete r.content_hash;
       delete r.content_length;
     }
@@ -48,6 +82,35 @@ function searchDocs(db, repoId, query, opts) {
   } catch (e) {
     return { error: `Search failed: ${e.message}` };
   }
+}
+
+/**
+ * Read one section's body (the section-content read path for a search hit).
+ * Content is capped to config.search.content_chars like search results.
+ */
+function getSectionContent(db, repoId, sectionId, opts = {}) {
+  const row = db
+    .prepare(
+      `SELECT ds.id, ds.title, ds.level, ds.role, ds.content, df.path as file_path
+       FROM doc_sections ds JOIN doc_files df ON df.id = ds.file_id
+       WHERE ds.id = ? AND ds.repo_id = ?`,
+    )
+    .get(sectionId, repoId);
+  if (!row) {
+    return { error: `Section ${sectionId} not found in this repo.` };
+  }
+  const chars =
+      Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0 ? Math.floor(Number(opts.limit)) : contentChars(),
+    content = row.content || '';
+  return {
+    id: row.id,
+    title: row.title,
+    level: row.level,
+    role: row.role,
+    file_path: row.file_path,
+    content: content.length > chars ? `${content.slice(0, chars - 1)}…` : content,
+    truncated: content.length > chars,
+  };
 }
 
 function getTutorialPath(db, repoId, sectionId) {
@@ -271,6 +334,8 @@ function getStalePages(db, repoId) {
 
 module.exports = {
   searchDocs,
+  getSectionContent,
+  sectionSnippet,
   getTutorialPath,
   getOrphanSections,
   createDbCodeSymbolLookup,

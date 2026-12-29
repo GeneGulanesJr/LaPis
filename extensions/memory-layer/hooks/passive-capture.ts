@@ -1,14 +1,21 @@
-import { AUTO_DECISION_COOLDOWN, CHECKPOINT_INTERVAL, state } from '../state';
+import { AUTO_DECISION_COOLDOWN, state } from '../state';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { mem, memCmd } from '../host/memory-client';
 import type { findRepoForAnyFile, getKnownRepos } from '../host/project-detector';
 import { shouldAutoCapture, shouldAutoCaptureWithJudge } from './pattern-matcher';
+import { AUDIT_DIFF } from '../../../constants';
 import path from 'node:path';
+
+// `audit-diff` audits at most AUDIT_DIFF.MAX_FILES files per call, so a session
+// that edited more than that sends the first batch instead of skipping the
+// audit entirely (the result reports files_skipped).
+const AUDIT_DIFF_MAX_FILES = AUDIT_DIFF.MAX_FILES;
 
 // Engine delegation (pure transport-agnostic core).
 import { extractMessageText } from '../../../src/hooks-engine/prompt-classifiers.js';
 import {
   buildAutoDecisionPayload,
+  checkpointInterval,
   isAutoDecisionCoolingDown,
   shouldCheckpoint,
   shouldDream,
@@ -112,24 +119,30 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
   pi.on('turn_end', async (_event, _ctx) => {
     deps.state.turnCount++;
 
-    // Trigger Dream Cycle once per session at turn 50
-    if (shouldDream(deps.state.turnCount, deps.state.dreamTriggeredThisSession)) {
+    // Dream Cycle: first at config.dream.first_turn, then every
+    // config.dream.every_n_turns so a long session keeps getting cleaned.
+    if (shouldDream(deps.state.turnCount, deps.state.lastDreamTurn)) {
+      // Reset the latch per fire: the cadence (not a one-shot boolean) decides.
+      deps.state.lastDreamTurn = deps.state.turnCount;
       deps.state.dreamTriggeredThisSession = true;
       try {
         const dreamResult = await deps.memCmd('dream');
         if (dreamResult && (dreamResult as any).totalCleaned > 0) {
           console.log(
-            `[memory-layer] 💤 Dream Cycle at turn 50: ${(dreamResult as any).totalCleaned} memories cleaned`,
+            `[memory-layer] 💤 Dream Cycle at turn ${deps.state.turnCount}: ${(dreamResult as any).totalCleaned} memories cleaned`,
           );
         }
       } catch (e) {
-        console.error('[memory-layer] auto-dream at turn 50 failed:', e);
+        console.error(`[memory-layer] auto-dream at turn ${deps.state.turnCount} failed:`, e);
       }
     }
 
-    if (!shouldCheckpoint(deps.state.turnCount, CHECKPOINT_INTERVAL)) {
+    // One shared cadence: turn interval OR the edit-count trigger.
+    const editedSince = Math.max(0, deps.state.editedFiles.size - (deps.state.editedAtLastCheckpoint || 0));
+    if (!shouldCheckpoint(deps.state.turnCount, checkpointInterval(), editedSince)) {
       return;
     }
+    deps.state.editedAtLastCheckpoint = deps.state.editedFiles.size;
     if (!deps.state.currentProject) {
       return;
     }
@@ -142,8 +155,8 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
     // Run post-edit audit on edited files
     let auditNote = '';
     try {
-      const editedPaths = [...deps.state.editedFiles].slice(0, 20);
-      if (editedPaths.length > 0 && editedPaths.length <= 20) {
+      const editedPaths = [...deps.state.editedFiles].slice(0, AUDIT_DIFF_MAX_FILES);
+      if (editedPaths.length > 0) {
         // Resolve the edited files to the indexed code repo that actually
         // Contains them. `currentProject` is the *memory project label*
         // (a free-form scope string), which is NOT a code repo name;

@@ -16,11 +16,16 @@ function findDupes(db, repoId, opts = {}) {
 
   const { threshold = CFG.SIMILARITY_THRESHOLD, topK = CFG.TOP_K_GROUPS, minBodyLength = CFG.MIN_BODY_LENGTH } = opts,
     startTime = Date.now(),
+    // Joins the indexed file content so a symbol can be fingerprinted on its
+    // full body when the index has it; body_preview (now 50 lines) stays the
+    // fallback. A 5-line preview made unrelated one-liners look identical.
     symbols = db
       .prepare(
-        `SELECT id, name, kind, file_path, start_line, body_preview
-       FROM code_symbols
-       WHERE repo_id = ? AND body_preview IS NOT NULL AND length(body_preview) >= ?`,
+        `SELECT s.id, s.name, s.kind, s.file_path, s.start_line, s.body_preview,
+                s.start_byte, s.end_byte, f.content AS file_content
+       FROM code_symbols s
+       LEFT JOIN code_files f ON f.id = s.file_id
+       WHERE s.repo_id = ? AND s.body_preview IS NOT NULL AND length(s.body_preview) >= ?`,
       )
       .all(repoId, minBodyLength),
     fingerprints = !(symbols.length === 0) ? [] : undefined;
@@ -29,11 +34,15 @@ function findDupes(db, repoId, opts = {}) {
     return { duplicate_groups: [], total_symbols_scanned: 0, groups_found: 0, scan_duration_ms: 0 };
   }
 
-  // Fingerprint all symbols
+  // Fingerprint all symbols — on the fullest body available (indexed file
+  // content when the byte range is known, else body_preview).
+  const basisBySymbol = new Map();
   for (const sym of symbols) {
-    const fp = fingerprintSymbol(sym);
+    const { body, source } = _fingerprintBody(sym),
+      fp = fingerprintSymbol({ ...sym, body_preview: body });
     if (fp) {
-      fingerprints.push({ ...fp, symbolId: sym.id });
+      fingerprints.push({ ...fp, symbolId: sym.id, source });
+      basisBySymbol.set(sym.id, source);
     }
   }
 
@@ -139,6 +148,9 @@ function findDupes(db, repoId, opts = {}) {
           file_path: fingerprints[idx].filePath,
           line_start: fingerprints[idx].startLine,
         }));
+        // Label what the fingerprint was computed on: the indexed full body
+        // (better recall/precision) or the body_preview fallback.
+        const fullBody = cluster.every((idx) => fingerprints[idx].source === 'full_body');
 
         let maxSim = 0;
         for (let a = 0; a < cluster.length; a++) {
@@ -158,7 +170,7 @@ function findDupes(db, repoId, opts = {}) {
           return {
             intent: `Similar behavior to ${primaryName}`,
             risk,
-            detection_type: 'structural',
+            detection_type: fullBody ? 'structural_full_body' : 'structural',
             recommendation,
             similarity: Math.round(maxSim * 100) / 100,
             instances,
@@ -174,6 +186,38 @@ function findDupes(db, repoId, opts = {}) {
     groups_found: duplicateGroups.length,
     scan_duration_ms: Date.now() - startTime,
   };
+}
+
+/**
+ * The body to fingerprint: the stored byte range inside the indexed file
+ * content when available, else body_preview. Capped at the configured body
+ * size so a huge symbol does not dominate the scan.
+ */
+function _fingerprintBody(sym) {
+  const content = sym.file_content;
+  if (
+    typeof content === 'string' &&
+    Number.isInteger(sym.start_byte) &&
+    Number.isInteger(sym.end_byte) &&
+    sym.end_byte > sym.start_byte &&
+    sym.start_byte < content.length
+  ) {
+    const cap = _bodyByteCap(),
+      slice = content.slice(sym.start_byte, Math.min(sym.end_byte, sym.start_byte + cap));
+    if (slice.trim().length > 0) {
+      return { body: slice, source: 'full_body' };
+    }
+  }
+  return { body: sym.body_preview || '', source: 'body_preview' };
+}
+
+function _bodyByteCap() {
+  try {
+    const n = Number(require('../../config').getConfig().symbol_body_bytes);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 8192;
+  } catch {
+    return 8192;
+  }
 }
 
 function _persistGroups(db, repoId, groups) {

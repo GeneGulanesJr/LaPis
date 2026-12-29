@@ -3,8 +3,24 @@
 // memories so the context cap cannot cut it, and it labels every result as
 // the state at the last run, not proof of the current code.
 
-const MAX_CHECKS_SHOWN = 3,
-  MAX_LINE = 220;
+const { getConfig } = require('../../config');
+
+// Rendering sizes come from config.verification (10 checks / 400 chars by
+// default; were hard-coded 3 / 220).
+const DEFAULT_MAX_CHECKS_SHOWN = 10,
+  DEFAULT_MAX_LINE = 400;
+
+function renderSizes(config) {
+  const v = (config || getConfig()).verification || {},
+    positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback);
+  return {
+    maxChecksShown: positive(v.gate_max_checks_shown, DEFAULT_MAX_CHECKS_SHOWN),
+    maxLine: positive(v.gate_max_line, DEFAULT_MAX_LINE),
+  };
+}
+
+const MAX_CHECKS_SHOWN = DEFAULT_MAX_CHECKS_SHOWN,
+  MAX_LINE = DEFAULT_MAX_LINE;
 
 function age(ingestedAt, now) {
   const t = Date.parse(`${String(ingestedAt).replace(' ', 'T')}Z`);
@@ -29,7 +45,7 @@ function failures(run) {
   return out;
 }
 
-function renderRun(run, now) {
+function renderRun(run, now, sizes = renderSizes()) {
   const t = run.totals || {},
     fails = failures(run),
     stale = (run.summary && run.summary.stale) || 0,
@@ -38,8 +54,10 @@ function renderRun(run, now) {
     head = `- **${run.verifier}**${when ? ` (${when})` : ''}`;
   let status;
   if (t.unproved || fails.length) {
-    const n = t.unproved || fails.length;
-    status = `✗ ${n} failing${t.proved ? `, ${t.proved} passing` : ''}: ${fails.slice(0, MAX_CHECKS_SHOWN).join('; ')}${fails.length > MAX_CHECKS_SHOWN ? '; …' : ''}`;
+    const n = t.unproved || fails.length,
+      shown = fails.slice(0, sizes.maxChecksShown),
+      more = fails.length > shown.length ? `; … (+${fails.length - shown.length} more)` : '';
+    status = `✗ ${n} failing${t.proved ? `, ${t.proved} passing` : ''}: ${shown.join('; ')}${more}`;
   } else {
     status = `✓ clean${t.justified ? ` (${t.justified} justified, not proved)` : ''}`;
   }
@@ -55,7 +73,7 @@ function renderRun(run, now) {
   } else if (changed) {
     notes.push(`${changed} file${changed === 1 ? '' : 's'} changed since — re-run to confirm`);
   }
-  const line = clip(`${head}: ${status}${notes.length ? ` (${notes.join('; ')})` : ''}`),
+  const line = clip(`${head}: ${status}${notes.length ? ` (${notes.join('; ')})` : ''}`, sizes.maxLine),
     full = run.partial && run.partial.full_run;
   if (!full) {
     return [line];
@@ -63,26 +81,29 @@ function renderRun(run, now) {
   // A partial run says nothing about what it skipped: keep the last full run's verdict in view.
   const fullFails = failures({ units: full.failures }),
     fullWhen = age(full.ingested_at, now),
+    fullShown = fullFails.slice(0, sizes.maxChecksShown),
+    fullMore = fullFails.length > fullShown.length ? `; … (+${fullFails.length - fullShown.length} more)` : '',
     fullStatus = fullFails.length
-      ? `✗ ${full.totals.unproved || fullFails.length} failing: ${fullFails.slice(0, MAX_CHECKS_SHOWN).join('; ')}${fullFails.length > MAX_CHECKS_SHOWN ? '; …' : ''}`
+      ? `✗ ${full.totals.unproved || fullFails.length} failing: ${fullShown.join('; ')}${fullMore}`
       : '✓ clean';
-  return [line, clip(`  - last full run${fullWhen ? ` (${fullWhen})` : ''}: ${fullStatus}`)];
+  return [line, clip(`  - last full run${fullWhen ? ` (${fullWhen})` : ''}: ${fullStatus}`, sizes.maxLine)];
 }
 
-function clip(line) {
-  return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line;
+function clip(line, maxLine = MAX_LINE) {
+  return line.length > maxLine ? `${line.slice(0, maxLine - 1)}…` : line;
 }
 
 /** Context lines for a proof-state result; [] when there are no runs. */
-function renderCheckState(state, now = Date.now()) {
+function renderCheckState(state, now = Date.now(), options = {}) {
   if (!state || !Array.isArray(state.runs) || !state.runs.length) {
     return [];
   }
+  const sizes = renderSizes(options.config);
   return [
     '### Checks (last runs — hints, not proof; re-run after editing)',
-    ...state.runs.flatMap((r) => renderRun(r, now)),
+    ...state.runs.flatMap((r) => renderRun(r, now, sizes)),
     '',
   ];
 }
 
-module.exports = { renderCheckState };
+module.exports = { renderCheckState, renderSizes, DEFAULT_MAX_CHECKS_SHOWN, DEFAULT_MAX_LINE };

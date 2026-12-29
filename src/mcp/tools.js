@@ -5,55 +5,13 @@
 // {cmd, args} pairs ready for gateway.dispatch. No business logic lives here;
 // Every tool delegates to the transport-agnostic dispatch core.
 
-// Reused verbatim from extensions/memory-layer/tools/code-tools.ts:89-116.
-// Keeping these in sync is enforced by test/mcp-tools-catalog.test.js.
-const CODE_MODE_TO_COMMAND = {
-    search: 'search-code',
-    callers: 'call-hierarchy',
-    callees: 'call-hierarchy',
-    'blast-radius': 'blast-radius',
-    'dead-code': 'dead-code',
-    complexity: 'complexity',
-    deps: 'import-graph',
-    outline: 'outline',
-    churn: 'churn',
-    hotspots: 'hotspots',
-    cycles: 'cycles',
-    importance: 'importance',
-    coupling: 'coupling',
-    extractable: 'extractable',
-    hierarchy: 'hierarchy',
-    'signal-chains': 'signal-chains',
-    'layer-violations': 'layer-violations',
-    'coding-context': 'coding-context',
-    preflight: 'preflight',
-    'agent-pack': 'agent-pack',
-    health: 'health-code-repo',
-    'index-repo': 'index-repo',
-    'reindex-repo': 'reindex-repo',
-    dupes: 'dupes',
-    'audit-diff': 'audit-diff',
-    'enrich-symbols': 'enrich-symbols',
-    'proof-state': 'proof-state',
-  },
-  // Reused verbatim from extensions/memory-layer/tools/doc-tools.ts:64-78.
-  DOC_MODE_TO_COMMAND = {
-    search: 'doc-search',
-    outline: 'doc-outline',
-    backlinks: 'backlinks',
-    'broken-links': 'broken-links',
-    glossary: 'glossary',
-    'tutorial-path': 'tutorial-path',
-    'code-examples': 'code-examples',
-    orphans: 'doc-orphans',
-    coverage: 'doc-coverage',
-    'stale-pages': 'stale-pages',
-    duplicates: 'doc-duplicates',
-    'index-docs': 'index-docs',
-    'reindex-docs': 'reindex-docs',
-  },
-  CODE_MODES = Object.keys(CODE_MODE_TO_COMMAND),
-  DOC_MODES = Object.keys(DOC_MODE_TO_COMMAND);
+// Mode lists + help come from ONE map (src/platform/tool-catalog.js), shared
+// with the Pi extension — a mode cannot exist in one adapter only, and the
+// help output can no longer miss a mode (proof-state used to be missing).
+const { CODE_MODE_TO_COMMAND, DOC_MODE_TO_COMMAND, CODE_MODES, DOC_MODES } = require('../platform/tool-catalog');
+
+// One context-budget accessor shared with the Pi/Claude Code/Hermes transports.
+const { getContextBudget } = require('../hooks-engine/context-builder');
 
 // --- small JSON-schema helpers (plain objects — no Zod, per SDK low-level Server) ---
 
@@ -220,7 +178,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         query: { schema: str('Search query') },
         type: { schema: opt(str('Optional type filter')), optional: true },
         scope: { schema: opt(strEnum('project|personal', ['project', 'personal'])), optional: true },
-        limit: { schema: opt(num('Max results')), optional: true },
+        limit: { schema: opt(num('Max results', 10)), optional: true },
       }),
       toCommand(p, ctx) {
         const args = { query: p.query, project: ctx.project || 'unknown' };
@@ -336,14 +294,20 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
       inputSchema: obj({
         query: { schema: str('Topic or keyword') },
         deep: { schema: opt(bool('More results')), optional: true },
-        token_budget: { schema: opt(num('Max tokens to use (default: 2000)')), optional: true },
+        token_budget: {
+          schema: opt(num('Max tokens to use (default: the context budget, config.context.token_budget)', 8000)),
+          optional: true,
+        },
       }),
       toCommand(p, ctx) {
-        const tokenBudget = p.token_budget || 2000,
+        // Same budget accessor every transport reads; ctx.contextWindow lets a
+        // host that knows the model window scale it.
+        const budget = getContextBudget({ contextWindow: ctx?.contextWindow }),
+          tokenBudget = p.token_budget || budget.token_budget,
           args = {
             project: ctx.project || 'unknown',
             query: p.query,
-            limit: '50',
+            limit: String(budget.search_max_rows),
             [kebab('token_budget')]: String(tokenBudget),
             deep: p.deep ? 'true' : 'false',
           };
@@ -355,9 +319,11 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
     {
       name: 'memory-code',
       description:
-        'Query indexed code and before-coding agent context. Use mode search, coding-context, ' +
-        'preflight, agent-pack, outline, callers, callees, deps, health, index-repo, reindex-repo, or proof-state ' +
-        '(latest tsc/ESLint/test/prover results, with stale flags). ' +
+        'Structural questions about indexed code (callers, callees, blast-radius, deps, cycles, hotspots, ' +
+        'search, coding-context, preflight, agent-pack, outline, health, index-repo, reindex-repo, proof-state). ' +
+        'Use when grep cannot answer: who calls what, what breaks, what has changed. ' +
+        'top defaults to 20 for search; ranked-context takes token_budget (default: the context budget, 8000). ' +
+        'proof-state returns the latest tsc/ESLint/test/prover runs with stale flags. ' +
         'Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
       inputSchema: obj({
         mode: { schema: opt(strEnum('Analysis mode', CODE_MODES)), optional: true },
@@ -366,16 +332,20 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         query: { schema: opt(str('Search query')), optional: true },
         task: { schema: opt(str('Agent task for preflight or agent-pack')), optional: true },
         file: { schema: opt(str('File path; also picks one of several same-named symbols')), optional: true },
-        depth: { schema: opt(num('Depth 1-5')), optional: true },
-        direction: { schema: opt(str('imports|importers|both')), optional: true },
-        min_confidence: { schema: opt(num('Min confidence')), optional: true },
-        days: { schema: opt(num('Lookback days')), optional: true },
-        refresh: { schema: opt(bool('Refresh cache')), optional: true },
-        top: { schema: opt(num('Max results')), optional: true },
+        depth: { schema: opt(num('Depth 1-5', 3)), optional: true },
+        direction: { schema: opt(str('imports|importers|both', 'both')), optional: true },
+        min_confidence: { schema: opt(num('Min confidence (0-1)', 0.5)), optional: true },
+        days: { schema: opt(num('Lookback days', 90)), optional: true },
+        refresh: { schema: opt(bool('Refresh cache', false)), optional: true },
+        top: { schema: opt(num('Max results (default 20 for search)', 20)), optional: true },
+        token_budget: {
+          schema: opt(num('Token budget for ranked-context (default: the context budget)', 8000)),
+          optional: true,
+        },
         scope: { schema: opt(str('Subdirectory scope')), optional: true },
-        sort_by: { schema: opt(str('instability|afferent|efferent')), optional: true },
-        min_complexity: { schema: opt(num('Min complexity')), optional: true },
-        min_callers: { schema: opt(num('Min caller files')), optional: true },
+        sort_by: { schema: opt(str('instability|afferent|efferent', 'instability')), optional: true },
+        min_complexity: { schema: opt(num('Min complexity', 5)), optional: true },
+        min_callers: { schema: opt(num('Min caller files', 2)), optional: true },
         direction_hier: { schema: opt(str('both|ancestors|descendants')), optional: true },
         kind: { schema: opt(str('Gateway kind')), optional: true },
         symbol_chain: { schema: opt(str('Signal-chain symbol')), optional: true },
@@ -384,11 +354,11 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         rules: { schema: opt(str('Layer rules JSON')), optional: true },
         files: { schema: opt(str('Comma-separated list of files (audit-diff)')), optional: true },
       }),
-      toCommand(p) {
+      toCommand(p, ctx) {
         const mode = p.mode,
           cmd = !(!mode || !CODE_MODE_TO_COMMAND[mode]) ? CODE_MODE_TO_COMMAND[mode] : undefined,
           args = !(!mode || !CODE_MODE_TO_COMMAND[mode]) ? {} : undefined,
-          top = p.top || (cmd === 'search-code' ? 5 : null);
+          top = p.top || (cmd === 'search-code' || cmd === 'ranked-code-context' ? 20 : null);
         if (!mode || !CODE_MODE_TO_COMMAND[mode]) {
           return { cmd: null, error: !mode ? 'memory-code requires a mode.' : `Unknown memory-code mode: ${mode}` };
         }
@@ -419,11 +389,17 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         }
 
         if (top) {
-          if (cmd === 'search-code') {
+          if (cmd === 'search-code' || cmd === 'ranked-code-context') {
             args[kebab('max_results')] = String(top);
           } else {
             args.top = String(top);
           }
+        }
+        if (cmd === 'search-code' || cmd === 'ranked-code-context') {
+          // --token-budget is exposed on the tool; the default comes from the
+          // shared context budget (scaled by ctx.contextWindow when known).
+          const budget = getContextBudget({ contextWindow: ctx?.contextWindow });
+          args[kebab('token_budget')] = String(p.token_budget || budget.token_budget);
         }
         setIfPresent(args, 'scope', p.scope);
         if (p.sort_by) {
@@ -455,7 +431,10 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
     // ============ memory-doc ============
     {
       name: 'memory-doc',
-      description: 'Query indexed docs. Use mode search, outline, backlinks, coverage, index-docs, or reindex-docs.',
+      description:
+        'Search and read indexed documentation (search, section, outline, backlinks, glossary, tutorial-path, ' +
+        'code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs). ' +
+        'search returns a section snippet (top defaults to 20); section reads one section body by id.',
       inputSchema: obj({
         mode: { schema: opt(strEnum('Query mode', DOC_MODES)), optional: true },
         repo: { schema: opt(str('Indexed doc repo name')), optional: true },
@@ -467,11 +446,19 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         level: { schema: opt(num('Heading level')), optional: true },
         role: { schema: opt(str('Doc role')), optional: true },
         lang: { schema: opt(str('Code language')), optional: true },
-        include_same_doc: { schema: opt(bool('Include intra-doc links')), optional: true },
+        include_same_doc: { schema: opt(bool('Include intra-doc links', false)), optional: true },
         doc_repo: { schema: opt(str('Code repo for coverage')), optional: true },
         path: { schema: opt(str('Local docs path (index-docs/reindex-docs)')), optional: true },
         name: { schema: opt(str('Doc repo name (index-docs/reindex-docs)')), optional: true },
         ignore: { schema: opt(str('Ignore glob')), optional: true },
+        top: {
+          schema: opt(num('Max results (doc search) / content chars (section)', 20)),
+          optional: true,
+        },
+        content: {
+          schema: opt(bool('Include the section body (capped to search.content_chars) in doc search hits')),
+          optional: true,
+        },
       }),
       toCommand(p) {
         const mode = p.mode,
@@ -504,6 +491,12 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         setIfPresent(args, 'path', p.path);
         setIfPresent(args, 'name', p.name);
         setIfPresent(args, 'ignore', p.ignore);
+        if (p.top) {
+          args.top = String(p.top);
+        }
+        if (p.content) {
+          args.content = 'true';
+        }
         return { cmd, args };
       },
     },
@@ -554,17 +547,22 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
     // Required/optional is encoded at the Object() level, not the field level.
     return { ...schema };
   }
-  function str(desc) {
-    return { type: 'string', description: desc };
+  // Each helper takes an optional `def` so the MCP schema advertises the same
+  // default the handler uses (the Pi tools already list defaults).
+  function withDefault(schema, def) {
+    return def === undefined ? schema : { ...schema, default: def };
   }
-  function strEnum(desc, values) {
-    return { type: 'string', description: desc, enum: values };
+  function str(desc, def) {
+    return withDefault({ type: 'string', description: desc }, def);
   }
-  function num(desc) {
-    return { type: 'number', description: desc };
+  function strEnum(desc, values, def) {
+    return withDefault({ type: 'string', description: desc, enum: values }, def);
   }
-  function bool(desc) {
-    return { type: 'boolean', description: desc };
+  function num(desc, def) {
+    return withDefault({ type: 'number', description: desc }, def);
+  }
+  function bool(desc, def) {
+    return withDefault({ type: 'boolean', description: desc }, def);
   }
   function obj(fields) {
     const properties = {},

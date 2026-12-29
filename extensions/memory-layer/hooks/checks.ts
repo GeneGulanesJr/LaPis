@@ -10,7 +10,7 @@ import path from 'node:path';
 import { state } from '../state';
 import { mem } from '../host/memory-client';
 import { isCheckCommand } from '../../../src/verification/checkers.js';
-import { MAX_OUTPUT } from '../../../src/verification/capture.js';
+import { capOutput } from '../../../src/verification/capture.js';
 import { evaluateGate, gateBaseline } from '../../../src/verification/gate.js';
 import { gateEnabled, verificationEnabled } from '../../../src/verification/index.js';
 
@@ -41,7 +41,7 @@ function resultText(event: any): string {
   if (typeof full === 'string' && full) {
     try {
       const text = fs.readFileSync(full, 'utf8');
-      return text.slice(-MAX_OUTPUT);
+      return capOutput(text);
     } catch {
       // Fall back to the visible content.
     }
@@ -70,7 +70,7 @@ export function registerCheckCapture(pi: ExtensionAPI, deps: CheckDeps) {
       return;
     }
     try {
-      await deps.mem('capture-checks', { command, output: output.slice(-MAX_OUTPUT), path: ctx.cwd });
+      await deps.mem('capture-checks', { command, output: capOutput(output), path: ctx.cwd });
     } catch {
       // Capture is best-effort and never changes the tool result.
     }

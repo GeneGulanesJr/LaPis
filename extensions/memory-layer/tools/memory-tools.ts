@@ -4,6 +4,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from './schema';
 import { normalizeToolResult } from './tool-result';
 import { renderCompactToolResult } from './render';
+import { getContextBudget } from '../../../src/hooks-engine/context-builder.js';
 
 interface MemoryDeps {
   state: typeof state;
@@ -48,6 +49,10 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       try {
         deps.state.memoriesSavedThisSession++;
+        // Remember what was saved this session so the shutdown summary can hand
+        // it off (What/Why/Where), not just a count.
+        const savedNotes = deps.state.savedMemoryNotes || (deps.state.savedMemoryNotes = []);
+        savedNotes.push({ title: String(params.title ?? ''), content: String(params.content ?? '') });
         const result = await deps.mem('save', {
           title: params.title,
           content: params.content,
@@ -309,8 +314,18 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
           const score = r._score ? ` (${r._score.toFixed(2)})` : '',
             trust = r.trust_score != null && r.trust_score < 0.5 ? ' ⚠️' : '',
             supersedes = (r._relations || []).filter((rel: any) => rel.relation === 'supersedes'),
-            relationNote = supersedes.length > 0 ? ` ⚡ superseded by #${supersedes[0].source_id}` : '';
-          return `- [#${r.id}] [${r.type}] ${r.title}${score}${trust}${relationNote}${r.snippet ? `\n  ${r.snippet}` : ''}`;
+            relationNote = supersedes.length > 0 ? ` ⚡ superseded by #${supersedes[0].source_id}` : '',
+            // One-shot retrieval: the hit already carries its content (capped by
+            // search.content_chars), so acting on it does not need a memory-get.
+            body = r.content
+              ? String(r.content)
+                  .split('\n')
+                  .map((l: string) => `  ${l}`)
+                  .join('\n')
+              : r.snippet
+                ? `  ${r.snippet}`
+                : '';
+          return `- [#${r.id}] [${r.type}] ${r.title}${score}${trust}${relationNote}${body ? `\n${body}` : ''}`;
         });
 
         return normalizeToolResult({
@@ -611,7 +626,11 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     parameters: Type.Object({
       query: Type.String({ description: 'Topic or keyword' }),
       deep: Type.Optional(Type.Boolean({ description: 'More results', default: false })),
-      'token-budget': Type.Optional(Type.Number({ description: 'Max tokens to use (default: 2000)', default: 2000 })),
+      'token-budget': Type.Optional(
+        Type.Number({
+          description: 'Max tokens to use (default: the context budget, config.context.token_budget)',
+        }),
+      ),
     }),
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
@@ -623,11 +642,12 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
             isError: true,
           };
         }
-        const tokenBudget = params['token-budget'] || 2000,
+        const budget = getContextBudget(),
+          tokenBudget = params['token-budget'] || budget.token_budget,
           result = await deps.mem('context', {
             project: deps.state.currentProject,
             query: params.query,
-            limit: '50',
+            limit: String(budget.search_max_rows),
             'token-budget': String(tokenBudget),
             deep: params.deep ? 'true' : 'false',
             ...(deps.state.sessionId ? { 'session-id': String(deps.state.sessionId) } : {}),

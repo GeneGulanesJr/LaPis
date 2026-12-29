@@ -22,6 +22,71 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for duplicates itself. Re-run `lapis claude-code install` to refresh an
   existing CLAUDE.md block.
 
+- **Context budgets are sized for 200k–1M models instead of 2k–8k.** The new
+  `context` config block (`LAPIS_CONTEXT_*` env vars) replaces the old
+  constants: 12 000 injected chars (was 1800), 8000-token context budget (was
+  2000), 5 memories per prompt (was 1; 8 for "where is X" navigation prompts,
+  was 2), 600-char snippets (was 180), preflight limits 10/5/3 (was 3/2/1),
+  200 search candidates (was 50). One accessor (`getContextBudget()`) is read
+  by Pi, Claude Code, Hermes, MCP and the memory tools; a host-reported window
+  scales it down (`clamp(window/20, floor, configured)` — the floors are the
+  old constants), and `context.window` / `LAPIS_CONTEXT_WINDOW` declares a
+  window for hosts that cannot report one. Rendered memory count now follows
+  the budget, so `contextLimit` actually changes what is injected.
+- **Retrieval is one-shot.** `memory-search` returns the memory content (capped
+  at `search.content_chars`, 1200) beside the snippet; `memory-doc search` keeps
+  a section snippet, honours `top`, and gains a `section` read path for the full
+  body; code search defaults to `top` 20 with a 6× candidate pool and prints
+  `… (+N more)` instead of silently slicing, and the transport no longer
+  re-slices outlines. FTS keeps 8 query terms (was 5).
+- **Output compression keeps the output.** Raw bash output is spilled to
+  `~/.pi/memory/spill/<hash>.txt` before anything is compressed and the prefix
+  names the file and its line count. `output_compression.mode`
+  (`off|auto|aggressive`, default `auto`) skips compression when the host window
+  is ≥200k and the output is under ~1% of it. `LOSSY_TYPES` moved to
+  `src/token-saver/lossy-types.js` and applies to the CLI path too, so
+  `lapis run git diff` keeps its hunks.
+- **Long-session cadence.** The Dream Cycle runs at turn 50 and then every
+  `dream.every_n_turns` (50) with a session-end fallback; checkpoints share one
+  `checkpoint.interval` (25) plus an edit-count trigger (`checkpoint.edit_trigger`,
+  5 files); retention keeps `retention.session_summaries` (10) / `prompts` (50)
+  / `sessions` (25) per project and soft-deletes old summaries instead of
+  hard-deleting them. Verification gate/render sizes: 25 files, 10 checks,
+  400-char lines (`verification.gate_max_*`), and check output is parsed whole
+  (4 MB cap, was the last 256 KB).
+- **Index quality — needs a reindex.** `symbol_body_lines` (50, was 5) and
+  `symbol_body_bytes` (8 KB) size each symbol's `body_preview`; duplicate
+  detection fingerprints the indexed full body (`detection_type:
+structural_full_body`); `stale-flags` reads the indexed content. Apply with
+  `memory-code reindex-repo --repo <name> --mode full`.
+- **One `MODE_META` catalog** (`src/platform/tool-catalog.js`) drives the Pi
+  mode enums, the MCP mode map, the help text (`proof-state` was missing) and
+  the tool descriptions (defaults, units, when-to-use); MCP schemas advertise
+  defaults and return compact JSON with one `_meta` line when the envelope is
+  stale or low-confidence.
+- **Tool tiers are deprecated.** `session-start` no longer emits the
+  `available_commands` list (nothing read it); the fail-closed `readTierConfig`
+  parse stays.
+- **The judgment prompt filter is budget-gated** —
+  `judgment.prompt_filter_only_over_budget` (default `true`) only asks the judge
+  when the candidate block would not fit the context budget anyway, and
+  `prompt_filter_threshold` is 0.25 (was 0.5). Set the flag to `false` for the
+  old judge-every-prompt behavior.
+
+### Fixed
+
+- `audit-diff` reports `files_checked` (audited) and `files_skipped`, the Pi and
+  Claude Code checkpoints batch up to `AUDIT_DIFF.MAX_FILES` instead of skipping
+  the audit past 20 edited files, and the Claude Code checkpoint resolves the
+  code repo with `findRepoForAnyFile` instead of the memory project label.
+- Claude Code session-start and post-compact injected **zero memories** — the
+  auto-capture filter was applied to a null query.
+- `memory-code proof-state` has a text formatter (it fell into a
+  `JSON.stringify(...).slice(0, 2000)` cut); modes without a formatter now get a
+  marked, line-aligned excerpt with a `truncated: true` marker.
+- `enrich-symbols` truncates a long docstring intent instead of discarding it,
+  and `memory-search` clamps a non-numeric `--limit` (NaN reached SQL).
+
 ### Removed
 
 - **The every-5th-call "💡 Memory reminder"** (Pi `context` hook and Claude

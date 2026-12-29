@@ -5,12 +5,30 @@
 const fs = require('fs'),
   path = require('path'),
   crypto = require('crypto'),
+  { getConfig } = require('../../config'),
   { git, repoRoot } = require('./git'),
   { parseCheckOutput, isCheckCommand } = require('./checkers'),
   { storeReport } = require('./results');
 
-// shortcut: only the last 256 KB of output is parsed (summary lines are at the end), failures printed earlier in huge outputs are missed; stream the full output if that matters.
-const MAX_OUTPUT = 256 * 1024;
+// Safety cap on the input handed to the check-output parsers. Parsing the whole
+// output matters (a failure printed before the last 256 KB of a long run was
+// missed, which made the verification baseline diff wrong), so the cap sits at
+// 4 MB — far above any real run — and is configurable via
+// verification.max_output_chars. Only output beyond the cap is tail-sliced.
+const DEFAULT_MAX_OUTPUT_CHARS = 4 * 1024 * 1024,
+  MAX_OUTPUT = DEFAULT_MAX_OUTPUT_CHARS;
+
+/** Configured input cap, in characters. */
+function maxOutputChars(config = getConfig()) {
+  const n = config?.verification?.max_output_chars;
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_OUTPUT_CHARS;
+}
+
+/** Slice only what exceeds the configured cap; never cut a normal run. */
+function capOutput(output, config = getConfig()) {
+  const cap = maxOutputChars(config);
+  return output.length > cap ? output.slice(-cap) : output;
+}
 
 // Printed path (absolute, or relative to the command's cwd) → repo-relative, or null outside the repo.
 // Backslashes count as separators everywhere: Windows tools print them (ESLint, pytest progress lines).
@@ -40,7 +58,8 @@ function captureCheckOutput(deps, { cwd, command, output }) {
     if (!isCheckCommand(command) || typeof output !== 'string' || !cwd) {
       return { captured: [] };
     }
-    const text = output.length > MAX_OUTPUT ? output.slice(-MAX_OUTPUT) : output,
+    const text = capOutput(output),
+      truncated = text.length < output.length,
       reports = parseCheckOutput(command, text);
     if (!reports.length) {
       return { captured: [] };
@@ -70,10 +89,10 @@ function captureCheckOutput(deps, { cwd, command, output }) {
           : { verifier: r.verifier, run_id: res.run_id, totals: res.totals },
       );
     }
-    return { captured };
+    return truncated ? { captured, truncated: true, max_output_chars: maxOutputChars() } : { captured };
   } catch (e) {
     return { captured: [], error: e instanceof Error ? e.message : String(e) };
   }
 }
 
-module.exports = { captureCheckOutput, toRepoPath, MAX_OUTPUT };
+module.exports = { captureCheckOutput, toRepoPath, MAX_OUTPUT, maxOutputChars, capOutput, DEFAULT_MAX_OUTPUT_CHARS };

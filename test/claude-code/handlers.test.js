@@ -344,7 +344,7 @@ describe('claude-code handlers: Stop', () => {
     expect(calls).toHaveLength(0);
   });
 
-  test('increments turn and persists; checkpoint fires at turn % 10', async () => {
+  test('increments turn and persists; checkpoint fires on the shared interval (25)', async () => {
     const stateStore = makeStateStore(),
       { dispatch, calls } = (() => {
         stateStore.saveState('claude-10', {
@@ -360,7 +360,7 @@ describe('claude-code handlers: Stop', () => {
       dispatch,
       stateStore,
       claudeSessionId: 'claude-10',
-      turnCount: 10,
+      turnCount: 25,
       project: 'p',
       now: Date.now(),
       lastText: '',

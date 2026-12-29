@@ -40,7 +40,28 @@ function truncate(text, max = 100000) {
   if (text.length <= max) {
     return text;
   }
-  return `${text.slice(0, max)}\n…[truncated by MCP adapter, ${text.length - max} chars omitted]`;
+  return `${text.slice(0, max)}\n…[truncated: ${text.length - max} chars omitted — narrow the query or pass top/limit]`;
+}
+
+/**
+ * One text line when the envelope's freshness is stale or its confidence is
+ * low: the model should know the answer may not match current source.
+ */
+function metaWarning(result) {
+  const meta = result && typeof result === 'object' ? result._meta : null;
+  if (!meta || typeof meta !== 'object') {
+    return null;
+  }
+  const bits = [];
+  if (meta.freshness && meta.freshness !== 'fresh') {
+    bits.push(`freshness: ${meta.freshness}`);
+  }
+  if (typeof meta.confidence === 'number' && meta.confidence < 0.6) {
+    bits.push(`confidence: ${meta.confidence}`);
+  }
+  return bits.length
+    ? `_meta: ${bits.join(' | ')} — verify against current source (reindex if the code changed)`
+    : null;
 }
 
 /**
@@ -85,19 +106,22 @@ function toCallToolResult(result) {
     };
   }
 
-  // Plain object — serialize as formatted JSON. This is the common case for
-  // Dispatch results (search results, outlines, analysis, etc.).
+  // Plain object — serialize as compact JSON. This is the common case for
+  // Dispatch results (search results, outlines, analysis, etc.). Compact, not
+  // pretty-printed: the indentation was ~20% of every payload and the model
+  // reads JSON either way.
   let text;
   try {
-    text = JSON.stringify(r, null, 2);
+    text = JSON.stringify(r);
   } catch {
     text = String(r);
   }
+  const warning = metaWarning(r);
   return {
-    content: [{ type: 'text', text: truncate(stripTuiArtifacts(text)) }],
+    content: [{ type: 'text', text: truncate(stripTuiArtifacts(warning ? `${warning}\n${text}` : text)) }],
   };
 }
 
-module.exports = { toCallToolResult, stripTuiArtifacts, truncate };
+module.exports = { toCallToolResult, stripTuiArtifacts, truncate, metaWarning };
 // Re-export for tests that want to assert the regex is unused externally
 module.exports.LEADING_ICON_RUN = LEADING_ICON_RUN;

@@ -6,13 +6,15 @@ const graph = require('./graph'),
   gitMetrics = require('./git-metrics'),
   { findFile } = require('./import-graph-impl'),
   DEFAULT_DEPTH = 2,
-  DEFAULT_TOP = 10;
+  // 25 related items by default (was 10): one call should carry enough context
+  // to act on, and the caller's `top` is what limits the rest.
+  DEFAULT_TOP = 25;
 
 function getCodingContext(db, repoId, opts = {}) {
   const symbolQuery = normalizeText(opts.symbol),
     fileQuery = normalizeFile(opts.file),
     depth = clampInt(opts.depth, DEFAULT_DEPTH, 1, 5),
-    top = clampInt(opts.top, DEFAULT_TOP, 1, 50);
+    top = clampInt(opts.top, DEFAULT_TOP, 1, 200);
 
   if (!symbolQuery && !fileQuery) {
     return { error: 'Missing --symbol or --file' };
@@ -102,7 +104,7 @@ function getCodingContext(db, repoId, opts = {}) {
       deps: compactDeps(imports, top),
       complexity: compactComplexity(complexity),
       churn: compactChurn(churn),
-      coupling: compactCoupling(coupling),
+      coupling: compactCoupling(coupling, top),
       provenance: compactProvenance(provenance),
       likely_tests: likelyTests,
       related_files: relatedFiles,
@@ -518,12 +520,13 @@ function compactChurn(result) {
   };
 }
 
-function compactCoupling(result) {
+function compactCoupling(result, top) {
   if (!result || result.error) {
     return null;
   }
   if (Array.isArray(result.files)) {
-    return { files: result.files.slice(0, 10) };
+    // Honor the requested `top` instead of a hard-coded 10.
+    return { files: result.files.slice(0, top ?? DEFAULT_TOP) };
   }
   return result;
 }

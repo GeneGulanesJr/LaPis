@@ -17,7 +17,7 @@ function auditDiff(db, repoId, opts = {}) {
   }
 
   if (files.length === 0) {
-    return { violations: [], risk: 'low', files_checked: 0 };
+    return { violations: [], risk: 'low', files_checked: 0, files_skipped: 0 };
   }
 
   const repo = db.prepare('SELECT path FROM code_repos WHERE id = ?').get(repoId),
@@ -74,14 +74,19 @@ function auditDiff(db, repoId, opts = {}) {
   }
 
   {
-    const risk = _scoreToRisk(riskScore);
+    const risk = _scoreToRisk(riskScore),
+      // Only the files the loop actually audited were checked; the rest are
+      // reported so a >MAX_FILES diff is never silently called "checked".
+      filesChecked = Math.min(files.length, CFG.MAX_FILES),
+      filesSkipped = Math.max(0, files.length - CFG.MAX_FILES);
 
     _persistAudit(db, repoId, task, files, violations, risk);
 
     return {
       violations,
       risk,
-      files_checked: files.length,
+      files_checked: filesChecked,
+      files_skipped: filesSkipped,
       risk_score: Math.round(riskScore * 100) / 100,
     };
   }

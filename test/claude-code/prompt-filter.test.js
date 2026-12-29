@@ -35,6 +35,7 @@ beforeEach(() => {
   logFile = path.join(tmpDir, 'judgment.log');
   fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(tmpDir, 'src', 'decision.js'), '// real file\n');
+  setConfig();
 });
 
 afterEach(() => {
@@ -54,6 +55,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+/**
+ * Write config.jsonc (merged with the file's defaults) and reset the cache.
+ * The filter-mechanics tests pin `prompt_filter_only_over_budget: false` so a
+ * small candidate set still goes to the judge (the budget gate is tested on
+ * its own below).
+ */
+function setConfig(config = {}) {
+  const merged = {
+    ...config,
+    judgment: { prompt_filter_only_over_budget: false, ...(config.judgment || {}) },
+  };
+  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged));
+  resetConfigCache();
+}
 
 function setEnv(env) {
   for (const k of ENV_KEYS) {
@@ -271,11 +288,12 @@ describe('prompt filter — relevant candidates stay', () => {
 
   it('a relevant memory ranked below an irrelevant one takes the injection slot', async () => {
     setEnv(ON);
-    // Liquid, 2026-10-16: 0.99 / 0.30 / 0.38 for these three on this prompt.
+    // Liquid, 2026-10-16, gave 0.99 / 0.30 / 0.38 for these three on this prompt.
+    // The threshold is 0.25 now (was 0.5), so the irrelevant pair sits below it.
     stubLiquid({
       'retell-sdk UPGRADED 5.66.1 → 6.2.5 on 2026-10-12 after a sandbox test + passing canary sim': 0.99,
-      'SDK downgrade: retell-sdk 6.0.1 → 5.66.1 [SUPERSEDED]': 0.3,
-      'R97 PUBLISHED 2026-10-13 (Aila v245 flows / v246 form)': 0.38,
+      'SDK downgrade: retell-sdk 6.0.1 → 5.66.1 [SUPERSEDED]': 0.2,
+      'R97 PUBLISHED 2026-10-13 (Aila v245 flows / v246 form)': 0.1,
     });
     const { text } = await runPrompt({
       prompt: 'When did we upgrade retell-sdk to 6.2.5 and what was the canary sim?',
@@ -397,8 +415,7 @@ describe('prompt filter — one request, gates and fail-open', () => {
 
   it('timeout → exactly the off output within the configured cap', async () => {
     const { text: expected } = await offOutput();
-    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify({ judgment: { prompt_filter_timeout_ms: 150 } }));
+    setConfig({ judgment: { prompt_filter_timeout_ms: 150 } });
     setEnv(ON);
     stubLiquid({}, { fail: 'hang' });
     const started = Date.now(),
@@ -420,7 +437,7 @@ describe('prompt filter — one request, gates and fail-open', () => {
       surface: 'context',
       hook: 'UserPromptSubmit',
       status: 'ok',
-      threshold: 0.5,
+      threshold: 0.25,
       kept: { memory: 0, suggestion: 1, code: 0, file: 0 },
       dropped: { memory: 1, suggestion: 1, code: 0, file: 0 },
     });
@@ -443,8 +460,8 @@ describe('filterPromptContext — mocked judge', () => {
     crossProjectSuggestions: [sug(3, 'c', 'P')],
   };
 
-  it('threshold 0.5 is inclusive; sections emptied by the judge come back empty', async () => {
-    const judge = vi.fn(async () => ({ status: 'ok', p: [0.5, 0.49, 0.1] })),
+  it('the 0.25 threshold is inclusive; sections emptied by the judge come back empty', async () => {
+    const judge = vi.fn(async () => ({ status: 'ok', p: [0.25, 0.24, 0.1] })),
       r = await filterPromptContext({ prompt: 'x', bag, preflight: null }, { judge, log: () => {} });
     expect(r.bag.effectiveObservations.map((o) => o.id)).toEqual([1]);
     expect(r.bag.crossProjectSuggestions).toEqual([]);
@@ -471,6 +488,82 @@ describe('filterPromptContext — mocked judge', () => {
       );
     expect(judge).not.toHaveBeenCalled();
     expect(r.bag.effectiveObservations).toEqual([]);
+  });
+});
+
+describe('prompt filter — budget gate', () => {
+  const { getContextBudget } = require('../../src/hooks-engine/context-builder'),
+    // Small candidate set (one memory, two suggestions): a few hundred chars,
+    // far under the default budget ceiling.
+    SAMPLE = {
+      prompt: 'Remove the cursor and codex skills',
+      observations: [mem(23420, 'retell-control MCP installed in Claude Code + Cursor (project scope)')],
+      cross: [sug(23781, 'RoadSight grab cursor', 'genegulanesjr'), sug(21480, 'Installed effective-html skill', 'x')],
+    };
+
+  it('skips the judge when the candidate block fits the context budget', async () => {
+    setConfig({ judgment: { prompt_filter_only_over_budget: true } });
+    setEnv(ON);
+    const { fetchImpl } = stubLiquid({ 'Installed effective-html skill': 0.6 }),
+      { text } = await runPrompt(SAMPLE),
+      [line] = logLines();
+    // Small block (3 candidates, a few hundred chars) < max_injected_chars.
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(line).toMatchObject({ status: 'skipped', candidates: 3 });
+    expect(line.reason).toContain('fit the context budget');
+    // Unfiltered: the low-probability candidates stay.
+    expect(text).toContain('retell-control MCP installed in Claude Code + Cursor (project scope)');
+  });
+
+  it('judges when the candidate block exceeds the budget', async () => {
+    // One huge memory pushes the candidate block past the budget ceiling
+    // (12000 chars); the render ceiling itself stays untouched.
+    setConfig({ judgment: { prompt_filter_only_over_budget: true } });
+    setEnv(ON);
+    const { fetchImpl } = stubLiquid({
+        'Installed effective-html skill': 0.6,
+      }),
+      { text } = await runPrompt({
+        prompt: SAMPLE.prompt,
+        // Each candidate is capped (title 160 / snippet 600 chars), so it takes
+        // a lot of them to exceed the 12000-char budget — exactly the wide
+        // contextLimit case the gate is for.
+        observations: [
+          ...Array.from({ length: 22 }, (_, i) => mem(90000 + i, `Filler ${i}`, 'x'.repeat(900))),
+          mem(21480, 'Installed effective-html skill'),
+        ],
+        cross: [sug(23781, 'RoadSight grab cursor', 'genegulanesjr')],
+      }),
+      [line] = logLines();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(line.status).toBe('ok');
+    // The judge dropped the low-probability candidates (stub default p = 0.05).
+    expect(text).not.toContain('Filler 0');
+    expect(text).not.toContain('RoadSight grab cursor');
+    expect(text).toContain('Installed effective-html skill');
+  });
+
+  it('the gate is off when prompt_filter_only_over_budget is false (pre-budget behavior)', async () => {
+    setConfig({ judgment: { prompt_filter_only_over_budget: false } });
+    setEnv(ON);
+    const { fetchImpl } = stubLiquid({ 'Installed effective-html skill': 0.6 }),
+      { text } = await runPrompt(SAMPLE);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(text).toContain('Installed effective-html skill');
+  });
+
+  it('the budget comes from the shared context budget (a large window skips more often)', () => {
+    const { candidateBlockChars, buildCandidates } = require('../../src/claude-code/prompt-filter'),
+      { summarizeMemoryContent } = require('../../src/hooks-engine/context-builder'),
+      { candidates } = buildCandidates({
+        memories: [{ id: 1, title: 'T', type: 'decision', content: 'x'.repeat(300) }],
+        suggestions: [],
+        preflight: null,
+        summarize: summarizeMemoryContent,
+      }),
+      chars = candidateBlockChars(candidates);
+    expect(chars).toBeGreaterThan(300);
+    expect(chars).toBeLessThan(getContextBudget().max_injected_chars);
   });
 });
 

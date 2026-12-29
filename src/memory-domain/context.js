@@ -1,5 +1,6 @@
 const { getConfig } = require('../../config');
 const { RESULT_LIMITS, RANKING, CONTEXT } = require('../../constants');
+const { getContextBudget } = require('../hooks-engine/context-builder');
 const { estimateTokens } = require('../../utils');
 const { TRUST_RECALL_SUBQ, TYPE_PRIORITY_CASE, _extractFtsTerms } = require('./search');
 
@@ -177,6 +178,10 @@ function context(deps, args) {
   const limit = parseInt(args.limit || String(getConfig().context_limit), 10);
   const rawBudget = parseInt(args['token-budget'], 10);
   const tokenBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 0;
+  const truncateChars =
+    typeof args['truncate-chars'] === 'string' || typeof args['truncate-chars'] === 'number'
+      ? parseInt(args['truncate-chars'], 10) || undefined
+      : getContextBudget({ contextWindow: parseInt(args['context-window'], 10) || undefined }).truncate_content_chars;
   const fetchCeiling = tokenBudget > 0 ? Math.max(limit, limit * 3) : limit;
   const topicKey = args['topic-key'] || null;
   const topicQuery = args.query || null;
@@ -291,7 +296,7 @@ ${TRUST_RECALL_COLUMNS}
   const excludedSet = new Set(CONTEXT.EXCLUDED_TYPES);
   const filtered = observations.filter((o) => !excludedSet.has(o.type));
 
-  const budgeted = tokenBudget > 0 ? applyTokenBudget(filtered, tokenBudget) : filtered;
+  const budgeted = tokenBudget > 0 ? applyTokenBudget(filtered, tokenBudget, truncateChars) : filtered;
   const truncatedCount = budgeted.filter((o) => o._truncated).length;
 
   // Passive context injection does not write to recall_log — it is not a search
@@ -350,7 +355,7 @@ ${TRUST_RECALL_COLUMNS}
   };
 }
 
-function applyTokenBudget(observations, budget) {
+function applyTokenBudget(observations, budget, truncateChars) {
   const neverTruncate = new Set(CONTEXT.NEVER_TRUNCATE_TYPES || []);
   const result = [];
   let used = 0;
@@ -384,7 +389,10 @@ function applyTokenBudget(observations, budget) {
       continue;
     }
 
-    const truncChars = CONTEXT.TRUNCATE_CONTENT_CHARS || 100;
+    // Derived from the context budget (snippet_chars / 2, never below 100) so
+    // truncation grows with the model window instead of being pinned to 100.
+    const truncChars =
+      truncateChars || getContextBudget().truncate_content_chars || CONTEXT.TRUNCATE_CONTENT_CHARS || 100;
     const truncContent = (obs.content || '').slice(0, truncChars);
     const truncText = `${obs.title}\n${truncContent}…`;
     const truncTokens = estimateTokens(truncText);

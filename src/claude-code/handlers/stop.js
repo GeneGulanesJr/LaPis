@@ -19,23 +19,26 @@
 const path = require('node:path'),
   { uniqueEditedPaths } = require('../file-keys'),
   { makeMutate } = require('../state-mutate'),
-  { resolveCwd } = require('../../hooks-engine/project'),
+  { resolveCwd, findRepoForAnyFile } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
   { extractMessageText } = require('../../hooks-engine/prompt-classifiers'),
   { shouldAutoCapture } = require('../../hooks-engine/pattern-matcher'),
   { readTranscriptStream } = require('../hooks-engine/transcript-reader'),
   {
     buildAutoDecisionPayload,
+    checkpointInterval,
     shouldCheckpoint,
     shouldDream,
+    shouldDreamAtSessionEnd,
     isAutoDecisionCoolingDown,
   } = require('../../hooks-engine/passive-capture'),
   { getConfig } = require('../../../config'),
   { gateEnabled } = require('../../verification'),
   { evaluateGate } = require('../../verification/gate'),
-  // Thresholds mirror extensions/memory-layer/state.ts (CHECKPOINT_INTERVAL /
-  // AUTO_DECISION_COOLDOWN) and the hooks-engine passive-capture defaults.
-  CHECKPOINT_EVERY = 10,
+  { AUDIT_DIFF } = require('../../../constants'),
+  // Cooldown mirrors AUTO_DECISION_COOLDOWN in extensions/memory-layer/state.ts.
+  // The checkpoint interval is config-driven (checkpointInterval()) — the old
+  // hard-coded 10 was duplicated here and in state.ts and drifted.
   COOLDOWN_MS = 60000;
 
 function extractInlineAssistantText(payload) {
@@ -78,22 +81,29 @@ async function resolveAssistantText(lastText, transcriptPath) {
 /**
  * Progress checkpoint at turn % CHECKPOINT_INTERVAL.
  */
-async function checkpoint({ dispatch, state, project }) {
+async function checkpoint({ dispatch, state, project, repos }) {
   if (!project) {
     return;
   }
 
-  const editedPaths = uniqueEditedPaths(state.editedFiles).slice(0, 20),
+  // audit-diff caps at AUDIT_DIFF.MAX_FILES files per call, so a session that
+  // edited more than that audits the first batch instead of skipping the audit.
+  const editedPaths = uniqueEditedPaths(state.editedFiles).slice(0, AUDIT_DIFF.MAX_FILES),
     summaryFiles = editedPaths
       .slice(0, 10)
       .map((f) => `- ${path.basename(f)}`)
-      .join('\n');
+      .join('\n'),
+    // `project` is the memory project label, not necessarily an indexed code
+    // repo — resolve the repo that actually contains the edited files, the same
+    // way the Pi hook does (#388). Fall back to the project label when the
+    // caller passed no repo list.
+    auditRepo = (repos && repos.length && findRepoForAnyFile(editedPaths, repos)?.name) || project;
 
   let auditNote = '';
   try {
     if (editedPaths.length > 0) {
       const auditResult = await dispatch('audit-diff', {
-        repo: project,
+        repo: auditRepo,
         files: editedPaths.join(','),
         task: `checkpoint turn ${state.turnCount}`,
       });
@@ -175,7 +185,7 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
   }
 
   const _cwd = resolveCwd(payload.cwd),
-    { project } = resolveProjectForCwd(payload.cwd, getKnownRepos, getKnownProjects),
+    { project, repos } = resolveProjectForCwd(payload.cwd, getKnownRepos, getKnownProjects),
     claudeSessionId = payload.session_id,
     now = Date.now(),
     mutate = makeMutate(stateStore, claudeSessionId),
@@ -192,6 +202,7 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
     claudeSessionId,
     turnCount,
     project,
+    repos,
     now,
     lastText,
     transcriptPath: payload?.transcript_path,
@@ -210,6 +221,7 @@ async function runStopCapture({
   claudeSessionId,
   turnCount,
   project,
+  repos,
   now,
   lastText,
   transcriptPath,
@@ -243,12 +255,15 @@ async function runStopCapture({
       }
     }
 
-    // Dream: claim the once-per-session flag under lock, dispatch outside it.
+    // Dream: cadence-driven (first at dream.first_turn, then every
+    // dream.every_n_turns). The latch stores the last fire turn, so a long
+    // session dreams repeatedly instead of exactly once.
     {
       const runDream = await mutate((state) => {
-        if (!shouldDream(turnCount, state.dreamTriggeredThisSession)) {
+        if (!shouldDream(turnCount, state.lastDreamTurn || 0)) {
           return false;
         }
+        state.lastDreamTurn = turnCount;
         state.dreamTriggeredThisSession = true;
         return true;
       });
@@ -283,14 +298,22 @@ async function runStopCapture({
           }
         }
 
-        if (shouldCheckpoint(turnCount, CHECKPOINT_EVERY)) {
-          const snapshot = await mutate((state) => ({
-            sessionId: state.sessionId,
-            turnCount: state.turnCount,
-            memoriesSavedThisSession: state.memoriesSavedThisSession,
-            editedFiles: state.editedFiles,
-          }));
-          await checkpoint({ dispatch, state: snapshot, project });
+        // Turn-interval boundary OR checkpoint.edit_trigger new edited files.
+        const due = await mutate((state) => {
+          const since = Math.max(0, (state.editedFiles || []).length - (state.editedAtLastCheckpoint || 0));
+          return shouldCheckpoint(turnCount, checkpointInterval(), since) ? since : -1;
+        });
+        if (due >= 0) {
+          const snapshot = await mutate((state) => {
+            state.editedAtLastCheckpoint = (state.editedFiles || []).length;
+            return {
+              sessionId: state.sessionId,
+              turnCount: state.turnCount,
+              memoriesSavedThisSession: state.memoriesSavedThisSession,
+              editedFiles: state.editedFiles,
+            };
+          });
+          await checkpoint({ dispatch, state: snapshot, project, repos });
         }
       }
     }
@@ -299,4 +322,20 @@ async function runStopCapture({
   }
 }
 
-module.exports = { handleStop, handleVerifyGate, runStopCapture };
+/**
+ * Session-end fallback: a session that never dreamed but ran long enough still
+ * gets one Dream Cycle before it closes (config.dream.session_end_min_turns).
+ */
+async function maybeDreamAtSessionEnd({ dispatch, state }) {
+  try {
+    if (!shouldDreamAtSessionEnd((state && state.turnCount) || 0, Boolean(state && state.dreamTriggeredThisSession))) {
+      return false;
+    }
+    await dispatch('dream', {});
+    return true;
+  } catch {
+    return false; // Dream at session end is best-effort.
+  }
+}
+
+module.exports = { handleStop, handleVerifyGate, runStopCapture, maybeDreamAtSessionEnd };

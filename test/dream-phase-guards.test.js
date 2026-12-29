@@ -170,8 +170,9 @@ describe('session pruning keeps open sessions', () => {
         "INSERT INTO session_log (project, started_at) VALUES (?, datetime('now', '-2 hours')) RETURNING id",
         [project],
       )[0].id;
-    // Twelve newer, finished sessions push the open one past the keep-10 window.
-    for (let i = 0; i < 12; i++) {
+    // Enough newer, finished sessions to push the open one past the retention
+    // window (config.retention.sessions, 25 by default — was 10).
+    for (let i = 0; i < 30; i++) {
       dbModule.sqlRun(
         "INSERT INTO session_log (project, started_at, ended_at) VALUES (?, datetime('now', ?), datetime('now'))",
         [project, `-${i} minutes`],
@@ -181,7 +182,8 @@ describe('session pruning keeps open sessions', () => {
     runCompactCheap(deps());
 
     expect(dbModule.sqlJson('SELECT id FROM session_log WHERE id = ?', [openId])).toHaveLength(1);
-    expect(dbModule.sqlJson('SELECT COUNT(*) AS n FROM session_log WHERE project = ?', [project])[0].n).toBe(11);
+    // 25 kept finished sessions + the still-open one.
+    expect(dbModule.sqlJson('SELECT COUNT(*) AS n FROM session_log WHERE project = ?', [project])[0].n).toBe(26);
   });
 });
 

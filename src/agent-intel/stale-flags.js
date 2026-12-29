@@ -30,12 +30,16 @@ const ONE_SIDED_IF_PATTERNS = [
 
 const ALWAYS_TRUE_CONTEXT = ['process.env.NODE_ENV', 'process.env.DEBUG', 'process.env.TESTING'];
 
-function scanFileForStaleFlags(filePath) {
-  if (!fs.existsSync(filePath)) {
-    return [];
+function scanFileForStaleFlags(filePath, indexedContent) {
+  // Prefer the content the code index already stored: one indexed read per file
+  // instead of fs.existsSync + fs.readFileSync for every file in the repo.
+  let content = typeof indexedContent === 'string' ? indexedContent : null;
+  if (content === null) {
+    if (!fs.existsSync(filePath)) {
+      return [];
+    }
+    content = fs.readFileSync(filePath, 'utf-8');
   }
-
-  const content = fs.readFileSync(filePath, 'utf-8');
   const lines = content.split('\n');
   const findings = [];
 
@@ -96,17 +100,18 @@ function scanFileForStaleFlags(filePath) {
 }
 
 function detectStaleFlagsInRepo(db, repoId, repoPath) {
-  // Get all JS/TS files
+  // Get all JS/TS files with their indexed content (falls back to disk only
+  // for rows whose content was not stored).
   const files = db
     .prepare(`
-    SELECT path FROM code_files
+    SELECT path, content FROM code_files
     WHERE repo_id = ? AND (path LIKE '%.js' OR path LIKE '%.ts')
   `)
     .all(repoId);
 
   const allFindings = [];
 
-  for (const { path: filePath } of files) {
+  for (const { path: filePath, content: indexedContent } of files) {
     // Resolve relative to repo path (code_files.path may be absolute or relative to repo root)
     let fullPath;
     if (path.isAbsolute(filePath)) {
@@ -117,7 +122,7 @@ function detectStaleFlagsInRepo(db, repoId, repoPath) {
       fullPath = filePath;
     }
 
-    const findings = scanFileForStaleFlags(fullPath);
+    const findings = scanFileForStaleFlags(fullPath, indexedContent);
 
     for (const f of findings) {
       // Determine branch_type based on finding type

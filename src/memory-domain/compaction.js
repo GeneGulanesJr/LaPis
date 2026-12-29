@@ -1,4 +1,4 @@
-const { TRUST_DELTA, DEDUP, TIME_WINDOWS, RESULT_LIMITS } = require('../../constants'),
+const { TRUST_DELTA, DEDUP, TIME_WINDOWS } = require('../../constants'),
   { createTrustSyncRepository } = require('../platform/storage/repositories/trust-sync'),
   trustSync = require('../trust-sync'),
   fs = require('fs'),
@@ -6,12 +6,24 @@ const { TRUST_DELTA, DEDUP, TIME_WINDOWS, RESULT_LIMITS } = require('../../const
 
 const TRUST_DECAY_INTERVAL_HOURS = 24;
 
+// History retention (config.retention.*), with the old constants as the floor.
+function retentionOf(config = getConfig()) {
+  const r = config.retention || {},
+    positive = (value, fallback) => (Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback);
+  return {
+    session_summaries: positive(r.session_summaries, 10),
+    prompts: positive(r.prompts, 50),
+    sessions: positive(r.sessions, 25),
+  };
+}
+
 // Cheap, lock-light cleanup: all the DELETEs + trust decay. No VACUUM, no FTS optimize.
 // Safe to run on every session-end without blocking exit.
 function runCompactCheap(deps) {
   const { sqlRun } = deps,
     startedAt = new Date().toISOString(),
     report = { startedAt, steps: {} },
+    retention = retentionOf(),
     // One transaction for the whole cleanup: the ten statements each used to
     // autocommit separately — 10 WAL commits (fsyncs) per session end, and a
     // crash mid-way left compaction half-applied.
@@ -32,11 +44,15 @@ function runCompactCheap(deps) {
       );
       report.steps.purgedSoftDeleted = true;
 
-      sqlRun(`DELETE FROM observations WHERE id IN (
+      // Keep the newest `retention.session_summaries` per project and SOFT-delete
+      // the rest: the old hard DELETE destroyed every session summary but the
+      // newest, with no way back. Soft-deleted rows are purged after
+      // TIME_WINDOWS.PURGE_SOFT_DELETED_DAYS.
+      sqlRun(`UPDATE observations SET deleted_at = datetime('now') WHERE id IN (
         SELECT id FROM (
           SELECT id, ROW_NUMBER() OVER (PARTITION BY project ORDER BY created_at DESC) AS rn
           FROM observations WHERE type = 'session_summary' AND deleted_at IS NULL
-        ) WHERE rn > ${RESULT_LIMITS.SESSION_SUMMARY_FLOOR}
+        ) WHERE rn > ${retention.session_summaries}
       )`);
       report.steps.oldSummariesPruned = true;
 
@@ -44,7 +60,7 @@ function runCompactCheap(deps) {
         SELECT id FROM (
           SELECT id, ROW_NUMBER() OVER (PARTITION BY project ORDER BY created_at DESC) AS rn
           FROM user_prompts
-        ) WHERE rn > ${RESULT_LIMITS.PROMPTS_PER_PROJECT}
+        ) WHERE rn > ${retention.prompts}
       )`);
       report.steps.oldPromptsPruned = true;
 
@@ -54,7 +70,7 @@ function runCompactCheap(deps) {
         SELECT id FROM (
           SELECT id, ROW_NUMBER() OVER (PARTITION BY project ORDER BY started_at DESC) AS rn
           FROM session_log
-        ) WHERE rn <= ${RESULT_LIMITS.SESSIONS_PER_PROJECT}
+        ) WHERE rn <= ${retention.sessions}
       )`);
       report.steps.sessionLogPruned = true;
 
@@ -467,8 +483,9 @@ function dream(deps, args = {}) {
     WHERE type = 'session_summary' AND deleted_at IS NULL
   `);
 
+              const keepSummaries = retentionOf().session_summaries;
               for (const row of summariesPerProject) {
-                if (row.total > 1 && row.rn > 1) {
+                if (row.total > keepSummaries && row.rn > keepSummaries) {
                   deps.softDeleteObservation(row.id);
                   cleanedIds.push({
                     id: row.id,

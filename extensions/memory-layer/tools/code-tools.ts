@@ -6,6 +6,8 @@ import { formatCodeResult } from './format-code-result';
 import { getKnownRepos } from '../host/project-detector';
 import path from 'node:path';
 import { renderCompactToolResult } from './render';
+import { getContextBudget } from '../../../src/hooks-engine/context-builder.js';
+import { CODE_MODES, CODE_MODE_TO_COMMAND, codeHelpBody } from '../../../src/platform/tool-catalog.js';
 
 interface CodeDeps {
   mem: typeof mem;
@@ -20,40 +22,17 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
     name: 'memory-code',
     label: 'Code Analysis',
     description:
-      'Query indexed code and before-coding agent context. Use mode search, coding-context, preflight, agent-pack, outline, callers, callees, deps, health, index-repo, reindex-repo, or proof-state (latest tsc/ESLint/test/prover results, with stale flags). Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
+      'Structural questions about indexed code (callers, callees, blast-radius, deps, cycles, hotspots, search, ' +
+      'coding-context, preflight, agent-pack, outline, health, index-repo, reindex-repo, proof-state). ' +
+      'Use when grep cannot answer: who calls what, what breaks, what has changed. ' +
+      'top defaults to 20 for search; ranked-context takes token_budget (default: the context budget, 8000). ' +
+      'proof-state returns the latest tsc/ESLint/test/prover runs with stale flags. ' +
+      'Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
     parameters: Type.Object({
       mode: Type.Optional(
         Type.String({
-          description: 'Analysis mode',
-          enum: [
-            'search',
-            'callers',
-            'callees',
-            'blast-radius',
-            'dead-code',
-            'complexity',
-            'deps',
-            'outline',
-            'churn',
-            'hotspots',
-            'cycles',
-            'importance',
-            'coupling',
-            'extractable',
-            'hierarchy',
-            'signal-chains',
-            'layer-violations',
-            'coding-context',
-            'preflight',
-            'agent-pack',
-            'health',
-            'index-repo',
-            'reindex-repo',
-            'dupes',
-            'audit-diff',
-            'enrich-symbols',
-            'proof-state',
-          ],
+          description: 'Analysis mode — see the help output for what each mode answers',
+          enum: CODE_MODES,
         }),
       ),
       repo: Type.Optional(Type.String({ description: 'Indexed repo name' })),
@@ -70,7 +49,17 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
       min_confidence: Type.Optional(Type.Number({ description: 'Min confidence', default: 0.5 })),
       days: Type.Optional(Type.Number({ description: 'Lookback days', default: 90 })),
       refresh: Type.Optional(Type.Boolean({ description: 'Refresh cache', default: false })),
-      top: Type.Optional(Type.Number({ description: 'Max results', default: 5 })),
+      top: Type.Optional(
+        Type.Number({
+          description: 'Max results. Defaults to 20 for search, the budget for ranked-context',
+          default: 20,
+        }),
+      ),
+      token_budget: Type.Optional(
+        Type.Number({
+          description: 'Token budget for ranked-context (default: the context budget, config.context.token_budget)',
+        }),
+      ),
       scope: Type.Optional(Type.String({ description: 'Subdirectory scope' })),
       sort_by: Type.Optional(Type.String({ description: 'instability|afferent|efferent', default: 'instability' })),
       min_complexity: Type.Optional(Type.Number({ description: 'Min complexity', default: 5 })),
@@ -87,35 +76,7 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
     async execute(_id, params, _signal, onUpdate, ctx) {
       params ??= {};
       try {
-        const cmdMap: Record<string, string> = {
-            search: 'search-code',
-            callers: 'call-hierarchy',
-            callees: 'call-hierarchy',
-            'blast-radius': 'blast-radius',
-            'dead-code': 'dead-code',
-            complexity: 'complexity',
-            deps: 'import-graph',
-            outline: 'outline',
-            churn: 'churn',
-            hotspots: 'hotspots',
-            cycles: 'cycles',
-            importance: 'importance',
-            coupling: 'coupling',
-            extractable: 'extractable',
-            hierarchy: 'hierarchy',
-            'signal-chains': 'signal-chains',
-            'layer-violations': 'layer-violations',
-            'coding-context': 'coding-context',
-            preflight: 'preflight',
-            'agent-pack': 'agent-pack',
-            health: 'health-code-repo',
-            'index-repo': 'index-repo',
-            'reindex-repo': 'reindex-repo',
-            dupes: 'dupes',
-            'audit-diff': 'audit-diff',
-            'enrich-symbols': 'enrich-symbols',
-            'proof-state': 'proof-state',
-          },
+        const cmdMap: Record<string, string> = CODE_MODE_TO_COMMAND as Record<string, string>,
           mode = typeof params.mode === 'string' ? params.mode : '',
           cmd = mode ? cmdMap[mode] : undefined;
         if (!mode) {
@@ -178,14 +139,24 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
                   args.refresh = 'true';
                 }
 
-                return params.top || (cmd === 'search-code' ? 5 : null);
+                // Code search defaults to 20 results (was 5); every other mode
+                // keeps its engine default unless the caller passed top.
+                return params.top || (cmd === 'search-code' || cmd === 'ranked-code-context' ? 20 : null);
               })();
             if (top) {
-              if (cmd === 'search-code') {
+              if (cmd === 'search-code' || cmd === 'ranked-code-context') {
                 args['max-results'] = String(top);
               } else {
                 args.top = String(top);
               }
+            }
+            if (cmd === 'search-code' || cmd === 'ranked-code-context') {
+              // Token budget is exposed on the tool; default comes from the
+              // shared context budget so a large-window model gets more.
+              const budget = getContextBudget(),
+                tokenBudget = params.token_budget || budget.token_budget;
+              args['token-budget'] = String(tokenBudget);
+              args.top = String(top || 20);
             }
             if (params.scope) {
               args.scope = params.scope;
@@ -314,14 +285,14 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
               return toolTextResult(`Error: ${result.error}`, result ?? {}, true);
             }
 
-            const response = buildCodeToolResponse(mode, result ?? {});
+            const response = buildCodeToolResponse(mode, result ?? {}, top);
             let fmt: string | undefined | null;
             try {
               fmt = deps.formatCodeResult(mode, response.formatPayload);
             } catch {
               fmt = '';
             }
-            return toolTextResult(fmt || `No ${mode} results found.`, response.details);
+            return toolTextResult(`${fmt || `No ${mode} results found.`}${response.metaWarning}`, response.details);
           }
         }
       } catch (err) {
@@ -356,14 +327,42 @@ function inferCurrentRepo(params: Record<string, any>, repos: Array<{ name: stri
   return repos.length === 1 ? repos[0].name : null;
 }
 
-function buildCodeToolResponse(mode: string, result: any): { formatPayload: any; details: Record<string, unknown> } {
+/**
+ * One line when the response envelope is stale or low-confidence, so the model
+ * knows the answer may not match current source instead of trusting it blindly.
+ */
+function metaWarning(meta: any): string {
+  if (!meta || typeof meta !== 'object') {
+    return '';
+  }
+  const bits: string[] = [];
+  if (meta.freshness && meta.freshness !== 'fresh') {
+    bits.push(`freshness: ${meta.freshness}`);
+  }
+  if (typeof meta.confidence === 'number' && meta.confidence < 0.6) {
+    bits.push(`confidence: ${meta.confidence}`);
+  }
+  return bits.length ? `\n\n_meta: ${bits.join(' | ')} — verify against current source (reindex if code changed)` : '';
+}
+
+function buildCodeToolResponse(
+  mode: string,
+  result: any,
+  top?: number | null,
+): { formatPayload: any; details: Record<string, unknown>; metaWarning: string } {
   const payload = unwrapCodeResultData(result),
-    compactPayload = compactCodeToolPayload(mode, payload),
+    // The transport no longer re-slices engine output (the old outline caps hid
+    // half of a directory listing); the engine's own `truncated` flag stands.
+    formatPayload = payload && typeof payload === 'object' ? payload : {},
     meta =
       result && typeof result === 'object' && result._meta && typeof result._meta === 'object' ? result._meta : null;
+  if (top && mode === 'search' && formatPayload && typeof formatPayload === 'object') {
+    formatPayload.top = top;
+  }
   return {
-    formatPayload: compactPayload,
-    details: meta ? { _meta: meta, data: compactPayload } : compactPayload,
+    formatPayload,
+    details: meta ? { _meta: meta, data: formatPayload } : formatPayload,
+    metaWarning: metaWarning(meta),
   };
 }
 
@@ -372,50 +371,6 @@ function unwrapCodeResultData(result: any): any {
     return result.data;
   }
   return result;
-}
-
-function compactCodeToolPayload(mode: string, result: any): Record<string, unknown> {
-  if (mode !== 'outline' || !result || typeof result !== 'object') {
-    return result && typeof result === 'object' ? result : {};
-  }
-
-  return compactOutlinePayload(result);
-}
-
-function compactOutlinePayload(result: any): Record<string, unknown> {
-  if (!result || typeof result !== 'object') {
-    return result && typeof result === 'object' ? result : {};
-  }
-
-  if (result.directory) {
-    const files = Array.isArray(result.files) ? result.files.slice(0, 25) : [];
-    return {
-      ...result,
-      files,
-      truncated: Boolean(result.truncated || (Array.isArray(result.files) && result.files.length > files.length)),
-    };
-  }
-
-  const classes = Array.isArray(result.classes)
-      ? result.classes.slice(0, 20).map((cls: any) => ({
-          ...cls,
-          methods: Array.isArray(cls.methods) ? cls.methods.slice(0, 25) : [],
-        }))
-      : [],
-    standalone = Array.isArray(result.standalone) ? result.standalone.slice(0, 80) : [];
-
-  return {
-    ...result,
-    classes,
-    standalone,
-    truncated:
-      (Array.isArray(result.classes) && result.classes.length > classes.length) ||
-      (Array.isArray(result.standalone) && result.standalone.length > standalone.length) ||
-      classes.some((cls: any, index: number) => {
-        const original = result.classes[index];
-        return Array.isArray(original?.methods) && original.methods.length > cls.methods.length;
-      }),
-  };
 }
 
 function codeHelpText(): string {
@@ -429,9 +384,10 @@ function codeHelpText(): string {
     '- memory-code coding-context --repo <repo> --symbol saveNotificationPreferences',
     '- memory-code preflight --repo <repo> --task "add notification preferences"',
     '- memory-code agent-pack --repo <repo> --task "add notification preferences"',
+    '- memory-code ranked-context --repo <repo> --query "context command" --token-budget 8000',
     '- memory-code reindex-repo --path . --name <repo>',
     '',
-    'Modes: search, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, index-repo, reindex-repo, dupes, audit-diff, enrich-symbols.',
+    codeHelpBody(),
   ].join('\n');
 }
 
@@ -470,6 +426,10 @@ function validateCodeParams(mode: string, params: Record<string, any>): string |
 
   if (mode !== 'index-repo' && mode !== 'reindex-repo' && mode !== 'proof-state' && !params.repo) {
     return `${mode} requires --repo.\n\nExample:\nmemory-code ${mode} --repo <repo>`;
+  }
+
+  if (mode === 'ranked-context' && !params.query) {
+    return 'ranked-context requires --query.\n\nExample:\nmemory-code ranked-context --repo <repo> --query "context command"';
   }
 
   if (mode === 'search' && !params.query && !params.symbol) {

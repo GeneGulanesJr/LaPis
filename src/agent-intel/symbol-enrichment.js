@@ -14,8 +14,10 @@ function extractIntent(symbol) {
       .split('\n')[0]
       .replace(/\*\/?\s*/g, '')
       .trim();
-    if (firstLine.length > 0 && firstLine.length <= CFG.MAX_INTENT_LENGTH) {
-      return firstLine;
+    if (firstLine.length > 0) {
+      // A long first line is truncated to the intent budget, not discarded —
+      // dropping it fell back to the name heuristic and lost the real intent.
+      return firstLine.length <= CFG.MAX_INTENT_LENGTH ? firstLine : firstLine.slice(0, CFG.MAX_INTENT_LENGTH).trim();
     }
   }
 

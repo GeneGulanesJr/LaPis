@@ -247,6 +247,9 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
           '  const a = 1',
           '  const b = 2',
           '  const c = 3',
+          // Past the body_preview budget (symbol_body_lines, 50): the INSERT is
+          // only findable by the body-match scan, not by the FTS columns.
+          ...Array.from({ length: 55 }, (_, i) => `  const pad${i} = ${i}`),
           '  await db.query(`',
           '    INSERT INTO parking_lots (id, full_reports)',
           '    VALUES ($1, $2)`, [id, name, a, b, c])',
@@ -284,7 +287,7 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     // A column named deep inside a function body, past what the FTS columns hold.
     expect(searchCode('full_reports', 'gaps', null, 5).results.find((r) => r.match === 'body')).toMatchObject({
       symbol: 'upsertLot',
-      line: 11,
+      line: 66,
       snippet: expect.stringContaining('INSERT INTO parking_lots'),
     });
     expect(searchCode('readers of the full_reports column', 'gaps', null, 5).results).toContainEqual(
@@ -351,6 +354,8 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
           '  const c = 3',
           '  const d = 4',
           '  const e = 5',
+          // Past the body_preview budget: the queries below are body matches only.
+          ...Array.from({ length: 55 }, (_, i) => `  const pad${i} = ${i}`),
           '  await db.query(`select capacity from lot`)',
           '  return db.query(`update lot set capacity = $1`, [a + b + c + d + e])',
           '}',
@@ -392,9 +397,9 @@ describe('code-index pipeline', { timeout: 90000 }, () => {
     // Every matching line of a function, not only the first.
     expect(searchCode('capacity', 'clash', null, 5).results.find((r) => r.match === 'body')).toMatchObject({
       symbol: 'lots',
-      line: 7,
+      line: 62,
       match_count: 2,
-      match_lines: [expect.objectContaining({ line: 7 }), expect.objectContaining({ line: 8 })],
+      match_lines: [expect.objectContaining({ line: 62 }), expect.objectContaining({ line: 63 })],
     });
 
     // `scope` narrows search, repo-relative or absolute; importance takes a relative scope too.

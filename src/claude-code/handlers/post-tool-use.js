@@ -35,7 +35,7 @@ const path = require('node:path'),
   { postToolRole } = require('../tool-map'),
   { matchesGitTrustOperation, GIT_TRUST_OP_RE } = require('../../hooks-engine/git-trust'),
   { isCheckCommand } = require('../../verification/checkers'),
-  { MAX_OUTPUT } = require('../../verification/capture'),
+  { capOutput } = require('../../verification/capture'),
   { verificationEnabled } = require('../../verification'),
   { getConfig } = require('../../../config'),
   // Harvest relative code paths from a memory-code response (parity with the Pi
@@ -132,7 +132,7 @@ async function captureChecks({ command, output, dispatch, cwd }) {
     return;
   }
   try {
-    await dispatch('capture-checks', { command, output: output.slice(-MAX_OUTPUT), path: cwd });
+    await dispatch('capture-checks', { command, output: capOutput(output), path: cwd });
   } catch {
     // Capture is best-effort.
   }
@@ -210,6 +210,12 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
           case 'memory-save-mirror':
             if (wasSaveSuccessful(toolResponse)) {
               state.memoriesSavedThisSession = (state.memoriesSavedThisSession || 0) + 1;
+              // Keep the What/Why/Where for the shutdown handoff summary.
+              const notes = state.savedMemoryNotes || (state.savedMemoryNotes = []);
+              notes.push({
+                title: String(input?.title ?? ''),
+                content: String(input?.content ?? ''),
+              });
             }
             return;
           case 'memory-search-mirror':

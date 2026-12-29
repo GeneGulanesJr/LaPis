@@ -505,15 +505,16 @@ describe('search.js related()', () => {
 });
 
 describe('search.js _extractFtsTerms', () => {
-  it('removes stop words and limits to 5', () => {
+  it('removes stop words and limits to the configured term cap (8)', () => {
     // _extractFtsTerms is not exported — test indirectly via search
     const sqlJson = vi.fn(() => [baseObs({ id: 1, snippet: 't', rank: -1 })]);
-    search(mockDeps({ sqlJson }), { query: 'the one two three four five six seven eight' });
+    search(mockDeps({ sqlJson }), { query: 'the one two three four five six seven eight nine ten' });
     const ftsCall = sqlJson.mock.calls[0];
     const ftsQuery = ftsCall[1][0];
     // The MATCH parameter
-    // Should be at most 5 space-separated terms
-    expect(ftsQuery.split(' ').length).toBeLessThanOrEqual(5);
+    // Should be at most the configured 8 space-separated terms (was 5)
+    expect(ftsQuery.split(' ').length).toBeLessThanOrEqual(8);
+    expect(ftsQuery.split(' ').length).toBe(8);
   });
 });
 
@@ -1196,9 +1197,10 @@ describe('search.js _extractFtsTerms (direct)', () => {
     expect(result).toBeTruthy();
   });
 
-  it('limits to 5 terms', () => {
-    const result = extractFtsTerms('one two three four five six seven');
-    expect(result.split(' ').length).toBeLessThanOrEqual(5);
+  it('limits to the configured term cap (8)', () => {
+    const result = extractFtsTerms('one two three four five six seven eight nine ten');
+    expect(result.split(' ').length).toBeLessThanOrEqual(8);
+    expect(result.split(' ').length).toBe(8);
   });
 
   it('filters out words <= 2 chars', () => {

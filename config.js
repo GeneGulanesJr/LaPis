@@ -19,7 +19,45 @@ const path = require('path'),
       warning_threshold: 0.6,
     },
     compact_every_n_sessions: 5,
+    // Index-quality knobs (P3). Changing symbol_body_lines changes the indexed
+    // body_preview, so an existing index keeps its old values until the repo is
+    // reindexed (`memory-code reindex-repo --repo <name> --mode full`).
+    // The pre-P3 value was 5 lines: the small-window profile is
+    // `{ symbol_body_lines: 5 }` in config.jsonc.
+    symbol_body_lines: 50, // body_preview lines kept per symbol (was 5)
+    symbol_body_bytes: 8192, // hard cap on a body_preview's size
     context_limit: 5, // Used by memory-store.js context command — do not remove
+    // Context budget for the model's window. These are the large-context
+    // defaults; a transport that knows the model window scales them down with
+    // clamp(window/20, floor, configured) (see getContextBudget() in
+    // src/hooks-engine/context-builder.js). The legacy small-window profile is
+    // documented in docs/CONFIGURATION.md.
+    context: {
+      max_injected_chars: 12000, // auto-injected block ceiling (was 1800)
+      token_budget: 8000, // tokens the context command may spend (was 2000)
+      prompt_inject_limit: 5, // memories rendered per prompt (was 1)
+      // "Where is X" navigation prompts get more hits than a policy prompt
+      // (the old 2-vs-1 ratio, scaled by the budget).
+      navigation_inject_limit: 8,
+      snippet_chars: 600, // per-memory snippet length (was 180)
+      preflight: { code: 10, memory: 5, docs: 3 }, // was 3/2/1
+      search_max_rows: 200, // candidate rows fetched per search (was 50)
+      // Model context window in tokens for hosts that cannot report it
+      // (Claude Code, Hermes, MCP hooks). Unset → flat defaults. Prefer the
+      // host-reported window where one exists (Pi ctx.model.contextWindow).
+      window: 0,
+    },
+    // memory-search payload: one-shot retrieval returns the content, not just a
+    // snippet, so acting on a hit no longer needs a memory-get round trip.
+    search: {
+      content_chars: 1200, // returned content length per hit (was 0 = omitted)
+      fts_terms: 8, // FTS terms kept from the query (was 5)
+      candidate_multiplier: 6, // code-search candidate pool = top * this (was 4)
+      body_match_lines: 50, // matching lines kept per symbol body hit (was 20)
+      body_match_chars: 400, // chars kept per matching line (was 200)
+      body_scan_files: 300, // code_files scanned for body matches per search
+      outline_files: 100, // directory outline entries listed (was 25)
+    },
     tier_config_path: path.join(HOME, '.pi', 'memory', 'tier.jsonc'),
     // Auto-switch `index-repo` to async when file count exceeds this threshold.
     // Override with the LAPIS_ASYNC_INDEX_THRESHOLD env var or via config.jsonc.
@@ -27,6 +65,10 @@ const path = require('path'),
     http_api_key: null,
     output_compression: {
       enabled: true, // Master toggle — set false to disable auto-compression
+      // 'off' disables, 'auto' skips large-window outputs under 1% of the
+      // window, 'aggressive' always compresses. Raw output is always spilled
+      // to ~/.pi/memory/spill/<hash>.txt before compression.
+      mode: 'auto',
       min_chars: 2000, // Don't compress output shorter than this
       min_savings_percent: 30, // Don't replace if savings < this %
     },
@@ -40,6 +82,27 @@ const path = require('path'),
     auto_index: {
       enabled: true,
     },
+    // Dream Cycle cadence: first run at dream.first_turn, then every
+    // dream.every_n_turns so a long session keeps getting cleaned.
+    dream: {
+      first_turn: 50,
+      every_n_turns: 50,
+      session_end_min_turns: 10, // session-end fallback when it never dreamed
+    },
+    // Progress checkpoint cadence (one shared interval for Pi + Claude Code).
+    // edit_trigger: also checkpoint after this many new edited files.
+    checkpoint: {
+      interval: 25,
+      edit_trigger: 5,
+    },
+    // History retention. Larger than the old 1/10/10 so a week of work is not
+    // pruned away; soft-deleted rows are still purged after
+    // TIME_WINDOWS.PURGE_SOFT_DELETED_DAYS.
+    retention: {
+      session_summaries: 10, // per project (was 1)
+      prompts: 50, // per project (was 10)
+      sessions: 25, // per project session_log rows (was 10)
+    },
     // Check results (src/verification): capture tsc/ESLint/Vitest/Jest/pytest
     // output the agent runs, show the latest results in context, and (gate)
     // refuse "done" while the session left new failures or unchecked edits.
@@ -48,6 +111,13 @@ const path = require('path'),
       enabled: true,
       gate: true,
       gate_max_blocks: 3, // per session, so an agent is never trapped
+      // Gate message + check-state rendering sizes (were hard-coded 5/3/220).
+      gate_max_listed: 25,
+      gate_max_checks_shown: 10,
+      gate_max_line: 400,
+      // Input cap (chars) on the check output the parsers see. The whole output
+      // is parsed up to this cap; only output beyond it is tail-sliced.
+      max_output_chars: 4 * 1024 * 1024,
     },
     // Provider-agnostic semantic judgments (docs/JUDGMENT.md, spec 2026-09-26).
     // DEFAULT OFF — LaPis is zero-cloud/zero-keys by identity (spec §4);
@@ -66,7 +136,13 @@ const path = require('path'),
       // candidate is injected when the judged probability that it is relevant
       // to the prompt is at least this; the whole request is capped at
       // prompt_filter_timeout_ms (fail open = today's output).
-      prompt_filter_threshold: 0.5,
+      // Lowered from 0.5: with a large window, keeping a marginally-relevant
+      // memory costs less than dropping it. Still only active when judgment is
+      // explicitly opted in (provider=decision + key).
+      prompt_filter_threshold: 0.25,
+      // Only ask the judge when the candidate block would not fit the context
+      // budget anyway; under the budget the request is skipped (unfiltered).
+      prompt_filter_only_over_budget: true,
       prompt_filter_timeout_ms: 2000,
       // Cap on each judged request of the other surfaces (recall, dedupe, trust,
       // guard, autosave, dream): contract race + wire abort, no wire retries.
@@ -195,6 +271,93 @@ function applyEnvOverrides(config) {
       );
     }
   }
+  for (const [envName, key] of [
+    ['LAPIS_SYMBOL_BODY_LINES', 'symbol_body_lines'],
+    ['LAPIS_SYMBOL_BODY_BYTES', 'symbol_body_bytes'],
+  ]) {
+    const n = parseInt(process.env[envName], 10);
+    if (Number.isFinite(n) && n > 0) {
+      config[key] = n;
+    }
+  }
+  const oc = config.output_compression || (config.output_compression = {});
+  if (process.env.LAPIS_VERIFY_MAX_OUTPUT_CHARS) {
+    const n = parseInt(process.env.LAPIS_VERIFY_MAX_OUTPUT_CHARS, 10);
+    if (Number.isFinite(n) && n > 0) {
+      (config.verification || (config.verification = {})).max_output_chars = n;
+    }
+  }
+  if (process.env.LAPIS_OUTPUT_COMPRESSION_MODE) {
+    const m = process.env.LAPIS_OUTPUT_COMPRESSION_MODE.trim().toLowerCase();
+    if (['off', 'auto', 'aggressive'].includes(m)) {
+      oc.mode = m;
+    }
+  }
+  // context.* integer overrides (LAPIS_CONTEXT_TOKEN_BUDGET, …); invalid values
+  // are ignored so a typo never silently zeroes a budget.
+  {
+    const ctx = config.context || (config.context = {}),
+      positive = (value) => {
+        if (value === undefined || String(value).trim() === '') {
+          return null;
+        }
+        const n = parseInt(value, 10);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      };
+    for (const [envName, key] of [
+      ['LAPIS_CONTEXT_MAX_INJECTED_CHARS', 'max_injected_chars'],
+      ['LAPIS_CONTEXT_TOKEN_BUDGET', 'token_budget'],
+      ['LAPIS_CONTEXT_PROMPT_INJECT_LIMIT', 'prompt_inject_limit'],
+      ['LAPIS_CONTEXT_NAVIGATION_INJECT_LIMIT', 'navigation_inject_limit'],
+      ['LAPIS_CONTEXT_WINDOW', 'window'],
+      ['LAPIS_CONTEXT_SNIPPET_CHARS', 'snippet_chars'],
+      ['LAPIS_CONTEXT_SEARCH_MAX_ROWS', 'search_max_rows'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        ctx[key] = v;
+      }
+    }
+    for (const [envName, section, key] of [
+      ['LAPIS_DREAM_FIRST_TURN', 'dream', 'first_turn'],
+      ['LAPIS_DREAM_EVERY_N_TURNS', 'dream', 'every_n_turns'],
+      ['LAPIS_DREAM_SESSION_END_MIN_TURNS', 'dream', 'session_end_min_turns'],
+      ['LAPIS_CHECKPOINT_INTERVAL', 'checkpoint', 'interval'],
+      ['LAPIS_CHECKPOINT_EDIT_TRIGGER', 'checkpoint', 'edit_trigger'],
+      ['LAPIS_RETENTION_SESSION_SUMMARIES', 'retention', 'session_summaries'],
+      ['LAPIS_RETENTION_PROMPTS', 'retention', 'prompts'],
+      ['LAPIS_RETENTION_SESSIONS', 'retention', 'sessions'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        (config[section] || (config[section] = {}))[key] = v;
+      }
+    }
+    for (const [envName, key] of [
+      ['LAPIS_CONTEXT_PREFLIGHT_CODE', 'code'],
+      ['LAPIS_CONTEXT_PREFLIGHT_MEMORY', 'memory'],
+      ['LAPIS_CONTEXT_PREFLIGHT_DOCS', 'docs'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        (ctx.preflight || (ctx.preflight = {}))[key] = v;
+      }
+    }
+    const search = config.search || (config.search = {});
+    for (const [envName, key] of [
+      ['LAPIS_SEARCH_CONTENT_CHARS', 'content_chars'],
+      ['LAPIS_SEARCH_FTS_TERMS', 'fts_terms'],
+      ['LAPIS_SEARCH_CANDIDATE_MULTIPLIER', 'candidate_multiplier'],
+      ['LAPIS_SEARCH_BODY_MATCH_LINES', 'body_match_lines'],
+      ['LAPIS_SEARCH_BODY_MATCH_CHARS', 'body_match_chars'],
+      ['LAPIS_SEARCH_OUTLINE_FILES', 'outline_files'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        search[key] = v;
+      }
+    }
+  }
   const j = config.judgment || (config.judgment = {});
   if (process.env.LAPIS_JUDGE_PROVIDER) j.provider = process.env.LAPIS_JUDGE_PROVIDER;
   // Deprecated alias (kept for one release): provider 'jev' was renamed
@@ -233,7 +396,17 @@ function loadConfig() {
     // nested judgment fields (provider/disables) — re-clone the section first
     // or every load would pollute the shared DEFAULTS object.
     merged.judgment = deepMerge(DEFAULTS.judgment, merged.judgment || {});
-    for (const section of ['auto_index', 'tool_guardrails', 'verification']) {
+    for (const section of [
+      'auto_index',
+      'tool_guardrails',
+      'verification',
+      'output_compression',
+      'context',
+      'search',
+      'dream',
+      'checkpoint',
+      'retention',
+    ]) {
       merged[section] = deepMerge(DEFAULTS[section], merged[section] || {});
     }
     merged.db_path = expandTilde(merged.db_path);

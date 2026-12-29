@@ -5,6 +5,7 @@ import { formatDocResult } from './format-doc-result';
 import { getKnownDocRepos } from '../host/project-detector';
 import { mem } from '../host/memory-client';
 import { renderCompactToolResult } from './render';
+import { DOC_MODES, DOC_MODE_TO_COMMAND, docHelpBody } from '../../../src/platform/tool-catalog.js';
 
 interface DocDeps {
   mem: typeof mem;
@@ -20,22 +21,8 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
     parameters: Type.Object({
       mode: Type.Optional(
         Type.String({
-          description: 'Query mode',
-          enum: [
-            'search',
-            'outline',
-            'backlinks',
-            'broken-links',
-            'glossary',
-            'tutorial-path',
-            'code-examples',
-            'orphans',
-            'coverage',
-            'stale-pages',
-            'duplicates',
-            'index-docs',
-            'reindex-docs',
-          ],
+          description: 'Query mode — see the help output for what each mode answers',
+          enum: DOC_MODES,
         }),
       ),
       repo: Type.Optional(Type.String({ description: 'Indexed doc repo name' })),
@@ -56,26 +43,16 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
       path: Type.Optional(Type.String({ description: 'Local docs path' })),
       name: Type.Optional(Type.String({ description: 'Doc repo name' })),
       ignore: Type.Optional(Type.String({ description: 'Ignore glob' })),
+      top: Type.Optional(Type.Number({ description: 'Max results (doc search) / content chars (section)' })),
+      content: Type.Optional(
+        Type.Boolean({ description: 'Include the section body (capped to search.content_chars) in doc search hits' }),
+      ),
     }),
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       params ??= {};
       try {
-        const cmdMap: Record<string, string> = {
-          search: 'doc-search',
-          outline: 'doc-outline',
-          backlinks: 'backlinks',
-          'broken-links': 'broken-links',
-          glossary: 'glossary',
-          'tutorial-path': 'tutorial-path',
-          'code-examples': 'code-examples',
-          orphans: 'doc-orphans',
-          coverage: 'doc-coverage',
-          'stale-pages': 'stale-pages',
-          duplicates: 'doc-duplicates',
-          'index-docs': 'index-docs',
-          'reindex-docs': 'reindex-docs',
-        };
+        const cmdMap: Record<string, string> = DOC_MODE_TO_COMMAND as Record<string, string>;
         const mode = typeof params.mode === 'string' ? params.mode : '';
         const cmd = mode ? cmdMap[mode] : undefined;
         if (!mode) {
@@ -134,6 +111,12 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
           }
           if (params.ignore) {
             args.ignore = params.ignore;
+          }
+          if (params.top) {
+            args.top = String(params.top);
+          }
+          if (params.content) {
+            args.content = 'true';
           }
 
           if (mode === 'index-docs' || mode === 'reindex-docs') {
@@ -198,11 +181,12 @@ function docHelpText(): string {
     'memory-doc requires a mode.',
     '',
     'Examples:',
-    '- memory-doc search --repo <repo> --query "getting started"',
+    '- memory-doc search --repo <repo> --query "getting started" --top 10',
     '- memory-doc outline --repo <repo> --file docs/guide.md',
+    '- memory-doc section --repo <repo> --section <id> (full section content)',
     '- memory-doc reindex-docs --path docs --name <repo>',
     '',
-    'Modes: search, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs.',
+    docHelpBody(),
   ].join('\n');
 }
 
@@ -225,6 +209,10 @@ function validateDocParams(mode: string, params: Record<string, any>): string | 
 
   if (mode === 'backlinks' && !params.doc_path) {
     return 'backlinks requires --doc-path.\n\nExample:\nmemory-doc backlinks --repo <repo> --doc-path docs/guide.md';
+  }
+
+  if (mode === 'section' && !params.section) {
+    return 'section requires --section <id>.\n\nExample:\nmemory-doc section --repo <repo> --section 12';
   }
 
   return null;

@@ -15,6 +15,7 @@
 const { resolveCwd } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
   { buildSessionSummary } = require('../../hooks-engine/session-summary'),
+  { shouldDreamAtSessionEnd } = require('../../hooks-engine/passive-capture'),
   { readTranscript } = require('../hooks-engine/transcript-reader');
 
 async function handleSessionEnd({ payload, dispatch, dispatchClient, stateStore, getKnownRepos, getKnownProjects }) {
@@ -39,10 +40,15 @@ async function handleSessionEnd({ payload, dispatch, dispatchClient, stateStore,
         turnCount: state.turnCount,
         memoriesSaved: memories,
         editedFiles: state.editedFiles,
+        savedMemories: state.savedMemoryNotes || [],
         cwd,
       });
 
     try {
+      // Session-end fallback: never dreamed, but the session was long enough.
+      if (shouldDreamAtSessionEnd(state.turnCount || 0, Boolean(state.dreamTriggeredThisSession))) {
+        await dispatch('dream', {}).catch(() => {});
+      }
       await dispatch('session-summary', { content: summaryContent, project });
       await dispatch('session-end', {
         id: String(state.sessionId),

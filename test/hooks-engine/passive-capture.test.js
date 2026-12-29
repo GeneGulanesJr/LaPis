@@ -76,11 +76,14 @@ describe('hooks-engine passive-capture: gating helpers', () => {
     expect(shouldCheckpoint(15, 10)).toBe(false);
   });
 
-  test('shouldDream fires once at threshold', () => {
-    expect(shouldDream(50, false)).toBe(true);
+  test('shouldDream fires at the first threshold and repeats on the cadence', () => {
+    expect(shouldDream(50, 0)).toBe(true);
     expect(shouldDream(50, true)).toBe(false);
-    expect(shouldDream(40, false)).toBe(false);
-    expect(shouldDream(100, false, 50)).toBe(false);
+    expect(shouldDream(40, 0)).toBe(false);
+    // A long session dreams again at the next cadence point (was once-only).
+    expect(shouldDream(100, 50)).toBe(true);
+    expect(shouldDream(100, 0)).toBe(true);
+    expect(shouldDream(75, 50)).toBe(false);
   });
 
   test('isAutoDecisionCoolingDown respects cooldown window', () => {

@@ -1,4 +1,6 @@
 // Vitest globals (describe, test, expect, vi, beforeEach) are auto-injected
+import os from 'node:os';
+import path from 'node:path';
 import { registerOutputCompression } from '../extensions/memory-layer/hooks/output-compression.ts';
 
 // ---- Mock token-saver modules ----
@@ -46,8 +48,16 @@ function makeState() {
   };
 }
 
-function makeConfig(overrides?: { enabled?: boolean; min_chars?: number; min_savings_percent?: number }) {
-  return () => ({ output_compression: { enabled: true, min_chars: 2000, min_savings_percent: 30, ...overrides } });
+function makeConfig(overrides?: {
+  enabled?: boolean;
+  mode?: string;
+  min_chars?: number;
+  min_savings_percent?: number;
+}) {
+  return () => ({
+    db_path: path.join(os.tmpdir(), 'lapis-oc-test', 'memory.db'),
+    output_compression: { enabled: true, min_chars: 2000, min_savings_percent: 30, ...overrides },
+  });
 }
 
 function bashEvent(command: string, output: string, isError = false) {
@@ -187,7 +197,10 @@ describe('registerOutputCompression', () => {
 
   test('uses defaults when output_compression config key is absent', async () => {
     const pi = makePi();
-    registerOutputCompression(pi as any, { state: makeState() as any, getConfig: () => ({}) });
+    registerOutputCompression(pi as any, {
+      state: makeState() as any,
+      getConfig: () => ({ db_path: path.join(os.tmpdir(), 'lapis-oc-test', 'memory.db') }),
+    });
     const large = 'x'.repeat(5000),
       result = await pi.getHandler('tool_result')(bashEvent('git diff', large), {});
     expect(result).toBeDefined();
