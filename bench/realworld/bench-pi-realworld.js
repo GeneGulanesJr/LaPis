@@ -15,7 +15,7 @@
 const fs = require('fs'),
   os = require('os'),
   path = require('path'),
-  { execSync } = require('child_process'),
+  { execSync, execFileSync } = require('child_process'),
   { spawn } = require('child_process'),
   { parsePiOutput } = require('../bench-pi-paired'),
   { runTests } = require('./graders/run-tests'),
@@ -99,6 +99,13 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
       const seedPath = path.resolve(FIXTURES_DIR, task.setup.seed_memory);
       benchLog(`[${runId}] Seeding memory from ${task.setup.seed_memory}`);
       seedMemory(seedPath, memoryOnHome);
+    }
+    if (side === 'memory-on') {
+      const repoName = task.repo || path.basename(repoRoot),
+        indexed = indexWorktree(memoryOnHome, worktreePath, repoName);
+      benchLog(
+        `[${runId}] Indexed worktree as ${repoName}: ${indexed.symbol_count ?? indexed.symbols_extracted ?? '?'} symbols, ${indexed.file_count ?? indexed.files_indexed ?? '?'} files`,
+      );
     }
 
     // Run Pi with the appropriate HOME
@@ -318,6 +325,7 @@ module.exports = {
   removeWorktree,
   applyPatch,
   seedMemory,
+  indexWorktree,
   gradeRun,
   printReport,
   loadTasks,
@@ -449,29 +457,50 @@ function seedMemory(memorySeedPath, memoryOnHome) {
     return;
   }
 
-  {
-    const lapisRoot = findLapisRoot(),
-      msPath = path.join(lapisRoot, 'memory-store.js');
+  const lapisRoot = findLapisRoot(),
+    msPath = path.join(lapisRoot, 'memory-store.js'),
+    env = isolatedEnv(memoryOnHome);
 
-    for (const seed of seeds) {
-      const args = ['save', '--type', seed.type || 'architecture', '--title', seed.title, '--content', seed.content],
-        homeEnv = (() => {
-          if (seed.project) {
-            args.push('--project', seed.project);
-          }
-          if (seed.scope) {
-            args.push('--scope', seed.scope);
-          }
-
-          return memoryOnHome ? `HOME=${shellQuote(memoryOnHome)} ` : '';
-        })();
-      execSync(`${homeEnv}node "${msPath}" ${args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' ')}`, {
-        cwd: lapisRoot,
-        encoding: 'utf-8',
-        timeout: 10_000,
-      });
+  for (const seed of seeds) {
+    const args = ['save', '--type', seed.type || 'architecture', '--title', seed.title, '--content', seed.content];
+    if (seed.project) {
+      args.push('--project', seed.project);
     }
+    if (seed.scope) {
+      args.push('--scope', seed.scope);
+    }
+    execFileSync(process.execPath, [msPath, ...args], { cwd: lapisRoot, encoding: 'utf-8', timeout: 10_000, env });
   }
+}
+
+// Point both HOME and LAPIS_HOME at the isolated memory-on home: config.js reads
+// LAPIS_HOME first, so an ambient LAPIS_HOME would leak seeds/index into another DB.
+function isolatedEnv(home) {
+  return { ...process.env, HOME: home, LAPIS_HOME: home };
+}
+
+// Index the task worktree into the memory-on home so the extension resolves the
+// project (detectProject matches an indexed repo path exactly) and preflight /
+// coding-context actually fire. Without it the memory-on side reports
+// "0 memories" (fallback project = worktree dir basename) and "not indexed".
+// The repo name is the task fixture's `repo` — the seed memories use that project.
+function indexWorktree(memoryOnHome, worktreePath, repoName) {
+  const lapisRoot = findLapisRoot(),
+    msPath = path.join(lapisRoot, 'memory-store.js'),
+    env = { ...isolatedEnv(memoryOnHome), LAPIS_ASYNC_INDEX_THRESHOLD: '999999' },
+    // No --mode full: that forces the async job path. The threshold override
+    // keeps the (small) worktree index synchronous so it is ready before Pi runs.
+    out = execFileSync(process.execPath, [msPath, 'index-repo', '--path', worktreePath, '--name', repoName], {
+      cwd: lapisRoot,
+      encoding: 'utf-8',
+      timeout: 300_000,
+      env,
+    }).trim(),
+    parsed = JSON.parse(out);
+  if (parsed.error) {
+    throw new Error(`index-repo failed: ${parsed.error}`);
+  }
+  return parsed;
 }
 function prepareNoMemoryHome(outDir) {
   const sourceAgentDir = path.join(os.homedir(), '.pi', 'agent'),

@@ -23,15 +23,19 @@ running it, not retuning of the large-context defaults. No default was changed t
 - **Problem:** each task runs in a worktree `<task>.<side>.run0`; memory project identity is derived
   from the cwd basename, so the memory-on arm reports `0 memories` and `Code index: not indexed for
   this project`. Fixtures also seed under `PiMemoryExtension` while the repo is indexed as `LaPis`.
-- **Change (harness):** seed memories under the worktree's resolved project label (or make the
-  seed project match the resolved repo), and index the worktree once per task (or reuse the main
-  repo index) so preflight/coding-context work.
-- **Change (product):** resolve the memory project label from the git common dir / remote rather
-  than the cwd basename, so agents in git worktrees keep the same project memory.
-- **Acceptance:** a realworld smoke shows `### Prompt-Matched Memory` with the seeded memories on the
-  ON side; then run `--runs 3` (needs owner go-ahead — ~78 Pi sessions).
-- **Files:** `src/hooks-engine/project.js` (project resolution), `bench/realworld/bench-pi-realworld.js`,
-  tests.
+- **Harness fix (done, this PR):** `bench-pi-realworld.js` now seeds with an isolated `HOME` **and**
+  `LAPIS_HOME` (an ambient `LAPIS_HOME` no longer leaks seeds into another DB), and indexes each
+  memory-on worktree synchronously under the task fixture's `repo` name (`PiMemoryExtension`) before
+  Pi runs — so project detection matches the seeded project and preflight/coding-context fire. The
+  smoke now shows `Project: PiMemoryExtension`, `Code index: PiMemoryExtension with 290 files /
+  7,783 symbols`, and `### Prompt-Matched Memory` with the seeded memories.
+- **Product change (still open):** resolve the memory project label from the git common dir / remote
+  rather than the cwd basename, so agents in git worktrees outside the repo tree keep the same
+  project memory even when the worktree is not indexed under a matching repo name.
+- **Acceptance (still open):** a realworld run on a fixed harness showing prompt-matched memories on
+  the ON side, then `--runs 3` (needs owner go-ahead — ~78 Pi sessions).
+- **Files:** `bench/realworld/bench-pi-realworld.js`, `test/bench-pi-realworld.test.js`,
+  `src/hooks-engine/project.js` (product follow-up).
 
 ## 3. Realworld grader tolerates missing test files
 
