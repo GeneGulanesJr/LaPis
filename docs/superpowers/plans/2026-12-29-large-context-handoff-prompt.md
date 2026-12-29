@@ -26,54 +26,54 @@ LaPis was tuned for 2k–8k token context models. Remove those assumptions so 20
 ## Phase checklist
 
 ### P0 — Stop losing data (ship alone)
-- [ ] `extensions/memory-layer/hooks/output-compression.ts`: spill raw output to `~/.pi/memory/spill/<hash>.txt`; prefix includes `full output: <path> (N lines)`; add `mode` config.
-- [ ] Share `LOSSY_TYPES` with `src/token-saver/{index,compress-output}.js` so `lapis run git diff`/`rg` stop erasing payloads.
-- [ ] `src/platform/protocol/llm-format.ts`: add `case 'proof-state'`; remove/replace `JSON.stringify(result, null, 2).slice(0, 2000)` fallback (no invalid JSON in model-visible text).
-- [ ] `src/agent-intel/audit-diff.js`: `files_checked = min(len, cap)`, add `files_skipped`; never skip audit at >20 edited files — batch up to `AUDIT_DIFF.MAX_FILES` (`extensions/memory-layer/hooks/passive-capture.ts`, `src/claude-code/handlers/stop.js`).
-- [ ] `src/verification/capture.js`: parse whole output, not the last 256 KB tail (config input cap only).
-- [ ] `src/claude-code/handlers/stop.js`: resolve repo with `findRepoForAnyFile(editedPaths, repos)` like the Pi hook.
-- [ ] `src/agent-intel/symbol-enrichment.js`: truncate long first-line docstrings to `MAX_INTENT_LENGTH`, don't discard them.
-- [ ] `src/memory-domain/search.js`: clamp/validate `limit` (NaN-safe).
-- [ ] Note module shadowing: `src/platform/protocol/{llm-format,envelope,compact-format}.{js,ts}` coexist — `require('./llm-format')` gets the JS wrapper, imports need explicit `.ts`. Don't break that.
+- [x] `extensions/memory-layer/hooks/output-compression.ts`: spill raw output to `~/.pi/memory/spill/<hash>.txt`; prefix includes `full output: <path> (N lines)`; add `mode` config.
+- [x] Share `LOSSY_TYPES` with `src/token-saver/{index,compress-output}.js` so `lapis run git diff`/`rg` stop erasing payloads.
+- [x] `src/platform/protocol/llm-format.ts`: add `case 'proof-state'`; remove/replace `JSON.stringify(result, null, 2).slice(0, 2000)` fallback (no invalid JSON in model-visible text).
+- [x] `src/agent-intel/audit-diff.js`: `files_checked = min(len, cap)`, add `files_skipped`; never skip audit at >20 edited files — batch up to `AUDIT_DIFF.MAX_FILES` (`extensions/memory-layer/hooks/passive-capture.ts`, `src/claude-code/handlers/stop.js`).
+- [x] `src/verification/capture.js`: parse whole output, not the last 256 KB tail (config input cap only).
+- [x] `src/claude-code/handlers/stop.js`: resolve repo with `findRepoForAnyFile(editedPaths, repos)` like the Pi hook.
+- [x] `src/agent-intel/symbol-enrichment.js`: truncate long first-line docstrings to `MAX_INTENT_LENGTH`, don't discard them.
+- [x] `src/memory-domain/search.js`: clamp/validate `limit` (NaN-safe).
+- [x] Note module shadowing: `src/platform/protocol/{llm-format,envelope,compact-format}.{js,ts}` coexist — `require('./llm-format')` gets the JS wrapper, imports need explicit `.ts`. Don't break that.
 
 ### P1 — Model-aware budget layer
-- [ ] Add `config.context` block + env overrides; add `getContextBudget()` accessor in `src/hooks-engine/context-builder.js`; thread through `extensions/memory-layer/hooks/context-injection.ts`, `src/claude-code/context-inject.js`, `src/claude-code/handlers/user-prompt-submit.js`, `src/hermes/hook.js`, `src/mcp/tools.js`, `extensions/memory-layer/tools/memory-tools.ts`.
-- [ ] Remove duplicated `|| literal` fallbacks (180 vs 280 drift; 1800 inline).
-- [ ] Derive `TRUNCATE_CONTENT_CHARS` from the budget; keep `NEVER_TRUNCATE_TYPES`.
-- [ ] Fix `src/claude-code/context-inject.js:98-102`: fill `effectiveObservations` when `query` is null (session start + post-compact) using the existing `isAutoCaptured` filter and the new budget.
-- [ ] Make `PROMPT_INJECT_LIMIT`/`NAVIGATION_PROMPT_INJECT_LIMIT` config-driven so `contextLimit` actually controls rendered count.
-- [ ] `extensions/memory-layer/hooks/decision-compaction-planner.ts`: derive `judgThresholdTokens` from model window when available (fallback 100k); remove `readFiles/modifiedFiles.slice(-20)`.
+- [x] Add `config.context` block + env overrides; add `getContextBudget()` accessor in `src/hooks-engine/context-builder.js`; thread through `extensions/memory-layer/hooks/context-injection.ts`, `src/claude-code/context-inject.js`, `src/claude-code/handlers/user-prompt-submit.js`, `src/hermes/hook.js`, `src/mcp/tools.js`, `extensions/memory-layer/tools/memory-tools.ts`.
+- [x] Remove duplicated `|| literal` fallbacks (180 vs 280 drift; 1800 inline).
+- [x] Derive `TRUNCATE_CONTENT_CHARS` from the budget; keep `NEVER_TRUNCATE_TYPES`.
+- [x] Fix `src/claude-code/context-inject.js:98-102`: fill `effectiveObservations` when `query` is null (session start + post-compact) using the existing `isAutoCaptured` filter and the new budget.
+- [x] Make `PROMPT_INJECT_LIMIT`/`NAVIGATION_PROMPT_INJECT_LIMIT` config-driven so `contextLimit` actually controls rendered count.
+- [x] `extensions/memory-layer/hooks/decision-compaction-planner.ts`: derive `judgThresholdTokens` from model window when available (fallback 100k); remove `readFiles/modifiedFiles.slice(-20)`.
 
 ### P2 — One-shot retrieval
-- [ ] `src/memory-domain/search.js`: select `o.content` (truncate to config `search.content_chars`, default 1200), keep `snippet`; raise FTS term cap 5→8–10 (config); `SEARCH_MAX_ROWS` config (default 200) with `capped`/total info.
-- [ ] `src/doc-index/analytics.js`: keep a section `snippet` (fixes always-empty `preflight.relevant_docs[].snippet`), accept `opts.limit`, wire `top` in `memory-doc`; drop the `>3000`-char answerability penalty.
-- [ ] Code search: default `top` 5→20 (`extensions/memory-layer/tools/code-tools.ts`, `src/mcp/tools.js`); candidate multiplier 4×→6× (config); return all body matches up to a cap; raise per-symbol line/char caps (config); honor `top` in `formatCodeResult`; add `… (+N more)` when any cap fires; raise `signature`/`snippet` clamps.
-- [ ] Delete transport-side `compactOutlinePayload` caps (keep `truncated`).
-- [ ] `src/agent-intel/preflight.js`: `DEFAULT_LIMITS` 12/8/5, clamp ceilings 200; delete duplicate `compact_context` re-slice in `agentPack`.
-- [ ] `src/code-analysis/coding-context.js`: `DEFAULT_TOP` 25; replace hardcoded `slice(0, 10)` coupling with `top`.
-- [ ] Expose `--token-budget` on `memory-code` tool (currently CLI-only), default scaled to window.
+- [x] `src/memory-domain/search.js`: select `o.content` (truncate to config `search.content_chars`, default 1200), keep `snippet`; raise FTS term cap 5→8–10 (config); `SEARCH_MAX_ROWS` config (default 200) with `capped`/total info.
+- [x] `src/doc-index/analytics.js`: keep a section `snippet` (fixes always-empty `preflight.relevant_docs[].snippet`), accept `opts.limit`, wire `top` in `memory-doc`; drop the `>3000`-char answerability penalty.
+- [x] Code search: default `top` 5→20 (`extensions/memory-layer/tools/code-tools.ts`, `src/mcp/tools.js`); candidate multiplier 4×→6× (config); return all body matches up to a cap; raise per-symbol line/char caps (config); honor `top` in `formatCodeResult`; add `… (+N more)` when any cap fires; raise `signature`/`snippet` clamps.
+- [x] Delete transport-side `compactOutlinePayload` caps (keep `truncated`).
+- [x] `src/agent-intel/preflight.js`: `DEFAULT_LIMITS` 12/8/5, clamp ceilings 200; delete duplicate `compact_context` re-slice in `agentPack`.
+- [x] `src/code-analysis/coding-context.js`: `DEFAULT_TOP` 25; replace hardcoded `slice(0, 10)` coupling with `top`.
+- [x] Expose `--token-budget` on `memory-code` tool (currently CLI-only), default scaled to window.
 
 ### P4 — Lifecycle cadence
-- [ ] `src/hooks-engine/passive-capture.js`: dream repeat cadence (`turn >= firstAt && (turn - firstAt) % every === 0`), reset latch per fire, config `dream.every_n_turns`, session-end fallback.
-- [ ] Single shared config-driven checkpoint interval (default 25–50) + edit-count trigger; dedupe constants in `extensions/memory-layer/state.ts` and `src/claude-code/handlers/stop.js`.
-- [ ] `src/verification/gate.js` + `render.js`: config-driven `max_listed` 25, `max_checks_shown` 10, `max_line` 400.
-- [ ] Retention config block (larger defaults, small-window profile documented); soft-delete session summaries in `runCompactCheap` instead of hard DELETE.
-- [ ] Judgment prompt filter only when candidate block exceeds budget, else default threshold 0.25.
-- [ ] `src/hooks-engine/session-summary.js`: config-driven size; include saved memories' What/Why/Where.
+- [x] `src/hooks-engine/passive-capture.js`: dream repeat cadence (`turn >= firstAt && (turn - firstAt) % every === 0`), reset latch per fire, config `dream.every_n_turns`, session-end fallback.
+- [x] Single shared config-driven checkpoint interval (default 25–50) + edit-count trigger; dedupe constants in `extensions/memory-layer/state.ts` and `src/claude-code/handlers/stop.js`.
+- [x] `src/verification/gate.js` + `render.js`: config-driven `max_listed` 25, `max_checks_shown` 10, `max_line` 400.
+- [x] Retention config block (larger defaults, small-window profile documented); soft-delete session summaries in `runCompactCheap` instead of hard DELETE.
+- [x] Judgment prompt filter only when candidate block exceeds budget, else default threshold 0.25.
+- [x] `src/hooks-engine/session-summary.js`: config-driven size; include saved memories' What/Why/Where.
 
 ### P3 — Index quality (requires reindex)
-- [ ] `parse-code.js:1694`: `symbol_body_lines` config (default ~50 lines / 8 KB cap) for `body_preview`; document the reindex/migration step; keep a small-window profile value.
-- [ ] Dupes fingerprint fuller body when available; label `detection_type`.
-- [ ] `src/agent-intel/stale-flags.js`: read indexed `code_files.content` instead of `fs.readFileSync` per file.
+- [x] `parse-code.js:1694`: `symbol_body_lines` config (default ~50 lines / 8 KB cap) for `body_preview`; document the reindex/migration step; keep a small-window profile value.
+- [x] Dupes fingerprint fuller body when available; label `detection_type`.
+- [x] `src/agent-intel/stale-flags.js`: read indexed `code_files.content` instead of `fs.readFileSync` per file.
 
 ### P5 — Docs/prompts/deprecations
-- [ ] Align `prompts/memory-layer-protocols.md` with AGENTS.md (native Read/Grep freely; `memory-code` for structural questions); shrink `buildSourceLookupGuidance` to two lines.
-- [ ] Stop emitting dead `available_commands` from `session-start`; mark tier deprecated in `docs/CONFIGURATION.md`; keep fail-closed parse.
-- [ ] `src/mcp/translate-result.js`: drop pretty-print; keep an absolute cap with a pagination hint.
-- [ ] Surface `_meta` freshness/confidence as one text line when stale or confidence < 0.6.
-- [ ] Tool/param descriptions: defaults, units, when-to-use; derive mode list + help from one `MODE_META` map (include `proof-state`); add `default`s to MCP schema helpers.
-- [ ] Delete or wire dead `consolidateDue`/`archiveCandidates` in `sessions.js`.
-- [ ] `docs/CONFIGURATION.md`: document the new `config.context`, `output_compression.mode`, retention, dream cadence keys and the small-window profile.
+- [x] Align `prompts/memory-layer-protocols.md` with AGENTS.md (native Read/Grep freely; `memory-code` for structural questions); shrink `buildSourceLookupGuidance` to two lines.
+- [x] Stop emitting dead `available_commands` from `session-start`; mark tier deprecated in `docs/CONFIGURATION.md`; keep fail-closed parse.
+- [x] `src/mcp/translate-result.js`: drop pretty-print; keep an absolute cap with a pagination hint.
+- [x] Surface `_meta` freshness/confidence as one text line when stale or confidence < 0.6.
+- [x] Tool/param descriptions: defaults, units, when-to-use; derive mode list + help from one `MODE_META` map (include `proof-state`); add `default`s to MCP schema helpers.
+- [x] Delete or wire dead `consolidateDue`/`archiveCandidates` in `sessions.js`.
+- [x] `docs/CONFIGURATION.md`: document the new `config.context`, `output_compression.mode`, retention, dream cadence keys and the small-window profile.
 
 ## Verification (required before each phase commit)
 
