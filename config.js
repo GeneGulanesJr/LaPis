@@ -27,6 +27,10 @@ const path = require('path'),
     http_api_key: null,
     output_compression: {
       enabled: true, // Master toggle — set false to disable auto-compression
+      // 'off' disables, 'auto' skips large-window outputs under 1% of the
+      // window, 'aggressive' always compresses. Raw output is always spilled
+      // to ~/.pi/memory/spill/<hash>.txt before compression.
+      mode: 'auto',
       min_chars: 2000, // Don't compress output shorter than this
       min_savings_percent: 30, // Don't replace if savings < this %
     },
@@ -48,6 +52,9 @@ const path = require('path'),
       enabled: true,
       gate: true,
       gate_max_blocks: 3, // per session, so an agent is never trapped
+      // Input cap (chars) on the check output the parsers see. The whole output
+      // is parsed up to this cap; only output beyond it is tail-sliced.
+      max_output_chars: 4 * 1024 * 1024,
     },
     // Provider-agnostic semantic judgments (docs/JUDGMENT.md, spec 2026-09-26).
     // DEFAULT OFF — LaPis is zero-cloud/zero-keys by identity (spec §4);
@@ -195,6 +202,19 @@ function applyEnvOverrides(config) {
       );
     }
   }
+  const oc = config.output_compression || (config.output_compression = {});
+  if (process.env.LAPIS_VERIFY_MAX_OUTPUT_CHARS) {
+    const n = parseInt(process.env.LAPIS_VERIFY_MAX_OUTPUT_CHARS, 10);
+    if (Number.isFinite(n) && n > 0) {
+      (config.verification || (config.verification = {})).max_output_chars = n;
+    }
+  }
+  if (process.env.LAPIS_OUTPUT_COMPRESSION_MODE) {
+    const m = process.env.LAPIS_OUTPUT_COMPRESSION_MODE.trim().toLowerCase();
+    if (['off', 'auto', 'aggressive'].includes(m)) {
+      oc.mode = m;
+    }
+  }
   const j = config.judgment || (config.judgment = {});
   if (process.env.LAPIS_JUDGE_PROVIDER) j.provider = process.env.LAPIS_JUDGE_PROVIDER;
   // Deprecated alias (kept for one release): provider 'jev' was renamed
@@ -233,7 +253,7 @@ function loadConfig() {
     // nested judgment fields (provider/disables) — re-clone the section first
     // or every load would pollute the shared DEFAULTS object.
     merged.judgment = deepMerge(DEFAULTS.judgment, merged.judgment || {});
-    for (const section of ['auto_index', 'tool_guardrails', 'verification']) {
+    for (const section of ['auto_index', 'tool_guardrails', 'verification', 'output_compression']) {
       merged[section] = deepMerge(DEFAULTS[section], merged[section] || {});
     }
     merged.db_path = expandTilde(merged.db_path);

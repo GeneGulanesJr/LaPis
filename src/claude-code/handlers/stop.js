@@ -19,7 +19,7 @@
 const path = require('node:path'),
   { uniqueEditedPaths } = require('../file-keys'),
   { makeMutate } = require('../state-mutate'),
-  { resolveCwd } = require('../../hooks-engine/project'),
+  { resolveCwd, findRepoForAnyFile } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
   { extractMessageText } = require('../../hooks-engine/prompt-classifiers'),
   { shouldAutoCapture } = require('../../hooks-engine/pattern-matcher'),
@@ -33,6 +33,7 @@ const path = require('node:path'),
   { getConfig } = require('../../../config'),
   { gateEnabled } = require('../../verification'),
   { evaluateGate } = require('../../verification/gate'),
+  { AUDIT_DIFF } = require('../../../constants'),
   // Thresholds mirror extensions/memory-layer/state.ts (CHECKPOINT_INTERVAL /
   // AUTO_DECISION_COOLDOWN) and the hooks-engine passive-capture defaults.
   CHECKPOINT_EVERY = 10,
@@ -78,22 +79,29 @@ async function resolveAssistantText(lastText, transcriptPath) {
 /**
  * Progress checkpoint at turn % CHECKPOINT_INTERVAL.
  */
-async function checkpoint({ dispatch, state, project }) {
+async function checkpoint({ dispatch, state, project, repos }) {
   if (!project) {
     return;
   }
 
-  const editedPaths = uniqueEditedPaths(state.editedFiles).slice(0, 20),
+  // audit-diff caps at AUDIT_DIFF.MAX_FILES files per call, so a session that
+  // edited more than that audits the first batch instead of skipping the audit.
+  const editedPaths = uniqueEditedPaths(state.editedFiles).slice(0, AUDIT_DIFF.MAX_FILES),
     summaryFiles = editedPaths
       .slice(0, 10)
       .map((f) => `- ${path.basename(f)}`)
-      .join('\n');
+      .join('\n'),
+    // `project` is the memory project label, not necessarily an indexed code
+    // repo — resolve the repo that actually contains the edited files, the same
+    // way the Pi hook does (#388). Fall back to the project label when the
+    // caller passed no repo list.
+    auditRepo = (repos && repos.length && findRepoForAnyFile(editedPaths, repos)?.name) || project;
 
   let auditNote = '';
   try {
     if (editedPaths.length > 0) {
       const auditResult = await dispatch('audit-diff', {
-        repo: project,
+        repo: auditRepo,
         files: editedPaths.join(','),
         task: `checkpoint turn ${state.turnCount}`,
       });
@@ -175,7 +183,7 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
   }
 
   const _cwd = resolveCwd(payload.cwd),
-    { project } = resolveProjectForCwd(payload.cwd, getKnownRepos, getKnownProjects),
+    { project, repos } = resolveProjectForCwd(payload.cwd, getKnownRepos, getKnownProjects),
     claudeSessionId = payload.session_id,
     now = Date.now(),
     mutate = makeMutate(stateStore, claudeSessionId),
@@ -192,6 +200,7 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
     claudeSessionId,
     turnCount,
     project,
+    repos,
     now,
     lastText,
     transcriptPath: payload?.transcript_path,
@@ -210,6 +219,7 @@ async function runStopCapture({
   claudeSessionId,
   turnCount,
   project,
+  repos,
   now,
   lastText,
   transcriptPath,
@@ -290,7 +300,7 @@ async function runStopCapture({
             memoriesSavedThisSession: state.memoriesSavedThisSession,
             editedFiles: state.editedFiles,
           }));
-          await checkpoint({ dispatch, state: snapshot, project });
+          await checkpoint({ dispatch, state: snapshot, project, repos });
         }
       }
     }

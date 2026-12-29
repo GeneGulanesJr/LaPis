@@ -234,7 +234,9 @@ function search(deps, args) {
   const project = args.project || null;
   const type = args.type || null;
   const scope = args.scope || null;
-  const limit = parseInt(args.limit || '10', 10);
+  // NaN-safe: a non-numeric --limit used to reach SQL as `LIMIT NaN`.
+  const parsedLimit = parseInt(args.limit || '10', 10),
+    limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 10;
   const sessionId = args['session-id'] ? parseInt(args['session-id'], 10) : null;
   const includeCode = args['include-code'] === 'true' || args['include-code'] === true;
   if (!query) {

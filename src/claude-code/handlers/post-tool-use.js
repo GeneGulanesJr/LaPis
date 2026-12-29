@@ -35,7 +35,7 @@ const path = require('node:path'),
   { postToolRole } = require('../tool-map'),
   { matchesGitTrustOperation, GIT_TRUST_OP_RE } = require('../../hooks-engine/git-trust'),
   { isCheckCommand } = require('../../verification/checkers'),
-  { MAX_OUTPUT } = require('../../verification/capture'),
+  { capOutput } = require('../../verification/capture'),
   { verificationEnabled } = require('../../verification'),
   { getConfig } = require('../../../config'),
   // Harvest relative code paths from a memory-code response (parity with the Pi
@@ -132,7 +132,7 @@ async function captureChecks({ command, output, dispatch, cwd }) {
     return;
   }
   try {
-    await dispatch('capture-checks', { command, output: output.slice(-MAX_OUTPUT), path: cwd });
+    await dispatch('capture-checks', { command, output: capOutput(output), path: cwd });
   } catch {
     // Capture is best-effort.
   }

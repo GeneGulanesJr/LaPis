@@ -81,6 +81,31 @@ function findMatchingRepo(resolvedCwd, repos) {
 }
 
 /**
+ * Find the indexed repo that contains any of the given file paths (longest
+ * repo-path prefix wins). Mirrors findRepoForAnyFile in
+ * extensions/memory-layer/host/project-detector.ts for the CJS bridge.
+ *
+ * @param {Iterable<string>} filePaths
+ * @param {Array<{name:string,path:string}>} repos
+ * @returns {object|null}
+ */
+function findRepoForAnyFile(filePaths, repos) {
+  let best = null,
+    bestLen = -1;
+  for (const f of filePaths || []) {
+    if (!f) {
+      continue;
+    }
+    const candidate = findMatchingRepo(f, repos);
+    if (candidate && String(candidate.path).length > bestLen) {
+      best = candidate;
+      bestLen = String(candidate.path).length;
+    }
+  }
+  return best;
+}
+
+/**
  * Find a known project whose basename matches a directory in the resolvedCwd's
  * up-tree. Mirrors the up-tree walk in project-detector.ts:133-142.
  *
@@ -165,6 +190,7 @@ module.exports = {
   resolveCwd,
   projectFromCwd,
   findMatchingRepo,
+  findRepoForAnyFile,
   findMatchingProject,
   normalizeRepoPath,
   resolveIndexedRepo,

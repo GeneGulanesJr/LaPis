@@ -3,7 +3,13 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { mem, memCmd } from '../host/memory-client';
 import type { findRepoForAnyFile, getKnownRepos } from '../host/project-detector';
 import { shouldAutoCapture, shouldAutoCaptureWithJudge } from './pattern-matcher';
+import { AUDIT_DIFF } from '../../../constants';
 import path from 'node:path';
+
+// `audit-diff` audits at most AUDIT_DIFF.MAX_FILES files per call, so a session
+// that edited more than that sends the first batch instead of skipping the
+// audit entirely (the result reports files_skipped).
+const AUDIT_DIFF_MAX_FILES = AUDIT_DIFF.MAX_FILES;
 
 // Engine delegation (pure transport-agnostic core).
 import { extractMessageText } from '../../../src/hooks-engine/prompt-classifiers.js';
@@ -142,8 +148,8 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
     // Run post-edit audit on edited files
     let auditNote = '';
     try {
-      const editedPaths = [...deps.state.editedFiles].slice(0, 20);
-      if (editedPaths.length > 0 && editedPaths.length <= 20) {
+      const editedPaths = [...deps.state.editedFiles].slice(0, AUDIT_DIFF_MAX_FILES);
+      if (editedPaths.length > 0) {
         // Resolve the edited files to the indexed code repo that actually
         // Contains them. `currentProject` is the *memory project label*
         // (a free-form scope string), which is NOT a code repo name;

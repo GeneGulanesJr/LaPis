@@ -5,6 +5,25 @@ function safePop(val: any): string {
   return String(val ?? '');
 }
 
+// Fallback for a mode with no dedicated formatter: never emit a mid-token JSON
+// cut that looks like a complete payload. Show the raw JSON when it fits, and a
+// clearly marked, line-aligned excerpt with a counter when it does not.
+function formatUnknownResult(mode: string, result: any): string {
+  let json: string;
+  try {
+    json = JSON.stringify(result ?? null, null, 2) ?? 'null';
+  } catch {
+    return `[${mode}: result could not be rendered as JSON.]`;
+  }
+  const CAP = 4000;
+  if (json.length <= CAP) {
+    return json;
+  }
+  const cut = json.slice(0, CAP),
+    aligned = cut.slice(0, Math.max(cut.lastIndexOf('\n'), 0)) || cut;
+  return `[no formatter for "${mode}" — raw result excerpt, ${aligned.length} of ${json.length} chars, truncated: true]\n${aligned}\n\n… (+${json.length - aligned.length} more chars)`;
+}
+
 function formatCodeResult(mode: string, result: any): string {
   switch (mode) {
     case 'search': {
@@ -473,6 +492,9 @@ function formatCodeResult(mode: string, result: any): string {
         lines = [
           `**Audit diff** — risk: ${result.risk || '?'} (score ${result.risk_score ?? '?'}), files checked: ${result.files_checked ?? 0}`,
         ];
+      if (result.files_skipped) {
+        lines[0] += ` (${result.files_skipped} skipped over the per-audit cap)`;
+      }
       if (!violations.length) {
         lines.push('', 'No violations found.');
         return lines.join('\n');
@@ -480,6 +502,58 @@ function formatCodeResult(mode: string, result: any): string {
       lines.push('', `Violations (${violations.length}):`);
       for (const v of violations.slice(0, 20)) {
         lines.push(`  [${v.severity || '?'}] ${v.type || '?'}: ${v.message || ''}`);
+      }
+      if (violations.length > 20) {
+        lines.push(`  … (+${violations.length - 20} more)`);
+      }
+      return lines.join('\n');
+    }
+    case 'proof-state': {
+      if (result.error) {
+        return `Error: ${result.error}`;
+      }
+      const runs = result.runs || [],
+        lines = [`**Proof state** — ${result.repo_root ?? '?'}`];
+      if (!runs.length) {
+        lines.push(
+          '',
+          'No verifier runs captured for this repo yet. Run a check (tsc / ESLint / tests) or ingest a report.',
+        );
+        return lines.join('\n');
+      }
+      for (const run of runs) {
+        const summary = run.summary || {},
+          parts = Object.entries(summary).map(([k, v]) => `${v} ${k}`),
+          totals = run.totals || {};
+        lines.push(
+          '',
+          `**${run.verifier}**${run.verifier_version ? ` (${run.verifier_version})` : ''} — ${parts.join(', ') || 'no units'}`,
+          `  commit ${String(run.commit ?? '?').slice(0, 12)}${run.dirty ? ' (dirty worktree)' : ''} | origin ${run.origin ?? '?'}${run.ran_at ? ` | ran ${run.ran_at}` : ''}`,
+        );
+        if (totals.proved != null || totals.unproved != null) {
+          lines.push(
+            `  totals: proved=${totals.proved ?? 0} unproved=${totals.unproved ?? 0} justified=${totals.justified ?? 0} flow_errors=${totals.flow_errors ?? 0}`,
+          );
+        }
+        if (run.stale_reason) {
+          lines.push(`  ⚠️ stale: ${run.stale_reason}`);
+        }
+        if (run.partial) {
+          lines.push(`  ⚠️ partial run: checked ${run.partial.checked} of ${run.partial.of} ${run.partial.unit}`);
+        }
+        const open = (run.units || []).filter((u: any) => u.status === 'unproved' || u.status === 'not-analyzed');
+        for (const u of open.slice(0, 15)) {
+          const checks = (u.open_checks || [])
+            .slice(0, 3)
+            .map((c: any) => `${c.line ?? '?'}: ${c.message || c.rule || 'open check'}`)
+            .join('; ');
+          lines.push(
+            `  ✗ ${u.file ?? '?'}${u.line ? `:${u.line}` : ''} ${u.unit ?? '?'} — ${u.status}${checks ? ` (${checks})` : ''}`,
+          );
+        }
+        if (open.length > 15) {
+          lines.push(`  … (+${open.length - 15} more open units)`);
+        }
       }
       return lines.join('\n');
     }
@@ -493,7 +567,7 @@ function formatCodeResult(mode: string, result: any): string {
       return `Enriched ${enriched} / ${total} symbols (${skipped} skipped).`;
     }
     default:
-      return JSON.stringify(result, null, 2).slice(0, 2000);
+      return formatUnknownResult(mode, result);
   }
 }
 
@@ -606,7 +680,7 @@ function formatDocResult(mode: string, result: any): string {
         .join('\n\n')}`;
     }
     default:
-      return JSON.stringify(result, null, 2).slice(0, 2000);
+      return formatUnknownResult(mode, result);
   }
 }
 

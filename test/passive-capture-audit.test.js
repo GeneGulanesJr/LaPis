@@ -13,6 +13,15 @@ vi.mock('../extensions/memory-layer/hooks/passive-capture', async (importOrigina
 
 import memoryLayer from '../extensions/memory-layer/index.ts';
 import { registerPassiveCapture } from '../extensions/memory-layer/hooks/passive-capture';
+import { findRepoForAnyFile } from '../extensions/memory-layer/host/project-detector';
+
+// Register the real passive-capture hook with a fake pi and run turn_end.
+async function registered(handlers, deps) {
+  const { registerPassiveCapture: realRegister } = await vi.importActual(
+    '../extensions/memory-layer/hooks/passive-capture',
+  );
+  realRegister({ on: (name, cb) => handlers.set(name, cb) }, deps);
+}
 
 describe('passive-capture checkpoint audit', () => {
   test('index.ts wires the deps the turn-10 audit uses, and audit-diff runs', async () => {
@@ -62,5 +71,33 @@ describe('passive-capture checkpoint audit', () => {
       expect.objectContaining({ repo: 'Proj', task: 'checkpoint turn 10' }),
     );
     expect(typeof wired.getKnownRepos).toBe('function');
+  });
+
+  test('does not skip the audit when a session edited more than 20 files', async () => {
+    const repoPath = path.resolve('/work/proj'),
+      handlers = new Map(),
+      mem = vi.fn(async () => ({})),
+      state = {
+        turnCount: 9,
+        dreamTriggeredThisSession: true,
+        currentProject: 'proj',
+        sessionId: 1,
+        memoriesSavedThisSession: 0,
+        editedFiles: new Set(Array.from({ length: 25 }, (_, i) => path.join(repoPath, 'src', `f${i}.js`))),
+        pendingRecallFeedback: new Map(),
+      };
+    await registered(handlers, {
+      state,
+      mem,
+      memCmd: vi.fn(),
+      findRepoForAnyFile,
+      getKnownRepos: async () => [{ name: 'Proj', path: repoPath }],
+    });
+
+    await handlers.get('turn_end')({}, {});
+    const call = mem.mock.calls.find(([cmd]) => cmd === 'audit-diff');
+    expect(call).toBeTruthy();
+    expect(call[1].repo).toBe('Proj');
+    expect(call[1].files.split(',')).toHaveLength(25);
   });
 });
