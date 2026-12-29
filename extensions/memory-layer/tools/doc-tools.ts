@@ -5,6 +5,7 @@ import { formatDocResult } from './format-doc-result';
 import { getKnownDocRepos } from '../host/project-detector';
 import { mem } from '../host/memory-client';
 import { renderCompactToolResult } from './render';
+import { DOC_MODES, DOC_MODE_TO_COMMAND, docHelpBody } from '../../../src/platform/tool-catalog.js';
 
 interface DocDeps {
   mem: typeof mem;
@@ -20,23 +21,8 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
     parameters: Type.Object({
       mode: Type.Optional(
         Type.String({
-          description: 'Query mode',
-          enum: [
-            'search',
-            'outline',
-            'backlinks',
-            'broken-links',
-            'glossary',
-            'tutorial-path',
-            'code-examples',
-            'orphans',
-            'coverage',
-            'stale-pages',
-            'duplicates',
-            'index-docs',
-            'reindex-docs',
-            'section',
-          ],
+          description: 'Query mode — see the help output for what each mode answers',
+          enum: DOC_MODES,
         }),
       ),
       repo: Type.Optional(Type.String({ description: 'Indexed doc repo name' })),
@@ -66,22 +52,7 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       params ??= {};
       try {
-        const cmdMap: Record<string, string> = {
-          search: 'doc-search',
-          outline: 'doc-outline',
-          backlinks: 'backlinks',
-          'broken-links': 'broken-links',
-          glossary: 'glossary',
-          'tutorial-path': 'tutorial-path',
-          'code-examples': 'code-examples',
-          orphans: 'doc-orphans',
-          coverage: 'doc-coverage',
-          'stale-pages': 'stale-pages',
-          duplicates: 'doc-duplicates',
-          'index-docs': 'index-docs',
-          'reindex-docs': 'reindex-docs',
-          section: 'doc-section',
-        };
+        const cmdMap: Record<string, string> = DOC_MODE_TO_COMMAND as Record<string, string>;
         const mode = typeof params.mode === 'string' ? params.mode : '';
         const cmd = mode ? cmdMap[mode] : undefined;
         if (!mode) {
@@ -215,7 +186,7 @@ function docHelpText(): string {
     '- memory-doc section --repo <repo> --section <id> (full section content)',
     '- memory-doc reindex-docs --path docs --name <repo>',
     '',
-    'Modes: search, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs, section.',
+    docHelpBody(),
   ].join('\n');
 }
 

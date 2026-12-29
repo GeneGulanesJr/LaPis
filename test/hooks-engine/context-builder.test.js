@@ -186,6 +186,8 @@ describe('hooks-engine context-builder: buildSourceLookupGuidance', () => {
     );
     expect(out).toContain('## Code Lookup Guidance');
     expect(out).toContain('rg -n "<symbol>" <narrow-path>');
+    // Two lines, not a lecture.
+    expect(out.split('\n')).toHaveLength(2);
   });
 
   test('returns null when no repo matches', () => {

@@ -7,6 +7,7 @@ import { getKnownRepos } from '../host/project-detector';
 import path from 'node:path';
 import { renderCompactToolResult } from './render';
 import { getContextBudget } from '../../../src/hooks-engine/context-builder.js';
+import { CODE_MODES, CODE_MODE_TO_COMMAND, codeHelpBody } from '../../../src/platform/tool-catalog.js';
 
 interface CodeDeps {
   mem: typeof mem;
@@ -21,41 +22,17 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
     name: 'memory-code',
     label: 'Code Analysis',
     description:
-      'Query indexed code and before-coding agent context. Use mode search, coding-context, preflight, agent-pack, outline, callers, callees, deps, health, index-repo, reindex-repo, or proof-state (latest tsc/ESLint/test/prover results, with stale flags). Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
+      'Structural questions about indexed code (callers, callees, blast-radius, deps, cycles, hotspots, search, ' +
+      'coding-context, preflight, agent-pack, outline, health, index-repo, reindex-repo, proof-state). ' +
+      'Use when grep cannot answer: who calls what, what breaks, what has changed. ' +
+      'top defaults to 20 for search; ranked-context takes token_budget (default: the context budget, 8000). ' +
+      'proof-state returns the latest tsc/ESLint/test/prover runs with stale flags. ' +
+      'Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
     parameters: Type.Object({
       mode: Type.Optional(
         Type.String({
-          description: 'Analysis mode',
-          enum: [
-            'search',
-            'callers',
-            'callees',
-            'blast-radius',
-            'dead-code',
-            'complexity',
-            'deps',
-            'outline',
-            'churn',
-            'hotspots',
-            'cycles',
-            'importance',
-            'coupling',
-            'extractable',
-            'hierarchy',
-            'signal-chains',
-            'layer-violations',
-            'coding-context',
-            'preflight',
-            'agent-pack',
-            'health',
-            'index-repo',
-            'reindex-repo',
-            'dupes',
-            'audit-diff',
-            'enrich-symbols',
-            'proof-state',
-            'ranked-context',
-          ],
+          description: 'Analysis mode — see the help output for what each mode answers',
+          enum: CODE_MODES,
         }),
       ),
       repo: Type.Optional(Type.String({ description: 'Indexed repo name' })),
@@ -99,36 +76,7 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
     async execute(_id, params, _signal, onUpdate, ctx) {
       params ??= {};
       try {
-        const cmdMap: Record<string, string> = {
-            search: 'search-code',
-            callers: 'call-hierarchy',
-            callees: 'call-hierarchy',
-            'blast-radius': 'blast-radius',
-            'dead-code': 'dead-code',
-            complexity: 'complexity',
-            deps: 'import-graph',
-            outline: 'outline',
-            churn: 'churn',
-            hotspots: 'hotspots',
-            cycles: 'cycles',
-            importance: 'importance',
-            coupling: 'coupling',
-            extractable: 'extractable',
-            hierarchy: 'hierarchy',
-            'signal-chains': 'signal-chains',
-            'layer-violations': 'layer-violations',
-            'coding-context': 'coding-context',
-            preflight: 'preflight',
-            'agent-pack': 'agent-pack',
-            health: 'health-code-repo',
-            'index-repo': 'index-repo',
-            'reindex-repo': 'reindex-repo',
-            dupes: 'dupes',
-            'audit-diff': 'audit-diff',
-            'enrich-symbols': 'enrich-symbols',
-            'proof-state': 'proof-state',
-            'ranked-context': 'ranked-code-context',
-          },
+        const cmdMap: Record<string, string> = CODE_MODE_TO_COMMAND as Record<string, string>,
           mode = typeof params.mode === 'string' ? params.mode : '',
           cmd = mode ? cmdMap[mode] : undefined;
         if (!mode) {
@@ -344,7 +292,7 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
             } catch {
               fmt = '';
             }
-            return toolTextResult(fmt || `No ${mode} results found.`, response.details);
+            return toolTextResult(`${fmt || `No ${mode} results found.`}${response.metaWarning}`, response.details);
           }
         }
       } catch (err) {
@@ -379,11 +327,29 @@ function inferCurrentRepo(params: Record<string, any>, repos: Array<{ name: stri
   return repos.length === 1 ? repos[0].name : null;
 }
 
+/**
+ * One line when the response envelope is stale or low-confidence, so the model
+ * knows the answer may not match current source instead of trusting it blindly.
+ */
+function metaWarning(meta: any): string {
+  if (!meta || typeof meta !== 'object') {
+    return '';
+  }
+  const bits: string[] = [];
+  if (meta.freshness && meta.freshness !== 'fresh') {
+    bits.push(`freshness: ${meta.freshness}`);
+  }
+  if (typeof meta.confidence === 'number' && meta.confidence < 0.6) {
+    bits.push(`confidence: ${meta.confidence}`);
+  }
+  return bits.length ? `\n\n_meta: ${bits.join(' | ')} — verify against current source (reindex if code changed)` : '';
+}
+
 function buildCodeToolResponse(
   mode: string,
   result: any,
   top?: number | null,
-): { formatPayload: any; details: Record<string, unknown> } {
+): { formatPayload: any; details: Record<string, unknown>; metaWarning: string } {
   const payload = unwrapCodeResultData(result),
     // The transport no longer re-slices engine output (the old outline caps hid
     // half of a directory listing); the engine's own `truncated` flag stands.
@@ -396,6 +362,7 @@ function buildCodeToolResponse(
   return {
     formatPayload,
     details: meta ? { _meta: meta, data: formatPayload } : formatPayload,
+    metaWarning: metaWarning(meta),
   };
 }
 
@@ -420,7 +387,7 @@ function codeHelpText(): string {
     '- memory-code ranked-context --repo <repo> --query "context command" --token-budget 8000',
     '- memory-code reindex-repo --path . --name <repo>',
     '',
-    'Modes: search, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, index-repo, reindex-repo, dupes, audit-diff, enrich-symbols, proof-state, ranked-context.',
+    codeHelpBody(),
   ].join('\n');
 }
 

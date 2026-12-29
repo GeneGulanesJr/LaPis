@@ -1,5 +1,4 @@
 const { sqlJson, jsonErrNoExit, withTransaction } = require('../../db'),
-  { TIME_WINDOWS } = require('../../constants'),
   { getConfig } = require('../../config'),
   { STALE_SESSION_SQL } = require('../../services/recovery');
 
@@ -19,26 +18,13 @@ function sessionStart(deps, args) {
   }
 
   const txFn = deps.withTransaction || withTransaction,
-    { sessionId, sessionCount, consolidateDue, archiveCandidates, incompleteSession } = txFn(() => {
+    { sessionId, sessionCount, incompleteSession } = txFn(() => {
       const sessionRows = deps.sqlJson('INSERT INTO session_log (project) VALUES (?) RETURNING id, started_at', [
           project,
         ]),
         sid = sessionRows[0].id,
         countRows = deps.sqlJson('SELECT COUNT(*) as cnt FROM session_log WHERE project = ?', [project]),
         sCnt = countRows[0].cnt,
-        compactInterval = getConfig().compact_every_n_sessions || 5,
-        // Use the ever-increasing id: runCompactCheap caps session_log rows, so the count stalls (#389).
-        cDue = sid > 0 && sid % compactInterval === 0,
-        aCandidates = deps.sqlJson(
-          `
-      SELECT project, MAX(started_at) as last_active
-      FROM session_log
-      WHERE project != ?
-      GROUP BY project
-      HAVING last_active < datetime('now', '-${TIME_WINDOWS.ARCHIVE_INACTIVE_DAYS} days')
-    `,
-          [project],
-        ),
         incomplete = deps.sqlJson(
           `
       SELECT id FROM session_log
@@ -48,11 +34,12 @@ function sessionStart(deps, args) {
           [project, sid],
         );
 
+      // consolidateDue / archiveCandidates were computed on every session start
+      // and read by nothing — dropped (the compact/vacuum cadence lives in
+      // sessionEnd, and orphan archiving is a dream-phase concern).
       return {
         sessionId: sid,
         sessionCount: sCnt,
-        consolidateDue: cDue,
-        archiveCandidates: aCandidates,
         incompleteSession: incomplete,
       };
     });
@@ -63,27 +50,18 @@ function sessionStart(deps, args) {
   }
 
   {
-    const tierConfig = deps._readTierConfig ? deps._readTierConfig() : { tier: 'full' },
-      tier = tierConfig.tier || 'full',
-      TOOL_TIERS = deps.TOOL_TIERS,
-      tierSet = TOOL_TIERS[tier],
-      commands = deps.commands,
-      availableCommands = tierSet ? Object.keys(commands).filter((c) => tierSet.has(c)) : Object.keys(commands),
-      extra = tierConfig.extra_commands || [],
-      hidden = tierConfig.hidden_commands || [],
-      finalCommands = [...new Set([...availableCommands, ...extra])].filter((c) => !hidden.includes(c)).sort();
+    // `tool_tier` stays for callers that log it; the tier CONCEPT is deprecated
+    // and the `available_commands` list (computed from a half-loaded router and
+    // read by nothing) is no longer emitted.
+    const tierConfig = deps._readTierConfig ? deps._readTierConfig() : { tier: 'full' };
 
     return {
       sessionId,
       sessionCount,
-      consolidateDue,
-      archiveCandidates,
       recoveredSession,
       hasIncompletePreviousSession: incompleteSession.length > 0,
       incompleteSessionId: incompleteSession.length > 0 ? incompleteSession[0].id : null,
-      tool_tier: tier,
-      available_commands: finalCommands,
-      available_commands_count: finalCommands.length,
+      tool_tier: tierConfig.tier || 'full',
     };
   }
 }

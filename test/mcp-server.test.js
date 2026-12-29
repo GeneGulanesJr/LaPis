@@ -177,8 +177,10 @@ describe('translate-result', () => {
       r = toCallToolResult({ big: 'y'.repeat(200000) });
     expect(r.content[0].text.length).toBeLessThan(200000);
     expect(r.content[0].text).toMatch(/truncated/);
-    // Helper itself
-    expect(truncate(long, 10).length).toBeLessThanOrEqual(80); // Includes suffix
+    // Helper itself: the suffix now carries a pagination hint.
+    const cut = truncate(long, 10);
+    expect(cut.length).toBeLessThanOrEqual(120);
+    expect(cut).toContain('pass top/limit');
   });
 });
 

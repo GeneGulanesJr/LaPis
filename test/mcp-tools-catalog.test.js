@@ -51,66 +51,34 @@ describe('MCP ↔ Pi extension tool parity', () => {
     }
   });
 
-  it('MCP memory-code mode list matches the enum in code-tools.ts', () => {
+  it('both adapters derive the memory-code mode list from the one MODE_META map', () => {
     const codeToolsSrc = read('extensions/memory-layer/tools/code-tools.ts'),
-      // Extract the enum array from: enum: [ 'search', 'callers', ... ]
-      enumMatch = codeToolsSrc.match(/mode:\s*Type\.Optional\([\s\S]*?enum:\s*\[([\s\S]*?)\]/),
-      piModes = enumMatch[1]
-        .split(',')
-        .map((s) => s.trim().replace(/['"`]/g, ''))
-        .filter(Boolean),
-      mcpModes = Object.keys(CODE_MODE_TO_COMMAND);
-    expect(enumMatch, 'could not find mode enum in code-tools.ts').not.toBeNull();
-
-    expect([...piModes].sort()).toEqual([...mcpModes].sort());
+      { CODE_MODES } = require('../src/platform/tool-catalog');
+    // Pi builds its enum + cmdMap from the shared catalog, not a private literal.
+    expect(codeToolsSrc).toMatch(/enum:\s*CODE_MODES/);
+    expect(codeToolsSrc).toMatch(/CODE_MODE_TO_COMMAND/);
+    expect([...CODE_MODES].sort()).toEqual([...Object.keys(CODE_MODE_TO_COMMAND)].sort());
+    expect(CODE_MODES).toContain('proof-state');
   });
 
-  it('MCP memory-doc mode list matches the enum in doc-tools.ts', () => {
+  it('both adapters derive the memory-doc mode list from the one MODE_META map', () => {
     const docToolsSrc = read('extensions/memory-layer/tools/doc-tools.ts'),
-      enumMatch = docToolsSrc.match(/mode:\s*Type\.Optional\([\s\S]*?enum:\s*\[([\s\S]*?)\]/),
-      piModes = enumMatch[1]
-        .split(',')
-        .map((s) => s.trim().replace(/['"`]/g, ''))
-        .filter(Boolean),
-      mcpModes = Object.keys(DOC_MODE_TO_COMMAND);
-    expect(enumMatch, 'could not find mode enum in doc-tools.ts').not.toBeNull();
-
-    expect([...piModes].sort()).toEqual([...mcpModes].sort());
+      { DOC_MODES } = require('../src/platform/tool-catalog');
+    expect(docToolsSrc).toMatch(/enum:\s*DOC_MODES/);
+    expect(docToolsSrc).toMatch(/DOC_MODE_TO_COMMAND/);
+    expect([...DOC_MODES].sort()).toEqual([...Object.keys(DOC_MODE_TO_COMMAND)].sort());
+    expect(DOC_MODES).toContain('section');
   });
 
-  it('every MCP code mode maps to the same command as code-tools.ts cmdMap', () => {
-    const codeToolsSrc = read('extensions/memory-layer/tools/code-tools.ts'),
-      // Extract cmdMap entries: search: 'search-code', and 'blast-radius': 'blast-radius',
-      cmdMapBlock = codeToolsSrc.match(/const cmdMap[^{]*\{([\s\S]*?)\};/),
-      piMap = {},
-      // Match both bare (search:) and quoted ('blast-radius':) keys.
-      entryRe = /['"]?([a-z-]+)['"]?\s*:\s*['"]([a-z-]+)['"]/g;
-    expect(cmdMapBlock, 'could not find cmdMap in code-tools.ts').not.toBeNull();
-
-    let m;
-    while ((m = entryRe.exec(cmdMapBlock[1])) !== null) {
-      piMap[m[1]] = m[2];
+  it('every mode in the shared catalog has a command and a when-to-use line', () => {
+    const { CODE_MODE_META, DOC_MODE_META, codeHelpBody, docHelpBody } = require('../src/platform/tool-catalog');
+    for (const [name, meta] of [...Object.entries(CODE_MODE_META), ...Object.entries(DOC_MODE_META)]) {
+      expect(meta.command, `${name} has no command`).toBeTruthy();
+      expect(meta.summary, `${name} has no summary`).toBeTruthy();
     }
-    for (const [mode, cmd] of Object.entries(CODE_MODE_TO_COMMAND)) {
-      expect(piMap[mode], `Pi cmdMap missing mode "${mode}"`).toBeDefined();
-      expect(piMap[mode], `mode "${mode}" diverges: MCP=${cmd} Pi=${piMap[mode]}`).toBe(cmd);
-    }
-  });
-
-  it('every MCP doc mode maps to the same command as doc-tools.ts cmdMap', () => {
-    const docToolsSrc = read('extensions/memory-layer/tools/doc-tools.ts'),
-      cmdMapBlock = docToolsSrc.match(/const cmdMap[^{]*\{([\s\S]*?)\};/),
-      piMap = {},
-      entryRe = /['"]?([a-z-]+)['"]?\s*:\s*['"]([a-z-]+)['"]/g;
-    expect(cmdMapBlock, 'could not find cmdMap in doc-tools.ts').not.toBeNull();
-
-    let m;
-    while ((m = entryRe.exec(cmdMapBlock[1])) !== null) {
-      piMap[m[1]] = m[2];
-    }
-    for (const [mode, cmd] of Object.entries(DOC_MODE_TO_COMMAND)) {
-      expect(piMap[mode], `Pi cmdMap missing mode "${mode}"`).toBeDefined();
-      expect(piMap[mode], `mode "${mode}" diverges: MCP=${cmd} Pi=${piMap[mode]}`).toBe(cmd);
-    }
+    // Help text is derived from the map, so it lists every mode (proof-state used to be missing).
+    expect(codeHelpBody()).toContain('proof-state');
+    expect(codeHelpBody()).toContain('ranked-context');
+    expect(docHelpBody()).toContain('section');
   });
 });
