@@ -108,10 +108,12 @@ function ensureRepoIndexed(repoPath, repoName, forceReindex) {
 }
 
 function _removeExistingRepo(repoName) {
+  // Deleting a large index (tens of thousands of symbols + FTS rows) can take
+  // well over 10s on a large db; the old 10s cap aborted the bench mid-reindex.
   execSync(`node memory-store.js remove-code-repo --repo "${repoName}"`, {
     cwd: path.resolve(__dirname, '..'),
     encoding: 'utf-8',
-    timeout: 10000,
+    timeout: 180000,
   });
 }
 
@@ -119,7 +121,7 @@ function _doIndexRepo(repoPath, repoName) {
   const indexResult = execSync(`node memory-store.js index-repo --path "${repoPath}" --name "${repoName}"`, {
       cwd: path.resolve(__dirname, '..'),
       encoding: 'utf-8',
-      timeout: 120000,
+      timeout: 600000,
     }),
     idx = JSON.parse(indexResult.trim());
   if (idx.error) {

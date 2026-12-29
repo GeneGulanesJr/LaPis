@@ -14,12 +14,18 @@ const sampleEvery = Number(process.argv[4] || 500);
 const QUERIES = ['prepared statement cache', 'database', 'search ranking', 'hook guardrails', 'code indexing'];
 
 function rssKB(pid) {
-  // tasklist prints CSV rows; the last column of the data row is working set in KB.
-  const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
-    encoding: 'utf8',
-  }).trim();
-  const m = out.match(/"([\d,]+)\s*K"/i);
-  return m ? Number(m[1].replace(/,/g, '')) : null;
+  if (process.platform === 'win32') {
+    // tasklist prints CSV rows; the last column of the data row is working set in KB.
+    const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+    }).trim();
+    const m = out.match(/"([\d,]+)\s*K"/i);
+    return m ? Number(m[1].replace(/,/g, '')) : null;
+  }
+  // macOS/Linux: ps reports resident set in KB.
+  const out = execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+  const kb = Number(out);
+  return Number.isFinite(kb) && kb > 0 ? kb : null;
 }
 
 function conn() {
