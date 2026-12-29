@@ -39,14 +39,17 @@ function run(cmd, timeout = 15000) {
   }
 }
 
-// Ensure code is indexed before all test groups
+// Ensure code is indexed before all test groups. A full WASM index of this repo
+// takes ~10s idle but can exceed 45s on a loaded machine (parallel suite, slow
+// disk) — a killed reindex left symbol_complexity empty and every downstream
+// assertion failed with "Complexity not computed", so the budget is generous.
 beforeAll(() => {
-  const indexingTimeoutMs = 45000;
+  const indexingTimeoutMs = 120000;
   const result = run(`reindex-repo --repo ${REPO} --mode full`, indexingTimeoutMs);
   if (result.error) {
     run(`index-repo --path . --name ${REPO}`, indexingTimeoutMs);
   }
-}, 60000);
+}, 300000);
 
 describe('code-analysis: import-graph', () => {
   it('should return import edges for a specific file', () => {
