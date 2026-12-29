@@ -1,7 +1,24 @@
 const path = require('path');
 const { ensureDb, sqlJson, sqlRaw } = require('../../db');
 const { estimateTokens } = require('../../utils');
+const { getConfig } = require('../../config');
+const { getContextBudget } = require('../hooks-engine/context-builder');
 const { createCodeIndexRepository } = require('./repos');
+
+/** Code-search tuning (config `search.*`), with the old constants as fallbacks. */
+function searchTuning() {
+  const cfg = getConfig().search || {},
+    positive = (v, fallback) => {
+      const n = typeof v === 'number' ? v : parseInt(v, 10);
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+    };
+  return {
+    candidate_multiplier: positive(cfg.candidate_multiplier, 6),
+    body_match_lines: positive(cfg.body_match_lines, 50),
+    body_match_chars: positive(cfg.body_match_chars, 400),
+    body_scan_files: positive(cfg.body_scan_files, 300),
+  };
+}
 
 // start_byte/end_byte come from web-tree-sitter's startIndex/endIndex, which are
 // UTF-16 string indices, not UTF-8 byte offsets (#387).
@@ -183,7 +200,8 @@ function bodyTerms(query) {
 }
 
 function bodyMatches(query, repoName, kind, scope = null) {
-  const { needles } = bodyTerms(query),
+  const tuning = searchTuning(),
+    { needles } = bodyTerms(query),
     containerKinds = new Set(['function', 'method', 'test', 'class']),
     hits = new Map(),
     params = [repoName, ...needles.map(likePattern)],
@@ -193,7 +211,7 @@ function bodyMatches(query, repoName, kind, scope = null) {
   }
   for (const file of sqlJson(
     `SELECT f.id, f.content, r.name AS repo FROM code_files f JOIN code_repos r ON r.id = f.repo_id
-     WHERE ${where} LIMIT 300`,
+     WHERE ${where} LIMIT ${tuning.body_scan_files}`,
     params,
   )) {
     const symbols = sqlJson(
@@ -217,9 +235,10 @@ function bodyMatches(query, repoName, kind, scope = null) {
       if (sym) {
         const hit = hits.get(sym.id);
         hit.count++;
-        // Shortcut: keeps the first 20 matching lines of a symbol; raise it if agents need more from one function.
-        if (hit.lines.length < 20) {
-          hit.lines.push({ line, text: text.trim().slice(0, 200) });
+        // All matching lines up to search.body_match_lines (50 by default), each
+        // capped at search.body_match_chars (400) so a long line is not lost.
+        if (hit.lines.length < tuning.body_match_lines) {
+          hit.lines.push({ line, text: text.trim().slice(0, tuning.body_match_chars) });
         }
       }
     });
@@ -376,7 +395,8 @@ function searchCode(query, repoName, kind, maxResults, scope = null) {
   sql += kindFilter(kind, params) + scopeFilter(scope, params);
 
   sql += ' ORDER BY bm25(code_symbols_fts) LIMIT ?';
-  params.push(Math.max(maxResults * 4, maxResults));
+  // Candidate pool = top * search.candidate_multiplier (6 by default, was 4).
+  params.push(Math.max(maxResults * searchTuning().candidate_multiplier, maxResults));
 
   let rows;
   try {
@@ -408,7 +428,10 @@ function searchCode(query, repoName, kind, maxResults, scope = null) {
 
 function rankedContext(query, repoName, options = {}) {
   ensureDb();
-  const tokenBudget = Math.max(200, Number(options.tokenBudget || options.token_budget || 4000));
+  // Default budget is the shared context budget (config.context.token_budget, 8000)
+  // instead of a flat 4000, so a large-window model gets a fuller answer.
+  const defaultBudget = getContextBudget({ contextWindow: options.contextWindow }).token_budget,
+    tokenBudget = Math.max(200, Number(options.tokenBudget || options.token_budget || defaultBudget));
   const maxResults = Math.max(1, Number(options.maxResults || options.max_results || 20));
   const search = searchCode(query, repoName || null, options.kind || null, maxResults);
   const items = [];

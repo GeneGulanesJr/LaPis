@@ -254,6 +254,13 @@ const path = require('path');
   // FILE OUTLINE
   // ══════════════════════════════════════════════════════════
 
+  // Directory outline listing size: config.search.outline_files (100 by
+  // default, was a hard-coded 25); `truncated` still marks a cut listing.
+  function _outlineFiles() {
+    const n = (require('../../config').getConfig().search || {}).outline_files;
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 100;
+  }
+
   function getFileOutline(db, repoId, filePath) {
     const guard = _requireNativeDb(db);
     if (guard) {
@@ -270,7 +277,7 @@ const path = require('path');
         .filter((row) => row.relative_path.startsWith(`${normalizedPath}/`))
         .sort((a, b) => a.relative_path.localeCompare(b.relative_path));
     if (directoryMatches.length > 1) {
-      const visibleMatches = directoryMatches.slice(0, 25);
+      const visibleMatches = directoryMatches.slice(0, _outlineFiles());
       return {
         file: filePath,
         directory: true,

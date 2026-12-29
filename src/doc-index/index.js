@@ -11,6 +11,7 @@ module.exports = {
   indexDocs: withDb(repos.indexDocs),
   reindexDocs: withDb(repos.reindexDocs),
   searchDocs: withDb(analytics.searchDocs),
+  getSectionContent: withDb(analytics.getSectionContent),
   getDocOutline: withDb(sections.getDocOutline),
   getBacklinks: withDb(links.getBacklinks),
   getBrokenLinks: withDb(links.getBrokenLinks),

@@ -349,7 +349,7 @@ describe('context injection prompt extraction', () => {
       repo: 'PiMemoryExtension',
       symbol: 'saveUser',
       depth: '2',
-      top: '5',
+      top: '25',
     });
     expect(content).toContain('### Preflight — Before Coding');
     expect(content).toContain('### Coding Context — Before Editing');

@@ -310,8 +310,18 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
           const score = r._score ? ` (${r._score.toFixed(2)})` : '',
             trust = r.trust_score != null && r.trust_score < 0.5 ? ' ⚠️' : '',
             supersedes = (r._relations || []).filter((rel: any) => rel.relation === 'supersedes'),
-            relationNote = supersedes.length > 0 ? ` ⚡ superseded by #${supersedes[0].source_id}` : '';
-          return `- [#${r.id}] [${r.type}] ${r.title}${score}${trust}${relationNote}${r.snippet ? `\n  ${r.snippet}` : ''}`;
+            relationNote = supersedes.length > 0 ? ` ⚡ superseded by #${supersedes[0].source_id}` : '',
+            // One-shot retrieval: the hit already carries its content (capped by
+            // search.content_chars), so acting on it does not need a memory-get.
+            body = r.content
+              ? String(r.content)
+                  .split('\n')
+                  .map((l: string) => `  ${l}`)
+                  .join('\n')
+              : r.snippet
+                ? `  ${r.snippet}`
+                : '';
+          return `- [#${r.id}] [${r.type}] ${r.title}${score}${trust}${relationNote}${body ? `\n${body}` : ''}`;
         });
 
         return normalizeToolResult({

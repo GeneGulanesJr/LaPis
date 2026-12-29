@@ -107,7 +107,20 @@ function register(commands, deps) {
         docIndexer.searchDocs(getDb(), r.id, args.query, {
           level: args.level ? parseInt(args.level) : null,
           role: args.role || null,
+          top: args.top ? parseInt(args.top, 10) || undefined : undefined,
+          content: args.content === 'true' || args.content === true,
         }),
+      dispatchDeps,
+    );
+  };
+  commands['doc-section'] = (args) => {
+    if (!args.section) {
+      return jsonErrNoExit('Missing --section. Usage: doc-section --section S --repo X');
+    }
+    return _dispatchDoc(
+      'doc-section',
+      args.repo,
+      (r) => docIndexer.getSectionContent(getDb(), r.id, parseInt(args.section, 10), { limit: args.top }),
       dispatchDeps,
     );
   };

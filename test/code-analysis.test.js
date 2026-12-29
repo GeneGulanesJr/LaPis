@@ -168,7 +168,8 @@ describe('code-analysis: outline', () => {
     expect(r.error).toBeUndefined();
     expect(r.directory).toBe(true);
     expect(Array.isArray(r.files)).toBe(true);
-    expect(r.files.length).toBeLessThanOrEqual(25);
+    // Directory listing cap is config.search.outline_files (100, was 25).
+    expect(r.files.length).toBeLessThanOrEqual(100);
     expect(r.total_files).toBeGreaterThanOrEqual(r.files.length);
     expect(r.files.every((file) => file.startsWith('src/'))).toBe(true);
     expect(r.files.some((file) => file.includes('/crosshash/'))).toBe(false);

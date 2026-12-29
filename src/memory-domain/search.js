@@ -1,4 +1,5 @@
 const { getConfig } = require('../../config');
+const { getContextBudget } = require('../hooks-engine/context-builder');
 const { TIME_WINDOWS, RESULT_LIMITS, RANKING } = require('../../constants');
 const { insertRecallLog } = require('./recall');
 
@@ -209,8 +210,31 @@ function _extractFtsTerms(query) {
         .filter((w) => w.length > 2 && !STOP_WORDS.has(w)),
     ),
   ];
-  // Use up to 5 most meaningful terms to avoid FTS5 implicit AND over-constraining
-  return unique.slice(0, 5).join(' ');
+  // Use up to `search.fts_terms` (default 8) most meaningful terms to avoid FTS5
+  // implicit AND over-constraining. The old cap of 5 dropped legitimate terms
+  // from longer queries before the AND→OR→LIKE degradation could help.
+  return unique.slice(0, searchConfig().fts_terms).join(' ');
+}
+
+/** Search tuning (config `search.*`), with the constants as fallbacks. */
+function searchConfig() {
+  const cfg = getConfig().search || {},
+    positive = (v, fallback) => {
+      const n = typeof v === 'number' ? v : parseInt(v, 10);
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+    };
+  return {
+    content_chars: positive(cfg.content_chars, 1200),
+    fts_terms: positive(cfg.fts_terms, 8),
+  };
+}
+
+/** One-shot retrieval: a search hit carries its content, capped to the budget. */
+function withContent(row, chars) {
+  if (!row || typeof row.content !== 'string') {
+    return row;
+  }
+  return row.content.length > chars ? { ...row, content: `${row.content.slice(0, chars - 1)}…` } : row;
 }
 
 // FTS5 external-content indexes can corrupt under concurrent write churn
@@ -250,9 +274,14 @@ function search(deps, args) {
 
   let rows;
   let ftsRepaired = false;
+  const searchCfg = searchConfig(),
+    // The candidate pool is budget-driven (config.context.search_max_rows, 200
+    // by default); a capped pool is reported instead of silently truncated.
+    maxRows = getContextBudget().search_max_rows || RESULT_LIMITS.SEARCH_MAX_ROWS,
+    poolSize = (l) => Math.min(l * RESULT_LIMITS.SEARCH_MULTIPLIER, maxRows);
   if (!needsFallback) {
     let q = `
-        SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at,
+        SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at, o.content,
                snippet(observations_fts, 0, '»', '«', '…', 32) as snippet,
                rank,
                ${TRUST_RECALL_SUBQ.trustScore} as trust_score,
@@ -278,7 +307,7 @@ function search(deps, args) {
       params.push(scope);
     }
     q += ' ORDER BY rank LIMIT ?';
-    params.push(Math.min(limit * RESULT_LIMITS.SEARCH_MULTIPLIER, RESULT_LIMITS.SEARCH_MAX_ROWS));
+    params.push(poolSize(limit));
     // String building above cannot throw — only the executions below can.
     try {
       rows = sqlJson(q, params);
@@ -312,7 +341,7 @@ function search(deps, args) {
     if (!needsFallback && terms.length > 1) {
       try {
         let q = `
-          SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at,
+          SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at, o.content,
                  snippet(observations_fts, 0, '»', '«', '…', 32) as snippet,
                  rank,
                  ${TRUST_RECALL_SUBQ.trustScore} as trust_score,
@@ -338,7 +367,7 @@ function search(deps, args) {
           orParams.push(scope);
         }
         q += ' ORDER BY rank LIMIT ?';
-        orParams.push(Math.min(limit * RESULT_LIMITS.SEARCH_MULTIPLIER, RESULT_LIMITS.SEARCH_MAX_ROWS));
+        orParams.push(poolSize(limit));
         rows = sqlJson(q, orParams);
         if (rows && rows.length > 0) {
           degraded = 'or';
@@ -352,7 +381,7 @@ function search(deps, args) {
     // It must not overwrite OR-tier hits.
     if (!rows || rows.length === 0) {
       let q = `
-      SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at,
+      SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at, o.content,
              '' as snippet, 0 as rank,
              ${TRUST_RECALL_SUBQ.trustScore} as trust_score,
              ${TRUST_RECALL_SUBQ.recallCount} as recall_count,
@@ -379,12 +408,16 @@ function search(deps, args) {
         params.push(scope);
       }
       q += ' ORDER BY o.created_at DESC LIMIT ?';
-      params.push(Math.min(limit * RESULT_LIMITS.SEARCH_MULTIPLIER, RESULT_LIMITS.SEARCH_MAX_ROWS));
+      params.push(poolSize(limit));
       rows = sqlJson(q, params);
     }
   }
 
-  const ranked = rankObservations(rows, query).slice(0, limit);
+  const candidateRows = rows ? rows.length : 0,
+    capped = candidateRows >= maxRows,
+    ranked = rankObservations(rows, query)
+      .slice(0, limit)
+      .map((r) => withContent(r, searchCfg.content_chars));
 
   if (ranked.length > 0) {
     const rankedIds = ranked.map((r) => r.id);
@@ -428,7 +461,17 @@ function search(deps, args) {
     codeResults = deps.searchCode(query, null, null, limit);
   }
 
-  return { results: ranked, code_results: codeResults, degraded, ftsRepaired };
+  return {
+    results: ranked,
+    code_results: codeResults,
+    degraded,
+    ftsRepaired,
+    // One-shot pool telemetry: whether the candidate cap fired, and how many
+    // candidates were ranked before the requested `limit` was applied.
+    candidates: candidateRows,
+    capped,
+    search_max_rows: maxRows,
+  };
 }
 
 function symbolCluster(deps, args) {

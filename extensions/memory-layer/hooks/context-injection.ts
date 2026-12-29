@@ -215,7 +215,9 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
                 repo: cwdRepo.name,
                 ...target,
                 depth: '2',
-                top: '5',
+                // Scales with the budget: 5 at the small-window floor, 25 at the
+                // large-context default (the engine's DEFAULT_TOP).
+                top: String(Math.max(1, budget.prompt_inject_limit) * 5),
               });
               if (codingContextResult && !codingContextResult.error) {
                 appendCodingContextBlock(lines, unwrapAnalysisData(codingContextResult));

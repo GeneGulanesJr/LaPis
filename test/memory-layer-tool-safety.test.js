@@ -245,7 +245,9 @@ describe('memory tool renderer safety', () => {
     results.forEach(expectRenderable);
   });
 
-  it('caps memory-code outline details before returning them to the agent', async () => {
+  it('passes memory-code outline details through without transport-side caps (truncated flag kept)', async () => {
+    // The transport used to re-slice to 20 classes / 25 methods / 80 standalone,
+    // hiding half the outline. The engine's own `truncated` flag is the only cap.
     const classes = Array.from({ length: 30 }, (_classItem, classIndex) => ({
         name: `Class${classIndex}`,
         methods: Array.from({ length: 40 }, (_methodItem, methodIndex) => ({
@@ -255,7 +257,7 @@ describe('memory tool renderer safety', () => {
       })),
       standalone = Array.from({ length: 120 }, (_, index) => ({ name: `fn${index}`, kind: 'function' })),
       tool = captureTool(registerCodeTools, {
-        mem: vi.fn().mockResolvedValue({ file: 'src', classes, standalone }),
+        mem: vi.fn().mockResolvedValue({ file: 'src', classes, standalone, truncated: true }),
         memStreaming: vi.fn(),
         getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
         formatCodeResult: vi.fn(() => 'File outline'),
@@ -264,13 +266,13 @@ describe('memory tool renderer safety', () => {
       result = await tool.execute('id', { mode: 'outline', repo: 'app', file: 'src' }, undefined, vi.fn(), {});
 
     expectRenderable(result);
-    expect(result.details.classes.length).toBe(20);
-    expect(result.details.classes[0].methods.length).toBe(25);
-    expect(result.details.standalone.length).toBe(80);
+    expect(result.details.classes.length).toBe(30);
+    expect(result.details.classes[0].methods.length).toBe(40);
+    expect(result.details.standalone.length).toBe(120);
     expect(result.details.truncated).toBe(true);
   });
 
-  it('unwraps and caps enveloped memory-code outline results before formatting', async () => {
+  it('unwraps enveloped memory-code outline results without re-slicing them', async () => {
     const standalone = Array.from({ length: 120 }, (_item, index) => ({
         name: `fn${index}`,
         kind: 'function',
@@ -291,11 +293,9 @@ describe('memory tool renderer safety', () => {
 
     expectRenderable(result);
     expect(text).toContain('File outline');
-    expect(text).toContain('fn79');
-    expect(text).not.toContain('fn80');
+    expect(text).toContain('fn119');
     expect(result.details._meta.result_count).toBe(120);
-    expect(result.details.data.standalone.length).toBe(80);
-    expect(result.details.data.truncated).toBe(true);
+    expect(result.details.data.standalone.length).toBe(120);
   });
 
   it('supports memory-code search mode using query or symbol text', async () => {
@@ -324,7 +324,9 @@ describe('memory tool renderer safety', () => {
       repo: 'app',
       symbol: 'context command',
       query: 'context command',
-      'max-results': '5',
+      'max-results': '20',
+      'token-budget': '8000',
+      top: '20',
     });
     expect(text).toContain('Code search');
     expect(text).toContain('src/memory-domain/context.js');
@@ -349,7 +351,9 @@ describe('memory tool renderer safety', () => {
     expect(mem).toHaveBeenCalledWith('search-code', {
       repo: 'app',
       query: 'context command',
-      'max-results': '5',
+      'max-results': '20',
+      'token-budget': '8000',
+      top: '20',
     });
     expect(text).toContain('Code search');
   });
@@ -446,7 +450,9 @@ describe('memory tool renderer safety', () => {
     expect(mem).toHaveBeenCalledWith('search-code', {
       repo: 'solo',
       query: 'rankObservations',
-      'max-results': '5',
+      'max-results': '20',
+      'token-budget': '8000',
+      top: '20',
     });
   });
 

@@ -35,6 +35,7 @@ const CODE_MODE_TO_COMMAND = {
     'audit-diff': 'audit-diff',
     'enrich-symbols': 'enrich-symbols',
     'proof-state': 'proof-state',
+    'ranked-context': 'ranked-code-context',
   },
   // Reused verbatim from extensions/memory-layer/tools/doc-tools.ts:64-78.
   DOC_MODE_TO_COMMAND = {
@@ -51,6 +52,7 @@ const CODE_MODE_TO_COMMAND = {
     duplicates: 'doc-duplicates',
     'index-docs': 'index-docs',
     'reindex-docs': 'reindex-docs',
+    section: 'doc-section',
   },
   CODE_MODES = Object.keys(CODE_MODE_TO_COMMAND),
   DOC_MODES = Object.keys(DOC_MODE_TO_COMMAND);
@@ -380,7 +382,11 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         min_confidence: { schema: opt(num('Min confidence')), optional: true },
         days: { schema: opt(num('Lookback days')), optional: true },
         refresh: { schema: opt(bool('Refresh cache')), optional: true },
-        top: { schema: opt(num('Max results')), optional: true },
+        top: { schema: opt(num('Max results (default 20 for search)')), optional: true, default: 20 },
+        token_budget: {
+          schema: opt(num('Token budget for ranked-context (default: the context budget)')),
+          optional: true,
+        },
         scope: { schema: opt(str('Subdirectory scope')), optional: true },
         sort_by: { schema: opt(str('instability|afferent|efferent')), optional: true },
         min_complexity: { schema: opt(num('Min complexity')), optional: true },
@@ -393,11 +399,11 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         rules: { schema: opt(str('Layer rules JSON')), optional: true },
         files: { schema: opt(str('Comma-separated list of files (audit-diff)')), optional: true },
       }),
-      toCommand(p) {
+      toCommand(p, ctx) {
         const mode = p.mode,
           cmd = !(!mode || !CODE_MODE_TO_COMMAND[mode]) ? CODE_MODE_TO_COMMAND[mode] : undefined,
           args = !(!mode || !CODE_MODE_TO_COMMAND[mode]) ? {} : undefined,
-          top = p.top || (cmd === 'search-code' ? 5 : null);
+          top = p.top || (cmd === 'search-code' || cmd === 'ranked-code-context' ? 20 : null);
         if (!mode || !CODE_MODE_TO_COMMAND[mode]) {
           return { cmd: null, error: !mode ? 'memory-code requires a mode.' : `Unknown memory-code mode: ${mode}` };
         }
@@ -428,11 +434,17 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         }
 
         if (top) {
-          if (cmd === 'search-code') {
+          if (cmd === 'search-code' || cmd === 'ranked-code-context') {
             args[kebab('max_results')] = String(top);
           } else {
             args.top = String(top);
           }
+        }
+        if (cmd === 'search-code' || cmd === 'ranked-code-context') {
+          // --token-budget is exposed on the tool; the default comes from the
+          // shared context budget (scaled by ctx.contextWindow when known).
+          const budget = getContextBudget({ contextWindow: ctx?.contextWindow });
+          args[kebab('token_budget')] = String(p.token_budget || budget.token_budget);
         }
         setIfPresent(args, 'scope', p.scope);
         if (p.sort_by) {
@@ -481,6 +493,15 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         path: { schema: opt(str('Local docs path (index-docs/reindex-docs)')), optional: true },
         name: { schema: opt(str('Doc repo name (index-docs/reindex-docs)')), optional: true },
         ignore: { schema: opt(str('Ignore glob')), optional: true },
+        top: {
+          schema: opt(num('Max results (doc search) / content chars (section)')),
+          optional: true,
+          default: 20,
+        },
+        content: {
+          schema: opt(bool('Include the section body (capped to search.content_chars) in doc search hits')),
+          optional: true,
+        },
       }),
       toCommand(p) {
         const mode = p.mode,
@@ -513,6 +534,12 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         setIfPresent(args, 'path', p.path);
         setIfPresent(args, 'name', p.name);
         setIfPresent(args, 'ignore', p.ignore);
+        if (p.top) {
+          args.top = String(p.top);
+        }
+        if (p.content) {
+          args.content = 'true';
+        }
         return { cmd, args };
       },
     },

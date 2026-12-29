@@ -33,6 +33,17 @@ const path = require('path'),
       preflight: { code: 10, memory: 5, docs: 3 }, // was 3/2/1
       search_max_rows: 200, // candidate rows fetched per search (was 50)
     },
+    // memory-search payload: one-shot retrieval returns the content, not just a
+    // snippet, so acting on a hit no longer needs a memory-get round trip.
+    search: {
+      content_chars: 1200, // returned content length per hit (was 0 = omitted)
+      fts_terms: 8, // FTS terms kept from the query (was 5)
+      candidate_multiplier: 6, // code-search candidate pool = top * this (was 4)
+      body_match_lines: 50, // matching lines kept per symbol body hit (was 20)
+      body_match_chars: 400, // chars kept per matching line (was 200)
+      body_scan_files: 300, // code_files scanned for body matches per search
+      outline_files: 100, // directory outline entries listed (was 25)
+    },
     tier_config_path: path.join(HOME, '.pi', 'memory', 'tier.jsonc'),
     // Auto-switch `index-repo` to async when file count exceeds this threshold.
     // Override with the LAPIS_ASYNC_INDEX_THRESHOLD env var or via config.jsonc.
@@ -261,6 +272,20 @@ function applyEnvOverrides(config) {
         (ctx.preflight || (ctx.preflight = {}))[key] = v;
       }
     }
+    const search = config.search || (config.search = {});
+    for (const [envName, key] of [
+      ['LAPIS_SEARCH_CONTENT_CHARS', 'content_chars'],
+      ['LAPIS_SEARCH_FTS_TERMS', 'fts_terms'],
+      ['LAPIS_SEARCH_CANDIDATE_MULTIPLIER', 'candidate_multiplier'],
+      ['LAPIS_SEARCH_BODY_MATCH_LINES', 'body_match_lines'],
+      ['LAPIS_SEARCH_BODY_MATCH_CHARS', 'body_match_chars'],
+      ['LAPIS_SEARCH_OUTLINE_FILES', 'outline_files'],
+    ]) {
+      const v = positive(process.env[envName]);
+      if (v !== null) {
+        search[key] = v;
+      }
+    }
   }
   const j = config.judgment || (config.judgment = {});
   if (process.env.LAPIS_JUDGE_PROVIDER) j.provider = process.env.LAPIS_JUDGE_PROVIDER;
@@ -300,7 +325,14 @@ function loadConfig() {
     // nested judgment fields (provider/disables) — re-clone the section first
     // or every load would pollute the shared DEFAULTS object.
     merged.judgment = deepMerge(DEFAULTS.judgment, merged.judgment || {});
-    for (const section of ['auto_index', 'tool_guardrails', 'verification', 'output_compression', 'context']) {
+    for (const section of [
+      'auto_index',
+      'tool_guardrails',
+      'verification',
+      'output_compression',
+      'context',
+      'search',
+    ]) {
       merged[section] = deepMerge(DEFAULTS[section], merged[section] || {});
     }
     merged.db_path = expandTilde(merged.db_path);

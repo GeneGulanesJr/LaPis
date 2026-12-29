@@ -80,7 +80,9 @@ async function appendPreflight({ lines, dispatch, cwdRepo, prompt, preflight, ma
         repo: cwdRepo.name,
         ...target,
         depth: '2',
-        top: '5',
+        // Scales with the budget: 5 at the small-window floor, 25 at the
+        // large-context default (the engine's DEFAULT_TOP).
+        top: String(Math.max(1, getContextBudget().prompt_inject_limit) * 5),
       });
       if (codingContextResult && !codingContextResult.error) {
         const data = unwrapAnalysisData(codingContextResult);

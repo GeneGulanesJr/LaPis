@@ -35,6 +35,7 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
             'duplicates',
             'index-docs',
             'reindex-docs',
+            'section',
           ],
         }),
       ),
@@ -56,6 +57,10 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
       path: Type.Optional(Type.String({ description: 'Local docs path' })),
       name: Type.Optional(Type.String({ description: 'Doc repo name' })),
       ignore: Type.Optional(Type.String({ description: 'Ignore glob' })),
+      top: Type.Optional(Type.Number({ description: 'Max results (doc search) / content chars (section)' })),
+      content: Type.Optional(
+        Type.Boolean({ description: 'Include the section body (capped to search.content_chars) in doc search hits' }),
+      ),
     }),
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
@@ -75,6 +80,7 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
           duplicates: 'doc-duplicates',
           'index-docs': 'index-docs',
           'reindex-docs': 'reindex-docs',
+          section: 'doc-section',
         };
         const mode = typeof params.mode === 'string' ? params.mode : '';
         const cmd = mode ? cmdMap[mode] : undefined;
@@ -134,6 +140,12 @@ export function registerDocTools(pi: ExtensionAPI, deps: DocDeps) {
           }
           if (params.ignore) {
             args.ignore = params.ignore;
+          }
+          if (params.top) {
+            args.top = String(params.top);
+          }
+          if (params.content) {
+            args.content = 'true';
           }
 
           if (mode === 'index-docs' || mode === 'reindex-docs') {
@@ -198,11 +210,12 @@ function docHelpText(): string {
     'memory-doc requires a mode.',
     '',
     'Examples:',
-    '- memory-doc search --repo <repo> --query "getting started"',
+    '- memory-doc search --repo <repo> --query "getting started" --top 10',
     '- memory-doc outline --repo <repo> --file docs/guide.md',
+    '- memory-doc section --repo <repo> --section <id> (full section content)',
     '- memory-doc reindex-docs --path docs --name <repo>',
     '',
-    'Modes: search, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs.',
+    'Modes: search, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs, section.',
   ].join('\n');
 }
 
@@ -225,6 +238,10 @@ function validateDocParams(mode: string, params: Record<string, any>): string | 
 
   if (mode === 'backlinks' && !params.doc_path) {
     return 'backlinks requires --doc-path.\n\nExample:\nmemory-doc backlinks --repo <repo> --doc-path docs/guide.md';
+  }
+
+  if (mode === 'section' && !params.section) {
+    return 'section requires --section <id>.\n\nExample:\nmemory-doc section --repo <repo> --section 12';
   }
 
   return null;

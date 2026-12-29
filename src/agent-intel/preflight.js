@@ -8,11 +8,14 @@ const codeSearch = require('../code-index/source-retrieval'),
   path = require('path'),
   docIndex = require('../doc-index'),
   DEFAULT_LIMITS = {
-    code: 8,
-    memory: 5,
+    // Large-context defaults (preflight block is injected into a 200k+ window);
+    // the ceilings below are the safety net, not a 15-row policy.
+    code: 12,
+    memory: 8,
     docs: 5,
     relatedFiles: 8,
-  };
+  },
+  LIMIT_CEILING = 200;
 
 function clampInt(value, fallback, min, max) {
   const n = Number(value);
@@ -305,10 +308,10 @@ function preflight(deps, args) {
       args['code-limit'] || args.codeLimit || args['max-results'] || args.top,
       DEFAULT_LIMITS.code,
       1,
-      25,
+      LIMIT_CEILING,
     ),
-    memoryLimit = clampInt(args['memory-limit'] || args.memoryLimit, DEFAULT_LIMITS.memory, 0, 15),
-    docLimit = clampInt(args['doc-limit'] || args.docLimit, DEFAULT_LIMITS.docs, 0, 15),
+    memoryLimit = clampInt(args['memory-limit'] || args.memoryLimit, DEFAULT_LIMITS.memory, 0, LIMIT_CEILING),
+    docLimit = clampInt(args['doc-limit'] || args.docLimit, DEFAULT_LIMITS.docs, 0, LIMIT_CEILING),
     codeSearchResult = codeSearch.searchCode(task, repoName, null, codeLimit),
     codeItems = (codeSearchResult.results || []).map(mapCodeResult),
     symbolRows = findSymbolRows(db, repo.id, codeItems),
@@ -493,10 +496,12 @@ function agentPack(deps, args) {
     risk: result.risk,
     recommended_action: result.recommended_action,
     suggested_plan: suggestedPlan,
+    // The preflight limits already sized these lists; the second
+    // 8/5/5 re-slice that used to sit here only dropped rows.
     compact_context: {
-      related_files: result.related_files.slice(0, 8),
-      tests_likely_affected: result.tests_likely_affected.slice(0, 5),
-      relevant_docs: result.relevant_docs.slice(0, 5),
+      related_files: result.related_files,
+      tests_likely_affected: result.tests_likely_affected,
+      relevant_docs: result.relevant_docs,
       evidence: result.evidence,
     },
   };

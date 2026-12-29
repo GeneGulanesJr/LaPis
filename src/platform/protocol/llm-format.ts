@@ -31,22 +31,27 @@ function formatCodeResult(mode: string, result: any): string {
       if (!results.length) {
         return `No code results found for ${result.query ?? 'query'}.`;
       }
-      return `**Code search:** ${results.length} result${results.length === 1 ? '' : 's'} for ${result.query ?? 'query'}\n${results
-        .slice(0, 10)
+      // Honor the requested `top` instead of a hard-coded 10: a "search again
+      // with top: N" hint used to be unsatisfiable because the renderer sliced.
+      const requested = Number(result.top ?? result.max_results);
+      const cap = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : results.length;
+      const shown = results.slice(0, cap);
+      const hidden = results.length - shown.length;
+      return `**Code search:** ${results.length} result${results.length === 1 ? '' : 's'} for ${result.query ?? 'query'}\n${shown
         .map((r: any, i: number) => {
           const file = r.file ?? r.file_path ?? '?',
             symbol = r.symbol ?? r.symbol_name ?? r.qualified_name ?? r.name ?? '?',
             line = r.line ?? r.start_line ?? '?',
-            signature = r.signature ? ` — ${String(r.signature).slice(0, 90)}` : '',
-            snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ').slice(0, 140)}` : '',
+            signature = r.signature ? ` — ${String(r.signature).slice(0, 200)}` : '',
+            snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ').slice(0, 300)}` : '',
             // Further lines of a body match, each with its line number.
             more = (r.match_lines || [])
               .slice(1)
-              .map((m: any) => `\n    :${m.line} ${String(m.text).replace(/\s+/g, ' ').slice(0, 120)}`)
+              .map((m: any) => `\n    :${m.line} ${String(m.text).replace(/\s+/g, ' ').slice(0, 200)}`)
               .join('');
           return `  ${i + 1}. ${symbol} (${file}:${line})${signature}${snippet}${more}`;
         })
-        .join('\n')}${result.note ? `\n${result.note}` : ''}`;
+        .join('\n')}${hidden > 0 ? `\n… (+${hidden} more)` : ''}${result.note ? `\n${result.note}` : ''}`;
     }
     case 'callers':
     case 'callees': {
@@ -575,10 +580,33 @@ function formatDocResult(mode: string, result: any): string {
   switch (mode) {
     case 'search': {
       const items = result.results || [];
+      if (!items.length) {
+        return `**Doc search:** 0 results for ${result.query ?? 'query'}.`;
+      }
+      // Snippets make a doc search actionable without a second read; the
+      // section-content read path is `memory-doc section`.
       return `**Doc search:** ${items.length} results\n${items
-        .slice(0, 15)
-        .map((r: any) => `  [${r.role ?? '?'}] (L${r.level ?? '?'}) ${r.title ?? '?'} — ${r.file_path ?? '?'}`)
+        .map((r: any) => {
+          const head = `  [${r.role ?? '?'}] (L${r.level ?? '?'}) ${r.title ?? '?'} — ${r.file_path ?? '?'}`,
+            snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ')}` : '',
+            body = r.content ? `\n    ${String(r.content).split('\n').join('\n    ')}` : '';
+          return head + (body || snippet);
+        })
         .join('\n')}`;
+    }
+    case 'section': {
+      if (result.error) {
+        return `Error: ${result.error}`;
+      }
+      const body = String(result.content ?? '');
+      return [
+        `**${result.title ?? '?'}** (L${result.level ?? '?'}) — ${result.file_path ?? '?'} (section #${result.id ?? '?'})`,
+        '',
+        body,
+        result.truncated ? '\n… (truncated to search.content_chars; pass top for more)' : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
     }
     case 'outline': {
       if (Array.isArray(result)) {
