@@ -1,0 +1,965 @@
+{
+  "meta": {
+    "date": "2026-12-29",
+    "commit": "5f0d7a0523178797d675b4efaba86dfad7547a55",
+    "branch": "main",
+    "tree_state": "production code clean at merge commit 5f0d7a0 (PR #454 large-context modernization); bench harness fixes applied in the same session and committed as 747bac4 (models-store.json copied into temp Pi homes in bench-pi-paired.js and realworld bench; bench-tokens remove/index timeouts 10s/120s -> 180s/600s; memory-soak macOS ps RSS fallback; new bench/long-session-cadence.js)",
+    "host": "Apple M4 (10 cores), 17.2 GB RAM",
+    "os": "macOS 27.2.1 (Darwin 27.2.0, arm64)",
+    "node": "v26.10.0",
+    "deps": {
+      "better-sqlite3": "12.11.1",
+      "@modelcontextprotocol/sdk": "1.32.1",
+      "web-tree-sitter": "0.26.13",
+      "vitest": "4.1.11",
+      "ignore": "7.0.8"
+    },
+    "dataset": {
+      "lapis_home": "/tmp/lapis-bench-20261229",
+      "source": "fresh sqlite backup of the live ~/.pi/memory/memory.db (1,027,747,840 bytes) + repos-snapshot.json, no user config.jsonc (so judgment defaults to heuristic)",
+      "db_size_mb": 980.2,
+      "row_counts": {
+        "observations": 3210,
+        "recall_log": 34646,
+        "observation_relations": 0,
+        "symbol_links": 1644,
+        "session_log": 2719,
+        "user_prompts": 0
+      },
+      "note": "dataset is much larger than 2026-10-05 (observations 960 -> 3210, recall_log 177 -> 34646, code index 552k symbols across 11 repos). Absolute byte totals are NOT directly comparable; compare per-tool shape and per-row magnitude.",
+      "reindexed": "LaPis repo reindexed full (P3 symbol_body_lines 50 / 8KB body_preview, 599 files / 19,635 symbols); churn refreshed with `churn --repo LaPis --refresh` (reindex clears churn_metrics)"
+    },
+    "concurrency": 1,
+    "background_load": "none; single bench at a time (idle long-lived Pi MCP servers on the live db only)",
+    "pi_model": "minimax/DeepSeek-Flash (contextWindow 1,000,000), thinkingLevel high"
+  },
+  "methods": {
+    "cold_start": "bench/mcp-cold-start.js memory-store.js 9 (two identical-code runs A/B)",
+    "warm_dispatch": "bench/mcp-warm-dispatch.js memory-store.js 60 (5 unmeasured warm-up calls per case)",
+    "hooks": "bench/hooks-bench.js memory-store.js 20 (two runs A/B; stdout bytes recorded via _upsStdoutBytes)",
+    "cli_one_shot": "bench/cli-one-shot.js memory-store.js 15 (two runs A/B)",
+    "memory_soak": "bench/memory-soak.js memory-store.js 3000 500 (two runs A/B; macOS ps RSS fallback)",
+    "tokens": "bench/bench-tokens.js (fresh LaPis index + churn refreshed; JSON.stringify raw vs compactResponse())",
+    "long_session": "bench/long-session-cadence.js — 400-turn simulation of shouldDream/shouldCheckpoint + runCompactCheap retention probe against the temp LAPIS_HOME",
+    "context_budget": "getContextBudget() default + documented small-window profile + host windows 128k/1M",
+    "pi_paired": "bench/bench-pi-paired.js, 6 tasks x 2 sides x 3 runs (memory-off temp HOME, memory-on live HOME); plus one small-window-profile run and one prompt-filter-ungated run",
+    "realworld": "bench/realworld/bench-pi-realworld.js --only-short --runs 1 (8 short tasks, isolated HOME per side, worktrees at cf6b83b)",
+    "test_suite": "LAPIS_HOME=/tmp/lapis-test-home node node_modules/vitest/vitest.mjs run"
+  },
+  "noise_floor": {
+    "cold_start_median_ms": {
+      "run_a": 175,
+      "run_b": 135,
+      "spread_ms": 40
+    },
+    "hooks_p50": {
+      "PreToolUse_Read": [66.6, 65.5],
+      "PreToolUse_Bash": [65.9, 69.6],
+      "UserPromptSubmit": [669.6, 639.8]
+    },
+    "cli_p50": {
+      "stats": [90.1, 89.2],
+      "search": [92.4, 91.6]
+    },
+    "paired_run_totals": [
+      {
+        "run": 1,
+        "off": {
+          "turns": 30,
+          "tool_calls": 31,
+          "active_tokens": 63913,
+          "effective_tokens": 428969,
+          "cache_read_tokens": 365056,
+          "answer_active_tokens": 6817,
+          "setup_active_tokens": 57096,
+          "facts": "18/18"
+        },
+        "on": {
+          "turns": 22,
+          "tool_calls": 19,
+          "active_tokens": 38937,
+          "effective_tokens": 1571481,
+          "cache_read_tokens": 1532544,
+          "answer_active_tokens": 8465,
+          "setup_active_tokens": 30472,
+          "facts": "18/18"
+        }
+      },
+      {
+        "run": 2,
+        "off": {
+          "turns": 32,
+          "tool_calls": 41,
+          "active_tokens": 54235,
+          "effective_tokens": 439259,
+          "cache_read_tokens": 385024,
+          "answer_active_tokens": 5968,
+          "setup_active_tokens": 48267,
+          "facts": "18/18"
+        },
+        "on": {
+          "turns": 25,
+          "tool_calls": 20,
+          "active_tokens": 37253,
+          "effective_tokens": 1846405,
+          "cache_read_tokens": 1809152,
+          "answer_active_tokens": 4610,
+          "setup_active_tokens": 32643,
+          "facts": "18/18"
+        }
+      },
+      {
+        "run": 3,
+        "off": {
+          "turns": 46,
+          "tool_calls": 47,
+          "active_tokens": 126790,
+          "effective_tokens": 970566,
+          "cache_read_tokens": 843776,
+          "answer_active_tokens": 19280,
+          "setup_active_tokens": 107510,
+          "facts": "18/18"
+        },
+        "on": {
+          "turns": 38,
+          "tool_calls": 31,
+          "active_tokens": 31322,
+          "effective_tokens": 2621018,
+          "cache_read_tokens": 2589696,
+          "answer_active_tokens": 5649,
+          "setup_active_tokens": 25673,
+          "facts": "18/18"
+        }
+      }
+    ],
+    "paired_noise_note": "model non-determinism dominates: ON turns across the 3 runs were 22/25/38 and OFF active tokens 63,913/54,235/126,790. Treat single-run deltas as noise; medians of 3 runs are reported.",
+    "verdict": "process-spawn metrics vary a few ms between identical runs (much tighter on macOS than the 2026-10-05 Windows box); paired-bench variance is large and model-driven"
+  },
+  "results": {
+    "cold_start": {
+      "run_a": {
+        "init": {
+          "min": 156,
+          "median": 175
+        },
+        "tools_list": {
+          "min": 157,
+          "median": 177
+        }
+      },
+      "run_b": {
+        "init": {
+          "min": 133,
+          "median": 135
+        },
+        "tools_list": {
+          "min": 135,
+          "median": 136
+        }
+      }
+    },
+    "warm_dispatch_p50_p90_ms": {
+      "memory-search(query)": [1.19, 1.86],
+      "memory-get(1)": [0.27, 0.38],
+      "memory-code(search)": [3.99, 4.77],
+      "memory-code(outline)": [0.1, 0.18],
+      "memory-doc(search)": [0.1, 0.15],
+      "memory-related(1)": [0.14, 0.25],
+      "memory-code(preflight)": [382.05, 400.64],
+      "memory-code(agent-pack)": [350.13, 366.63],
+      "memory-save(write)": [0.27, 0.41]
+    },
+    "hooks_wall_ms": {
+      "run_a": {
+        "PreToolUse_Read": {
+          "min": 63.3,
+          "p50": 66.6,
+          "p90": 68.6
+        },
+        "PreToolUse_Bash": {
+          "min": 63.6,
+          "p50": 65.9,
+          "p90": 68.8
+        },
+        "UserPromptSubmit": {
+          "min": 641.5,
+          "p50": 669.6,
+          "p90": 690
+        }
+      },
+      "run_b": {
+        "PreToolUse_Read": {
+          "min": 59.9,
+          "p50": 65.5,
+          "p90": 74.6
+        },
+        "PreToolUse_Bash": {
+          "min": 62.6,
+          "p50": 69.6,
+          "p90": 76.7
+        },
+        "UserPromptSubmit": {
+          "min": 607.1,
+          "p50": 639.8,
+          "p90": 684.4
+        }
+      },
+      "ups_injected_context_bytes": 6082,
+      "error_rate": "0 non-zero exits in 120 measured hook runs"
+    },
+    "cli_one_shot_wall_ms": {
+      "run_a": {
+        "stats": {
+          "min": 88.3,
+          "p50": 90.1,
+          "p90": 92.1
+        },
+        "search": {
+          "min": 90.2,
+          "p50": 92.4,
+          "p90": 94.7
+        }
+      },
+      "run_b": {
+        "stats": {
+          "min": 87.9,
+          "p50": 89.2,
+          "p90": 92.7
+        },
+        "search": {
+          "min": 90.1,
+          "p50": 91.6,
+          "p90": 93.2
+        }
+      }
+    },
+    "memory_soak": {
+      "soak_3000_a": {
+        "rss_mb_series": [80.2, 94.8, 100.3, 114.5, 115.5, 116.5, 117.6, 117.6],
+        "errors": 0
+      },
+      "soak_3000_b": {
+        "rss_mb_series": [80.3, 94.5, 97.1, 111.2, 112.4, 113.2, 114.3, 114.3],
+        "errors": 0
+      }
+    },
+    "token_efficiency": {
+      "rows_total": 3003,
+      "raw_bytes": 627684,
+      "compact_bytes": 391740,
+      "savings_pct": -38,
+      "tokens_saved_approx": 67413,
+      "per_tool": [
+        {
+          "tool": "importance",
+          "rows": 20,
+          "raw": 3093,
+          "compact": 2306,
+          "savings": "-25%"
+        },
+        {
+          "tool": "hotspots",
+          "rows": 20,
+          "raw": 5334,
+          "compact": 2793,
+          "savings": "-48%"
+        },
+        {
+          "tool": "dead-code",
+          "rows": 1844,
+          "raw": 380759,
+          "compact": 215351,
+          "savings": "-43%"
+        },
+        {
+          "tool": "coupling",
+          "rows": 599,
+          "raw": 98075,
+          "compact": 58212,
+          "savings": "-41%"
+        },
+        {
+          "tool": "extraction",
+          "rows": 20,
+          "raw": 13134,
+          "compact": 13134,
+          "savings": "-0%"
+        },
+        {
+          "tool": "call-hierarchy",
+          "rows": 0,
+          "raw": 21179,
+          "compact": 14740,
+          "savings": "-30%"
+        },
+        {
+          "tool": "import-graph",
+          "rows": 500,
+          "raw": 96150,
+          "compact": 77483,
+          "savings": "-19%"
+        },
+        {
+          "tool": "cycles",
+          "rows": 0,
+          "raw": 38,
+          "compact": 38,
+          "savings": "-0%"
+        },
+        {
+          "tool": "blast-radius",
+          "rows": 0,
+          "raw": 9922,
+          "compact": 7683,
+          "savings": "-23%"
+        }
+      ],
+      "note": "compact-format.js unchanged since 2026-10-05; the savings ratio moved -47% -> -38% because payload composition changed (dead-code reachability fixes halved rows 4735->1844; P3 body_preview grows symbol bodies; coupling 542->599). call-hierarchy raw +29% (16,407 -> 21,179) is the P3 bigger-body effect. Verify: `bench-tokens` does not include search-code/outline; those were probed directly (code search 20 rows / 11.2KB)."
+    },
+    "db": {
+      "row_counts": {
+        "observations": 3210,
+        "recall_log": 34646,
+        "observation_relations": 0,
+        "symbol_links": 1644,
+        "session_log": 2719,
+        "user_prompts": 0
+      },
+      "note": "observation_relations 154 -> 0 and symbol_links 0 -> 1644 reflect schema/data drift since 2026-10-05, not PR #454."
+    },
+    "test_suite": {
+      "wall_s": 38.9,
+      "vitest_duration_s": 38.58,
+      "tests_s": 219.62,
+      "import_s": 19.67,
+      "transform_s": 5.26,
+      "setup_s": 3.69,
+      "test_files": 219,
+      "passed": 2837,
+      "failures": 0,
+      "skipped": 0,
+      "note": "macOS Apple M4 vs Windows i5 in the 2026-10-05 baseline (470-486s wall, 17F/2378P) — platform + fixed tests; not comparable in absolute seconds."
+    },
+    "context_budget": {
+      "default": {
+        "max_injected_chars": 12000,
+        "token_budget": 8000,
+        "prompt_inject_limit": 5,
+        "navigation_inject_limit": 8,
+        "snippet_chars": 600,
+        "preflight": {
+          "code": 10,
+          "memory": 5,
+          "docs": 3
+        },
+        "search_max_rows": 200,
+        "truncate_content_chars": 300,
+        "window": null,
+        "scaled": false
+      },
+      "small_window": {
+        "max_injected_chars": 1800,
+        "token_budget": 2000,
+        "prompt_inject_limit": 1,
+        "navigation_inject_limit": 2,
+        "snippet_chars": 180,
+        "preflight": {
+          "code": 3,
+          "memory": 2,
+          "docs": 1
+        },
+        "search_max_rows": 50,
+        "truncate_content_chars": 100,
+        "window": null,
+        "scaled": false
+      },
+      "window_128k": {
+        "max_injected_chars": 9600,
+        "token_budget": 6400,
+        "prompt_inject_limit": 4,
+        "navigation_inject_limit": 6,
+        "snippet_chars": 480,
+        "preflight": {
+          "code": 8,
+          "memory": 4,
+          "docs": 2
+        },
+        "search_max_rows": 160,
+        "truncate_content_chars": 240,
+        "window": 128000,
+        "scaled": true
+      },
+      "window_1m": {
+        "max_injected_chars": 12000,
+        "token_budget": 8000,
+        "prompt_inject_limit": 5,
+        "navigation_inject_limit": 8,
+        "snippet_chars": 600,
+        "preflight": {
+          "code": 10,
+          "memory": 5,
+          "docs": 3
+        },
+        "search_max_rows": 200,
+        "truncate_content_chars": 300,
+        "window": 1000000,
+        "scaled": true
+      }
+    },
+    "spill_dir": {
+      "dir": "/tmp/lapis-bench-20261229/.pi/memory/spill",
+      "files": 0,
+      "total_bytes": 0,
+      "note": "bench-tokens never invokes output compression, so the spill dir stays empty (0 files, 0 bytes) in Stage 0. Spill behaviour verified by test/output-compression-spill.test.ts (8/8 pass): raw output written byte-identical to <db_dir>/spill/<hash16>.txt, prefix names file+lines; mode auto SKIPS output <1% of a >=200k window (so the 1M-window ON side wrote 0 spill files across the paired/realworld runs); aggressive overrides; no cleanup/prune of the spill dir exists."
+    },
+    "long_session": {
+      "turns": 400,
+      "dream": {
+        "fires": [50, 100, 150, 200, 250, 300, 350, 400],
+        "fire_count": 8,
+        "expected": "every 50 turns (first 50, every 50)",
+        "config": {
+          "first_turn": 50,
+          "every_n_turns": 50
+        }
+      },
+      "checkpoints": {
+        "interval": 25,
+        "edit_trigger": 5,
+        "legacy_interval": 25,
+        "fires": [
+          {
+            "turn": 25,
+            "editedSince": 3,
+            "totalEdited": 3
+          },
+          {
+            "turn": 50,
+            "editedSince": 4,
+            "totalEdited": 7
+          },
+          {
+            "turn": 75,
+            "editedSince": 3,
+            "totalEdited": 10
+          },
+          {
+            "turn": 100,
+            "editedSince": 4,
+            "totalEdited": 14
+          },
+          {
+            "turn": 125,
+            "editedSince": 3,
+            "totalEdited": 17
+          },
+          {
+            "turn": 150,
+            "editedSince": 4,
+            "totalEdited": 21
+          },
+          {
+            "turn": 175,
+            "editedSince": 4,
+            "totalEdited": 25
+          },
+          {
+            "turn": 200,
+            "editedSince": 3,
+            "totalEdited": 28
+          },
+          {
+            "turn": 225,
+            "editedSince": 4,
+            "totalEdited": 32
+          },
+          {
+            "turn": 250,
+            "editedSince": 3,
+            "totalEdited": 35
+          },
+          {
+            "turn": 275,
+            "editedSince": 4,
+            "totalEdited": 39
+          },
+          {
+            "turn": 300,
+            "editedSince": 3,
+            "totalEdited": 42
+          },
+          {
+            "turn": 325,
+            "editedSince": 4,
+            "totalEdited": 46
+          },
+          {
+            "turn": 350,
+            "editedSince": 4,
+            "totalEdited": 50
+          },
+          {
+            "turn": 375,
+            "editedSince": 3,
+            "totalEdited": 53
+          },
+          {
+            "turn": 400,
+            "editedSince": 4,
+            "totalEdited": 57
+          }
+        ],
+        "fire_count": 16,
+        "turn_only_fires": 16,
+        "old_every_10_turns": 40,
+        "edit_trigger_burst": {
+          "trigger": 5,
+          "fires": [
+            {
+              "turn": 10,
+              "editedSince": 5
+            },
+            {
+              "turn": 25,
+              "editedSince": 0
+            }
+          ]
+        }
+      },
+      "retention": {
+        "configured_keep": 10,
+        "seeded": 15,
+        "live_after_compact": 10,
+        "soft_deleted_rows_kept": 15,
+        "compact_ok": true
+      }
+    },
+    "pi_paired": {
+      "runs": 3,
+      "report_dirs": [
+        "bench/results/pi-paired-2026-12-29T20-44-32-712Z",
+        "bench/results/pi-paired-2026-12-29T20-48-32-719Z",
+        "bench/results/pi-paired-2026-12-29T20-52-53-632Z"
+      ],
+      "model": "minimax/DeepSeek-Flash, thinkingLevel high",
+      "facts": "18/18 both sides in every run (3/3 both sides for all 6 tasks)",
+      "per_run_totals": [
+        {
+          "run": 1,
+          "off": {
+            "turns": 30,
+            "tool_calls": 31,
+            "active_tokens": 63913,
+            "effective_tokens": 428969,
+            "cache_read_tokens": 365056,
+            "answer_active_tokens": 6817,
+            "setup_active_tokens": 57096,
+            "facts": "18/18"
+          },
+          "on": {
+            "turns": 22,
+            "tool_calls": 19,
+            "active_tokens": 38937,
+            "effective_tokens": 1571481,
+            "cache_read_tokens": 1532544,
+            "answer_active_tokens": 8465,
+            "setup_active_tokens": 30472,
+            "facts": "18/18"
+          }
+        },
+        {
+          "run": 2,
+          "off": {
+            "turns": 32,
+            "tool_calls": 41,
+            "active_tokens": 54235,
+            "effective_tokens": 439259,
+            "cache_read_tokens": 385024,
+            "answer_active_tokens": 5968,
+            "setup_active_tokens": 48267,
+            "facts": "18/18"
+          },
+          "on": {
+            "turns": 25,
+            "tool_calls": 20,
+            "active_tokens": 37253,
+            "effective_tokens": 1846405,
+            "cache_read_tokens": 1809152,
+            "answer_active_tokens": 4610,
+            "setup_active_tokens": 32643,
+            "facts": "18/18"
+          }
+        },
+        {
+          "run": 3,
+          "off": {
+            "turns": 46,
+            "tool_calls": 47,
+            "active_tokens": 126790,
+            "effective_tokens": 970566,
+            "cache_read_tokens": 843776,
+            "answer_active_tokens": 19280,
+            "setup_active_tokens": 107510,
+            "facts": "18/18"
+          },
+          "on": {
+            "turns": 38,
+            "tool_calls": 31,
+            "active_tokens": 31322,
+            "effective_tokens": 2621018,
+            "cache_read_tokens": 2589696,
+            "answer_active_tokens": 5649,
+            "setup_active_tokens": 25673,
+            "facts": "18/18"
+          }
+        }
+      ],
+      "medians_across_runs": {
+        "tasks": 6,
+        "facts_off": "18/18",
+        "facts_on": "18/18",
+        "active_off": 69020,
+        "active_on": 35485,
+        "effective_off": 423885,
+        "effective_on": 1704734,
+        "per_run_active_off_median": 63913,
+        "per_run_active_on_median": 37253,
+        "per_run_effective_off_median": 439259,
+        "per_run_effective_on_median": 1846405,
+        "turns_off": 32,
+        "turns_on": 25,
+        "turns_off_per_run": [30, 32, 46],
+        "turns_on_per_run": [22, 25, 38],
+        "tool_calls_off_median": 41,
+        "tool_calls_on_median": 20,
+        "memory_tool_calls_off": 0,
+        "memory_tool_calls_on": 0,
+        "on_cache_read_per_run": [1532544, 1809152, 2589696],
+        "off_cache_read_per_run": [365056, 385024, 843776]
+      },
+      "per_category": [
+        {
+          "category": "prior-decision",
+          "tasks": 1,
+          "facts_off": 3,
+          "facts_on": 3,
+          "total_facts": 3,
+          "active_off_median_sum": 11127,
+          "active_on_median_sum": 6926,
+          "effective_off_median_sum": 50841,
+          "effective_on_median_sum": 175502,
+          "turns_off_median_sum": 4,
+          "turns_on_median_sum": 2,
+          "tool_calls_off_median_sum": 5,
+          "tool_calls_on_median_sum": 1
+        },
+        {
+          "category": "bug-history",
+          "tasks": 1,
+          "facts_off": 3,
+          "facts_on": 3,
+          "total_facts": 3,
+          "active_off_median_sum": 26196,
+          "active_on_median_sum": 8282,
+          "effective_off_median_sum": 163924,
+          "effective_on_median_sum": 500058,
+          "turns_off_median_sum": 8,
+          "turns_on_median_sum": 7,
+          "tool_calls_off_median_sum": 9,
+          "tool_calls_on_median_sum": 8
+        },
+        {
+          "category": "staleness",
+          "tasks": 1,
+          "facts_off": 3,
+          "facts_on": 3,
+          "total_facts": 3,
+          "active_off_median_sum": 8581,
+          "active_on_median_sum": 5127,
+          "effective_off_median_sum": 62745,
+          "effective_on_median_sum": 140295,
+          "turns_off_median_sum": 5,
+          "turns_on_median_sum": 2,
+          "tool_calls_off_median_sum": 6,
+          "tool_calls_on_median_sum": 1
+        },
+        {
+          "category": "navigation",
+          "tasks": 1,
+          "facts_off": 3,
+          "facts_on": 3,
+          "total_facts": 3,
+          "active_off_median_sum": 5944,
+          "active_on_median_sum": 4448,
+          "effective_off_median_sum": 43064,
+          "effective_on_median_sum": 209504,
+          "turns_off_median_sum": 4,
+          "turns_on_median_sum": 3,
+          "tool_calls_off_median_sum": 4,
+          "tool_calls_on_median_sum": 2
+        },
+        {
+          "category": "negative-control",
+          "tasks": 2,
+          "facts_off": 6,
+          "facts_on": 6,
+          "total_facts": 6,
+          "active_off_median_sum": 17172,
+          "active_on_median_sum": 10702,
+          "effective_off_median_sum": 103311,
+          "effective_on_median_sum": 679375,
+          "turns_off_median_sum": 10,
+          "turns_on_median_sum": 10,
+          "tool_calls_off_median_sum": 10,
+          "tool_calls_on_median_sum": 9
+        }
+      ],
+      "per_task": [
+        {
+          "task_id": "decision-fts5-no-external-service",
+          "category": "prior-decision",
+          "facts_off": "3/3,3/3,3/3",
+          "facts_on": "3/3,3/3,3/3",
+          "turns_off_median": 4,
+          "turns_on_median": 2,
+          "tool_calls_off_median": 5,
+          "tool_calls_on_median": 1,
+          "active_off_median": 11127,
+          "active_on_median": 6926,
+          "effective_off_median": 50841,
+          "effective_on_median": 175502,
+          "turns_off_range": [3, 8],
+          "turns_on_range": [2, 9],
+          "active_off_range": [8089, 18215],
+          "active_on_range": [5127, 7378]
+        },
+        {
+          "task_id": "bug-history-createdb-config",
+          "category": "bug-history",
+          "facts_off": "3/3,3/3,3/3",
+          "facts_on": "3/3,3/3,3/3",
+          "turns_off_median": 8,
+          "turns_on_median": 7,
+          "tool_calls_off_median": 9,
+          "tool_calls_on_median": 8,
+          "active_off_median": 26196,
+          "active_on_median": 8282,
+          "effective_off_median": 163924,
+          "effective_on_median": 500058,
+          "turns_off_range": [7, 22],
+          "turns_on_range": [5, 10],
+          "active_off_range": [13960, 59690],
+          "active_on_range": [8027, 9144]
+        },
+        {
+          "task_id": "staleness-code-index",
+          "category": "staleness",
+          "facts_off": "3/3,3/3,3/3",
+          "facts_on": "3/3,3/3,3/3",
+          "turns_off_median": 5,
+          "turns_on_median": 2,
+          "tool_calls_off_median": 6,
+          "tool_calls_on_median": 1,
+          "active_off_median": 8581,
+          "active_on_median": 5127,
+          "effective_off_median": 62745,
+          "effective_on_median": 140295,
+          "turns_off_range": [3, 5],
+          "turns_on_range": [1, 5],
+          "active_off_range": [7449, 9168],
+          "active_on_range": [3955, 8246]
+        },
+        {
+          "task_id": "navigation-context-hook",
+          "category": "navigation",
+          "facts_off": "3/3,3/3,3/3",
+          "facts_on": "3/3,3/3,3/3",
+          "turns_off_median": 4,
+          "turns_on_median": 3,
+          "tool_calls_off_median": 4,
+          "tool_calls_on_median": 2,
+          "active_off_median": 5944,
+          "active_on_median": 4448,
+          "effective_off_median": 43064,
+          "effective_on_median": 209504,
+          "turns_off_range": [4, 5],
+          "turns_on_range": [1, 3],
+          "active_off_range": [3789, 5980],
+          "active_on_range": [143, 4887]
+        },
+        {
+          "task_id": "negative-control-rank-typeboost",
+          "category": "negative-control",
+          "facts_off": "3/3,3/3,3/3",
+          "facts_on": "3/3,3/3,3/3",
+          "turns_off_median": 5,
+          "turns_on_median": 5,
+          "tool_calls_off_median": 4,
+          "tool_calls_on_median": 4,
+          "active_off_median": 4751,
+          "active_on_median": 4914,
+          "effective_off_median": 50831,
+          "effective_on_median": 337203,
+          "turns_off_range": [3, 8],
+          "turns_on_range": [4, 5],
+          "active_off_range": [3814, 7418],
+          "active_on_range": [3635, 5031]
+        },
+        {
+          "task_id": "negative-control-context-return-shape",
+          "category": "negative-control",
+          "facts_off": "3/3,3/3,3/3",
+          "facts_on": "3/3,3/3,3/3",
+          "turns_off_median": 5,
+          "turns_on_median": 5,
+          "tool_calls_off_median": 6,
+          "tool_calls_on_median": 5,
+          "active_off_median": 12421,
+          "active_on_median": 5788,
+          "effective_off_median": 52480,
+          "effective_on_median": 342172,
+          "turns_off_range": [3, 6],
+          "turns_on_range": [3, 13],
+          "active_off_range": [4352, 33994],
+          "active_on_range": [5532, 10922]
+        }
+      ],
+      "injected_block_chars": {
+        "method": "length of the custom \"## Memory Context\" message per task (identical across the 3 large-window runs)",
+        "large_window": {
+          "decision-fts5-no-external-service": 7681,
+          "bug-history-createdb-config": 7143,
+          "staleness-code-index": 6361,
+          "navigation-context-hook": 7081,
+          "negative-control-rank-typeboost": 0,
+          "negative-control-context-return-shape": 0
+        },
+        "small_window": 1800,
+        "ceiling": 12000,
+        "note": "the 12,000-char ceiling was not hit; positive tasks averaged 4,711 chars (max 7,681). Negative controls matched no memory -> 0 injected chars."
+      },
+      "effective_token_confound": {
+        "finding": "effective_tokens ON > OFF because the ON side runs the real user environment (78,795 chars system prompt incl. 50,604 chars of user skills + 9,245 rules + global AGENTS.md) while the OFF temp HOME is vanilla Pi (9,708 chars). ON first-request cacheRead ~32,768 tokens vs OFF ~3,968 for the same task.",
+        "injected_block_share": "memory block is ~2k tokens of the ON prompt on positive tasks (0 on negative controls)",
+        "recommendation": "compare active tokens + turns, or align the OFF home with the same skills/global AGENTS.md (one harness flag) before using effective tokens as the verdict metric"
+      },
+      "small_window_control_arm": {
+        "report_dir": "bench/results/pi-paired-2026-12-29T20-59-18-614Z",
+        "config": "{\"context\":{\"max_injected_chars\":1800,\"token_budget\":2000,\"prompt_inject_limit\":1,\"navigation_inject_limit\":2,\"snippet_chars\":180,\"preflight\":{\"code\":3,\"memory\":2,\"docs\":1},\"search_max_rows\":50}}",
+        "runs": 1,
+        "facts_off": "18/18",
+        "facts_on": "18/18",
+        "on_active_tokens": 38692,
+        "on_turns": 41,
+        "off_turns": 30,
+        "injected_chars_per_positive_task": 1800,
+        "verdict": "single run; ON active tokens (38,692) and effective tokens (2.92M) were not better than the large-window 3-run medians (37,253 / 1.85M) — no evidence the small-window profile helps on this pack"
+      },
+      "prompt_filter_arm": {
+        "report_dir": "bench/results/pi-paired-2026-12-29T21-04-08-294Z",
+        "config": "{\"judgment\":{\"provider\":\"decision\",\"prompt_filter_only_over_budget\":false}}",
+        "runs": 1,
+        "judge_status": "unavailable — LIQUID_API_KEY rejected (HTTP 401) 22x on surface=context; heuristic fallback / fail-open. The gate could not be evaluated end-to-end in this environment.",
+        "on_active_tokens": 34433,
+        "on_effective_tokens": 2664321,
+        "facts_on": "18/18",
+        "facts_off": "17/18 (one grading miss in memory-off)",
+        "verdict": "within single-run variance of the gated 3-run median (35,485 active); no measurable gate effect observed (judge never answered)"
+      },
+      "verdict": "active tokens per solved task DOWN (per-task median sum 69,020 -> 35,485, -49%; per-run median 63,913 -> 37,253, -42%), turns DOWN (30/32/46 -> 22/25/38; median 32 -> 25, -22%), tool calls DOWN (31/41/47 -> 19/20/31; median 41 -> 20, -51%), facts unchanged 18/18. Effective tokens are NOT a usable verdict metric on this harness: ON effective is 3-4x OFF driven by the fixed ON-side system prompt (user skills + global AGENTS.md + extra tool schemas), not by the memory block."
+    },
+    "realworld": {
+      "report": "bench/realworld/results/realworld-2026-12-29T21-09-40-645Z/report.json (transcripts + worktrees gitignored)",
+      "command": "node bench/realworld/bench-pi-realworld.js --only-short --runs 1",
+      "runs": 1,
+      "tasks": 8,
+      "memory_off": {
+        "runs": 8,
+        "solved": 4,
+        "tests_passed": 4,
+        "tasks_with_tests_not_found": 1,
+        "median_active_tokens": 54965,
+        "median_wall_ms": 67152.5,
+        "median_tool_calls": 18.5,
+        "wrong_file_edits": 0,
+        "constraint_violations": 0,
+        "median_trajectory_score": 1,
+        "memory_tool_calls": 0
+      },
+      "memory_on": {
+        "runs": 8,
+        "solved": 2,
+        "tests_passed": 3,
+        "tasks_with_tests_not_found": 2,
+        "median_active_tokens": 63821.5,
+        "median_wall_ms": 84155.5,
+        "median_tool_calls": 15.5,
+        "wrong_file_edits": 1,
+        "constraint_violations": 0,
+        "median_trajectory_score": 0.844,
+        "memory_tool_calls": 0
+      },
+      "harness_defect": {
+        "finding": "the memory-on arm got ZERO Prompt-Matched Memory (project label resolved to the worktree dir basename e.g. \"feature-context-hook.memory-on.run0\" with \"0 memories\", and the code index is \"not indexed for this project\"), while fixtures seed memories under project \"PiMemoryExtension\" and no worktree index exists.",
+        "consequence": "the memory-on arm was effectively memory-off + an empty memory block; the 2/8 vs 4/8 solved split (and higher ON tokens) is model variance, not a memory effect. The smoke cannot be used to judge quality; it does validate the harness plumbing and grading.",
+        "root_cause": "memory project identity is derived from the cwd basename; git worktrees under bench/realworld/results/... get a unique project label per run/side. Same product-level issue affects any agent working in a git worktree.",
+        "second_defect": "2 tasks (refactor-fts5-rank both sides; feature-session-summary memory-on) had 0/1 tests with \"No test files found\" at the pinned cf6b83b checkout — the grader expects test files that do not exist in that tree.",
+        "recommendation": "resolve project label from the repo root (git common dir / package name) or seed memories under the worktree project label and index the worktree; then re-run the smoke before the full matrix."
+      },
+      "verdict": "INVALID as a memory comparison (memory-on had 0 seeded memories); see harness_defect. Smoke harness plumbing works; full matrix NOT run pending owner go-ahead and the harness fix."
+    }
+  },
+  "drift_vs_2026_10_05": {
+    "caveat": "Windows 10 i5 box (baseline) vs macOS 27 Apple M4 (this run); absolute ms are not comparable — compare shape and magnitude.",
+    "cold_start_median": {
+      "prior": "545 / 689 ms",
+      "current": "175 / 135 ms",
+      "verdict": "faster box (not code)"
+    },
+    "warm_dispatch": {
+      "prior_p50": "0.23-0.91ms (except preflight/agent-pack 61-79ms)",
+      "current_p50": "0.10-1.19ms (preflight 382ms, agent-pack 350ms)",
+      "verdict": "memory tools unchanged; preflight/agent-pack +4-5x — measured attribution: ~30% from larger limits (12/8/5 vs 3/2/1), rest from dataset scale (3210 vs 960 observations, 552k indexed symbols) and platform"
+    },
+    "hooks": {
+      "prior_p50": "PreToolUse 143-178ms; UPS 704-824ms; UPS stdout 1971 bytes",
+      "current_p50": "PreToolUse 66ms; UPS 640-670ms; UPS stdout 6082 bytes",
+      "verdict": "Pretooluse faster box; UPS wall similar magnitude despite 3.1x stdout bytes (12k-char block ceiling exercised); stdout growth is expected by design"
+    },
+    "cli_one_shot": {
+      "prior_p50": "stats 392-410ms, search 367-578ms",
+      "current_p50": "stats 89-90ms, search 92ms",
+      "verdict": "faster box"
+    },
+    "memory_soak": {
+      "prior": "69->129MB @3000 calls (two runs)",
+      "current": "80->114/118MB @3000 calls",
+      "verdict": "same shape, no leak"
+    },
+    "token_efficiency": {
+      "prior": "rows 5837, raw 1,227,182, compact 648,002, -47%",
+      "current": "rows 3003, raw 627,684, compact 391,740, -38%",
+      "verdict": "raw smaller mostly from dead-code algorithm changes (4735->1844 rows), not #454; compact ratio -9pp from payload composition; call-hierarchy raw +29% is P3 bodies; not comparable byte-for-byte because the dataset/index grew"
+    },
+    "test_suite": {
+      "prior": "470-486s, 17F/2378P (Windows)",
+      "current": "38.9s, 0F/2837P (macOS M4)",
+      "verdict": "platform + test fixes since October"
+    },
+    "db": {
+      "prior": {
+        "observations": 960,
+        "recall_log": 177,
+        "observation_relations": 154,
+        "symbol_links": 0
+      },
+      "current": {
+        "observations": 3210,
+        "recall_log": 34646,
+        "observation_relations": 0,
+        "symbol_links": 1644
+      },
+      "verdict": "dataset/schema grew; not a benchmark regression"
+    }
+  }
+}
