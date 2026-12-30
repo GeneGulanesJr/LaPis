@@ -32,18 +32,25 @@ running it, not retuning of the large-context defaults. No default was changed t
 - **Product change (still open):** resolve the memory project label from the git common dir / remote
   rather than the cwd basename, so agents in git worktrees outside the repo tree keep the same
   project memory even when the worktree is not indexed under a matching repo name.
-- **Acceptance (still open):** a realworld run on a fixed harness showing prompt-matched memories on
-  the ON side, then `--runs 3` (needs owner go-ahead — ~78 Pi sessions).
+- **Acceptance (done 2026-12-30):** `--runs 3` matrix recorded (78 sessions; `results.realworld_matrix`
+  in the baseline, Stage 3 of the report). 32/39 memory-on sessions got the seeded memories + code
+  index; parity verdict, no regression.
 - **Files:** `bench/realworld/bench-pi-realworld.js`, `test/bench-pi-realworld.test.js`,
   `src/hooks-engine/project.js` (product follow-up).
 
-## 3. Realworld grader tolerates missing test files
+## 3. Realworld grader accepts a new test file, and answer-only tasks can pass
 
-- **Problem:** 2/16 smoke runs graded 0/1 tests with "No test files found" at the pinned `cf6b83b`
-  checkout (`refactor-fts5-rank` both sides, `feature-session-summary` ON).
-- **Change:** pin each task to a tree that contains its test file, or treat a missing test file as a
-  grader error rather than a failed run.
-- **Files:** `bench/realworld/tasks/short/*.json`, `bench/realworld/bench-pi-realworld.js`.
+- **Problem:** (a) `must_touch` pins an exact test path: 4 memory-on runs did the requested work in a
+  new file (`test/context-limit-override.test.js`, `test/session-compact.test.js`) and were graded
+  unsolved — `feature-context-hook` 3/3 OFF vs 0/3 ON on that rule alone. (b) `grade.overall`
+  requires `tests.total > 0`, so the 3 answer-only tasks (`negative-control-readme`,
+  `staleness-code-index`, `review-pr-trust-sync`) can never be solved. (c) `architectural-guardian`
+  `must_not_contain /embedding/` fires on pre-existing wording in the touched files, on both sides.
+- **Change:** allow `must_touch` entries to accept any new file matching a glob (or an alternative
+  list); grade answer-only tasks on `answer.matched/total`; narrow the guardian regex to new
+  dependency names.
+- **Files:** `bench/realworld/graders/check-diff.js`, `bench/realworld/bench-pi-realworld.js`,
+  `bench/realworld/tasks/short/*.json`, `bench/realworld/tasks/architectural-guardian-no-external-search.json`.
 
 ## 4. `reindex-repo` should rebuild churn (product/harness)
 
