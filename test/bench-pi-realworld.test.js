@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 
-const { seedMemory, indexWorktree } = require('../bench/realworld/bench-pi-realworld.js');
+const { seedMemory, indexWorktree, prepareMemoryOnHome } = require('../bench/realworld/bench-pi-realworld.js');
 
 function makeHome() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-home-'));
@@ -76,8 +76,20 @@ describe('realworld bench memory-on isolation', () => {
     const row = db.prepare('SELECT name, path, file_count, symbol_count FROM code_repos').get();
     db.close();
     expect(row.name).toBe('PiMemoryExtension');
-    expect(path.resolve(row.path)).toBe(path.resolve(repo));
+    expect(path.resolve(row.path)).toBe(path.resolve(fs.realpathSync(repo)));
     expect(row.file_count).toBe(1);
     expect(row.symbol_count).toBeGreaterThan(0);
+  });
+
+  it('reuses the ambient package install instead of cloning it per home', () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-out-')),
+      home = prepareMemoryOnHome(outDir, 'task-a'),
+      gitLink = path.join(home, '.pi', 'agent', 'git'),
+      ambientGit = path.join(os.homedir(), '.pi', 'agent', 'git');
+    expect(fs.existsSync(path.join(home, '.pi', 'memory', 'config.jsonc'))).toBe(true);
+    if (fs.existsSync(ambientGit)) {
+      expect(fs.lstatSync(gitLink).isSymbolicLink()).toBe(true);
+      expect(fs.realpathSync(gitLink)).toBe(fs.realpathSync(ambientGit));
+    }
   });
 });
