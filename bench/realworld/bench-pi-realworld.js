@@ -366,7 +366,7 @@ function parseArgs(argv) {
     } else if (arg === '--category') {
       args.category = argv[++i];
     } else if (arg === '--out-dir') {
-      args.outDir = argv[++i];
+      args.outDir = path.resolve(argv[++i]);
     } else if (arg === '--timeout-ms') {
       args.timeoutMs = parseInt(argv[++i], 10);
     } else if (arg === '--no-cleanup') {
