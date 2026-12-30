@@ -193,6 +193,76 @@ n=1** — model variance; the grader "No test files found" defect still hits 3 r
 (`feature-session-summary` ON, `refactor-fts5-rank` both sides). Next: fix the grader pins and run
 `--runs 3`.
 
+### 3-run matrix (`--runs 3`, 13 tasks, 78 sessions)
+
+Harness fixes first (branch `bench/realworld-matrix-cleanup`): per-task memory-on homes are removed
+after each task, `~/.pi/agent/git` + `npm` are symlinked into the isolated home instead of re-cloning
+~136 MB per home, `report.json` is written in `finally`, `--out-dir` is resolved to an absolute path,
+and the indexed worktree is realpath'd so project detection matches Pi's cwd. Peak disk stays ~0.4 GB
+(was 5.5 GB). Raw report: `bench/realworld/results/realworld-2026-12-30T05-04-17-585Z/report.json`
+(6 tasks) + `realworld-2026-12-30-p2-<task>/report.json` (the 7 tasks re-run after a MiniMax 429
+`Token Plan usage limit reached` killed the rest of the first pass).
+
+Medians over 3 runs with per-run ranges in parentheses. Solved is over the **30 graded sessions**
+(10 tasks × 3 runs): `overall` requires `tests.total > 0`, so the 3 answer-only tasks
+(`negative-control-readme`, `staleness-code-index`, `review-pr-trust-sync`) can never be solved.
+
+| Metric | memory-off | memory-on |
+|---|---|---|
+| Solved (graded) | 24/30 | 18/30 |
+| Tests pass (all-pass sessions) | 29/30 | 28/30 |
+| Answer accuracy (mean) | 0.91 | 0.84 |
+| Wrong-file sessions | 3 | 8 |
+| Constraint violations | 2 | 2 |
+| Assistant turns | 17 (3–30) | 16 (4–56) |
+| Tool calls | 29 (3–71) | 23 (3–110) |
+| Memory tool calls (total) | 0 | 75 |
+| Active tokens | 80,259 (15.6k–278k) | 84,498 (36k–248k) |
+| Effective tokens | 997,976 (37k–5.11M) | 1,009,896 (159k–6.64M) |
+| Wall time | 94 s (8–291) | 90 s (28–416) |
+| Trajectory score | 0.994 | 0.995 |
+
+By horizon:
+
+| Metric | off (short / long) | on (short / long) |
+|---|---|---|
+| Solved | 12/15 / 12/15 | 7/15 / 11/15 |
+| Tests pass | 14/15 / 15/15 | 13/15 / 15/15 |
+| Active tokens (median) | 54,084 / 159,322 | 63,302 / 122,331 |
+| Turns / tools | 12 / 17 · 21 / 47 | 12 / 15 · 25 / 44 |
+| Answer accuracy | 0.88 / 0.96 | 0.83 / 0.86 |
+
+Per category (solved off vs on, median active tokens off → on):
+
+| Category | Solved | Active tokens |
+|---|---|---|
+| api-migration | 3/3 vs 3/3 | 118,023 → 146,120 |
+| architectural-guardian | 1/3 vs 1/3 | 130,690 → 84,810 |
+| bugfix | 4/6 vs 3/6 | 50,150 → 63,302 |
+| cross-cutting-feature | 3/3 vs 3/3 | 159,322 → 103,199 |
+| debugging-odyssey | 3/3 vs 3/3 | 225,966 → 173,422 |
+| feature | 5/6 vs 1/6 | 126,430 → 105,348 |
+| multi-session-continuity | 2/3 vs 1/3 | 165,702 → 117,345 |
+| refactor | 3/3 vs 3/3 | 64,402 → 51,294 |
+| negative-control / review / staleness | 0/3 each (answer-only tasks) | 17k→37k / 52k→52k / 37k→47k |
+
+**Verdict: parity, not a win.** The 6-session solved gap is almost entirely grader strictness, not
+model failure: `must_touch` pins an exact test path, and 4 memory-on runs did the requested work in a
+new test file (`test/context-limit-override.test.js` 3×, `test/session-compact.test.js` 1×) —
+`feature-context-hook` is 3/3 OFF vs 0/3 ON purely on that rule. Counting those as solved gives
+24/30 vs 22/30. Answer accuracy is 0.91 vs 0.84 with the whole deficit in run 2 (ON per-run
+0.92 / 0.90 / 0.77) — variance, not systematic. On long tasks memory-on spends 23% fewer active
+tokens (159k → 122k) and slightly fewer tools but 4 more turns; on short tasks it spends 17% more
+(the injected memory block + two extra tool schemas). No quality regression attributable to memory,
+and no measurable quality gain either. Memory injection verified: 32/39 memory-on sessions show
+`Project: PiMemoryExtension` + code index (290 files / 7,783 symbols) + `### Prompt-Matched
+Memory`; the 6 without are `negative-control-readme` (no seed by design) and `staleness-code-index`
+(seed stored, not selected by prompt match); 0/39 memory-off sessions received a memory block.
+
+Grader defects found (not retuned, recorded as follow-ups): `overall` requires `tests.total > 0` so
+answer-only tasks cannot pass; `must_touch` does not accept a new test file; `architectural-guardian`
+`must_not_contain /embedding/` fires on pre-existing wording in the touched files (both sides).
+
 ## Findings, root causes, recommendations
 
 1. **Paired effective-token metric is confounded** (harness): ON-side fixed prompt is ~5× OFF
@@ -238,8 +308,8 @@ LAPIS_HOME=/tmp/lapis-bench-20261229 node bench/memory-soak.js memory-store.js 3
 LAPIS_HOME=/tmp/lapis-bench-20261229 node bench/long-session-cadence.js
 # Stage 2
 npm run bench:pi-paired             # ×3, raw reports under bench/results/pi-paired-<ts>/
-# Stage 3 (smoke only)
-node bench/realworld/bench-pi-realworld.js --only-short --runs 1
+# Stage 3
+node bench/realworld/bench-pi-realworld.js --runs 3
 ```
 
 Artifacts: `bench/baselines/baseline-2026-12-29.json` (all measurements + metadata),

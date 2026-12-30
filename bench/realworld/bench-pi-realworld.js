@@ -271,31 +271,38 @@ async function main() {
       await runWarmup(args.warmup, repoRoot, outDir, warmupHome);
     }
 
-    for (const task of tasks) {
-      for (let runIndex = 0; runIndex < args.runs; runIndex++) {
-        // Create or reuse memory-on HOME
-        let memoryOnHome;
-        if (args.accumulate) {
-          memoryOnHome = accumulateMemoryOnHome;
-        } else if (runIndex === 0) {
-          memoryOnHome = prepareMemoryOnHome(outDir, task.id);
-        } else {
-          memoryOnHome = prepareMemoryOnHome(outDir, `${task.id}-run${runIndex}`);
+    try {
+      for (const task of tasks) {
+        for (let runIndex = 0; runIndex < args.runs; runIndex++) {
+          // Create or reuse memory-on HOME
+          let memoryOnHome;
+          if (args.accumulate) {
+            memoryOnHome = accumulateMemoryOnHome;
+          } else if (runIndex === 0) {
+            memoryOnHome = prepareMemoryOnHome(outDir, task.id);
+          } else {
+            memoryOnHome = prepareMemoryOnHome(outDir, `${task.id}-run${runIndex}`);
+          }
+
+          try {
+            // Memory-off first, then memory-on
+            // eslint-disable-next-line no-await-in-loop
+            const off = await runTaskSide(task, 'memory-off', runIndex, args, repoRoot, noMemoryHome, memoryOnHome),
+              // eslint-disable-next-line no-await-in-loop
+              on = await runTaskSide(task, 'memory-on', runIndex, args, repoRoot, noMemoryHome, memoryOnHome);
+
+            allResults.push({ task_id: task.id, category: task.category, ...off });
+            allResults.push({ task_id: task.id, category: task.category, ...on });
+          } finally {
+            // One home is ~19 MB of code index; keeping 34 of them filled the disk.
+            if (!args.accumulate && !args.noCleanup) {
+              fs.rmSync(memoryOnHome, { recursive: true, force: true });
+            }
+          }
         }
-
-        // Memory-off first, then memory-on
-        // eslint-disable-next-line no-await-in-loop
-        const off = await runTaskSide(task, 'memory-off', runIndex, args, repoRoot, noMemoryHome, memoryOnHome),
-          // eslint-disable-next-line no-await-in-loop
-          on = await runTaskSide(task, 'memory-on', runIndex, args, repoRoot, noMemoryHome, memoryOnHome);
-
-        allResults.push({ task_id: task.id, category: task.category, ...off });
-        allResults.push({ task_id: task.id, category: task.category, ...on });
       }
-    }
-
-    // Save full results
-    {
+    } finally {
+      // Written on error too so a crashed matrix keeps the completed sessions.
       const report = {
           generated_at: new Date().toISOString(),
           host: os.hostname(),
@@ -306,8 +313,9 @@ async function main() {
         reportPath = path.join(outDir, 'report.json');
       fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
 
-      // Print report
-      printReport(allResults);
+      if (allResults.length === tasks.length * args.runs * 2) {
+        printReport(allResults);
+      }
       benchLog(`Report saved to: ${reportPath}`);
     }
   }
@@ -358,7 +366,7 @@ function parseArgs(argv) {
     } else if (arg === '--category') {
       args.category = argv[++i];
     } else if (arg === '--out-dir') {
-      args.outDir = argv[++i];
+      args.outDir = path.resolve(argv[++i]);
     } else if (arg === '--timeout-ms') {
       args.timeoutMs = parseInt(argv[++i], 10);
     } else if (arg === '--no-cleanup') {
@@ -488,9 +496,12 @@ function indexWorktree(memoryOnHome, worktreePath, repoName) {
   const lapisRoot = findLapisRoot(),
     msPath = path.join(lapisRoot, 'memory-store.js'),
     env = { ...isolatedEnv(memoryOnHome), LAPIS_ASYNC_INDEX_THRESHOLD: '999999' },
+    // Realpath: Pi reports cwd with symlinks resolved (macOS /tmp → /private/tmp),
+    // and project detection matches the stored index path against it.
+    indexPath = fs.realpathSync(worktreePath),
     // No --mode full: that forces the async job path. The threshold override
     // keeps the (small) worktree index synchronous so it is ready before Pi runs.
-    out = execFileSync(process.execPath, [msPath, 'index-repo', '--path', worktreePath, '--name', repoName], {
+    out = execFileSync(process.execPath, [msPath, 'index-repo', '--path', indexPath, '--name', repoName], {
       cwd: lapisRoot,
       encoding: 'utf-8',
       timeout: 300_000,
@@ -533,6 +544,16 @@ function prepareMemoryOnHome(outDir, taskId) {
     targetMemoryDir = path.join(homeDir, '.pi', 'memory');
   fs.mkdirSync(targetAgentDir, { recursive: true });
   fs.mkdirSync(targetMemoryDir, { recursive: true });
+
+  // Pi re-clones every package from settings.json into a fresh HOME (~136 MB per
+  // home). Symlink the ambient installs instead; runs are sequential.
+  for (const dir of ['git', 'npm']) {
+    const source = path.join(sourceAgentDir, dir),
+      target = path.join(targetAgentDir, dir);
+    if (fs.existsSync(source) && !fs.existsSync(target)) {
+      fs.symlinkSync(source, target, 'dir');
+    }
+  }
 
   for (const file of PI_CONFIG_FILES) {
     const source = path.join(sourceAgentDir, file);

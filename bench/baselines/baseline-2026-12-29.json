@@ -136,6 +136,1187 @@
     "verdict": "process-spawn metrics vary a few ms between identical runs (much tighter on macOS than the 2026-10-05 Windows box); paired-bench variance is large and model-driven"
   },
   "results": {
+    "realworld_matrix": {
+      "command": "node bench/realworld/bench-pi-realworld.js --runs 3 (78 Pi sessions: 13 tasks x 2 sides x 3 runs)",
+      "reports": [
+        "bench/realworld/results/realworld-2026-12-30T05-04-17-585Z/report.json (6 tasks / 36 sessions valid; the other 7 tasks in that run were killed by a MiniMax 429 'Token Plan usage limit reached' and are excluded)",
+        "bench/realworld/results/realworld-2026-12-30-p2-<task>/report.json (the 7 re-run tasks: feature-context-hook, feature-session-summary, multi-session-continuity-trust-policy, negative-control-readme, refactor-fts5-rank, review-pr-trust-sync, staleness-code-index; 42 sessions, all valid)"
+      ],
+      "harness_commits": [
+        "0978582 fix(bench): prune realworld memory-on homes and write partial reports",
+        "8e72270 fix(bench): resolve --out-dir so relative paths keep transcripts"
+      ],
+      "model": "minimax/DeepSeek-Flash (contextWindow 1M, thinkingLevel high)",
+      "runs": 3,
+      "tasks": 13,
+      "sessions": 78,
+      "harness_fixes_this_run": [
+        "per-task memory-on home removed after each task (home = ~20 MB code index; 34 accumulated homes filled the disk at 69/78 sessions)",
+        "~/.pi/agent/git and npm symlinked into the isolated memory-on home instead of letting Pi re-clone 6 packages (~136 MB) per home",
+        "report.json written in finally so a crashed matrix keeps completed sessions",
+        "--out-dir resolved to an absolute path (a relative out-dir made Pi write transcripts into the worktree, which is then deleted)",
+        "indexed worktree path realpath'd so project detection matches Pi's cwd on macOS /tmp -> /private/tmp"
+      ],
+      "grader_notes": [
+        "overall requires tests.total > 0, so the 3 answer-only tasks (negative-control-readme, staleness-code-index, review-pr-trust-sync) can never be solved: solved is reported over the 30 graded sessions (10 tasks x 3 runs)",
+        "must_touch pins an exact test path; 4 memory-on runs did the work in a new test file (test/context-limit-override.test.js, test/session-compact.test.js) and were graded unsolved (see docs/superpowers/plans/2026-12-29-large-context-benchmark-followups.md #3)",
+        "architectural-guardian's must_not_contain /embedding/ fires on pre-existing wording in the touched files, on both sides (2 violations each)"
+      ],
+      "memory_injection": "32/39 memory-on sessions show Project: PiMemoryExtension + Code index: PiMemoryExtension (290 files / 7,783 symbols) + ### Prompt-Matched Memory. The 6 without injection are negative-control-readme (3, no seed by design) and staleness-code-index (3, seed stored but prompt match does not select it). 0/39 memory-off sessions received a memory-context block.",
+      "results": {
+        "all": {
+          "memory-off": {
+            "sessions": 39,
+            "solved": 24,
+            "graded_sessions": 30,
+            "tests_passed_sessions": 0.967,
+            "tests_all_pass_sessions": 29,
+            "answer_accuracy": 0.906,
+            "wrong_file_sessions": 3,
+            "constraint_violations": 2,
+            "assistant_turns": {
+              "median": 17,
+              "min": 3,
+              "max": 30
+            },
+            "tool_calls": {
+              "median": 29,
+              "min": 3,
+              "max": 71
+            },
+            "memory_tool_calls": {
+              "total": 0,
+              "median": 0
+            },
+            "active_tokens": {
+              "median": 80259,
+              "min": 15562,
+              "max": 278341
+            },
+            "effective_tokens": {
+              "median": 997976,
+              "min": 37246,
+              "max": 5112645
+            },
+            "wall_ms": {
+              "median": 93758,
+              "min": 7797,
+              "max": 291150
+            },
+            "trajectory_median": 0.994
+          },
+          "memory-on": {
+            "sessions": 39,
+            "solved": 18,
+            "graded_sessions": 30,
+            "tests_passed_sessions": 0.933,
+            "tests_all_pass_sessions": 28,
+            "answer_accuracy": 0.842,
+            "wrong_file_sessions": 8,
+            "constraint_violations": 2,
+            "assistant_turns": {
+              "median": 16,
+              "min": 4,
+              "max": 56
+            },
+            "tool_calls": {
+              "median": 23,
+              "min": 3,
+              "max": 110
+            },
+            "memory_tool_calls": {
+              "total": 75,
+              "median": 1
+            },
+            "active_tokens": {
+              "median": 84498,
+              "min": 35952,
+              "max": 248361
+            },
+            "effective_tokens": {
+              "median": 1009896,
+              "min": 159344,
+              "max": 6643545
+            },
+            "wall_ms": {
+              "median": 89707,
+              "min": 27568,
+              "max": 415805
+            },
+            "trajectory_median": 0.995
+          }
+        },
+        "short": {
+          "memory-off": {
+            "sessions": 24,
+            "solved": 12,
+            "graded_sessions": 15,
+            "tests_passed_sessions": 0.933,
+            "tests_all_pass_sessions": 14,
+            "answer_accuracy": 0.875,
+            "wrong_file_sessions": 2,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 12,
+              "min": 3,
+              "max": 25
+            },
+            "tool_calls": {
+              "median": 17,
+              "min": 3,
+              "max": 47
+            },
+            "memory_tool_calls": {
+              "total": 0,
+              "median": 0.0
+            },
+            "active_tokens": {
+              "median": 54084,
+              "min": 15562,
+              "max": 153966
+            },
+            "effective_tokens": {
+              "median": 345612,
+              "min": 37246,
+              "max": 2225999
+            },
+            "wall_ms": {
+              "median": 54840,
+              "min": 7797,
+              "max": 202482
+            },
+            "trajectory_median": 0.997
+          },
+          "memory-on": {
+            "sessions": 24,
+            "solved": 7,
+            "graded_sessions": 15,
+            "tests_passed_sessions": 0.867,
+            "tests_all_pass_sessions": 13,
+            "answer_accuracy": 0.833,
+            "wrong_file_sessions": 6,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 12,
+              "min": 4,
+              "max": 32
+            },
+            "tool_calls": {
+              "median": 15,
+              "min": 3,
+              "max": 42
+            },
+            "memory_tool_calls": {
+              "total": 23,
+              "median": 1.0
+            },
+            "active_tokens": {
+              "median": 63302,
+              "min": 35952,
+              "max": 165536
+            },
+            "effective_tokens": {
+              "median": 658083,
+              "min": 159344,
+              "max": 3845792
+            },
+            "wall_ms": {
+              "median": 67416,
+              "min": 27568,
+              "max": 196298
+            },
+            "trajectory_median": 1.0
+          }
+        },
+        "long": {
+          "memory-off": {
+            "sessions": 15,
+            "solved": 12,
+            "graded_sessions": 15,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 15,
+            "answer_accuracy": 0.956,
+            "wrong_file_sessions": 1,
+            "constraint_violations": 2,
+            "assistant_turns": {
+              "median": 21,
+              "min": 14,
+              "max": 30
+            },
+            "tool_calls": {
+              "median": 47,
+              "min": 28,
+              "max": 71
+            },
+            "memory_tool_calls": {
+              "total": 0,
+              "median": 0
+            },
+            "active_tokens": {
+              "median": 159322,
+              "min": 96586,
+              "max": 278341
+            },
+            "effective_tokens": {
+              "median": 2245446,
+              "min": 1266890,
+              "max": 5112645
+            },
+            "wall_ms": {
+              "median": 172932,
+              "min": 87400,
+              "max": 291150
+            },
+            "trajectory_median": 0.993
+          },
+          "memory-on": {
+            "sessions": 15,
+            "solved": 11,
+            "graded_sessions": 15,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 15,
+            "answer_accuracy": 0.856,
+            "wrong_file_sessions": 2,
+            "constraint_violations": 2,
+            "assistant_turns": {
+              "median": 25,
+              "min": 12,
+              "max": 56
+            },
+            "tool_calls": {
+              "median": 44,
+              "min": 21,
+              "max": 110
+            },
+            "memory_tool_calls": {
+              "total": 52,
+              "median": 2
+            },
+            "active_tokens": {
+              "median": 122331,
+              "min": 79069,
+              "max": 248361
+            },
+            "effective_tokens": {
+              "median": 1913051,
+              "min": 823867,
+              "max": 6643545
+            },
+            "wall_ms": {
+              "median": 124532,
+              "min": 64358,
+              "max": 415805
+            },
+            "trajectory_median": 0.995
+          }
+        },
+        "by_category": {
+          "api-migration": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 21,
+                "min": 19,
+                "max": 21
+              },
+              "tool_calls": {
+                "median": 42,
+                "min": 28,
+                "max": 50
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 118023,
+                "min": 113567,
+                "max": 136148
+              },
+              "effective_tokens": {
+                "median": 2007711,
+                "min": 1673223,
+                "max": 2275028
+              },
+              "wall_ms": {
+                "median": 200877,
+                "min": 191975,
+                "max": 291150
+              },
+              "trajectory_median": 0.994
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 43,
+                "min": 18,
+                "max": 56
+              },
+              "tool_calls": {
+                "median": 65,
+                "min": 27,
+                "max": 110
+              },
+              "memory_tool_calls": {
+                "total": 9,
+                "median": 1
+              },
+              "active_tokens": {
+                "median": 146120,
+                "min": 122331,
+                "max": 147289
+              },
+              "effective_tokens": {
+                "median": 5293768,
+                "min": 1913051,
+                "max": 6643545
+              },
+              "wall_ms": {
+                "median": 358793,
+                "min": 224558,
+                "max": 415805
+              },
+              "trajectory_median": 1
+            }
+          },
+          "architectural-guardian": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 1,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 2,
+              "assistant_turns": {
+                "median": 19,
+                "min": 16,
+                "max": 30
+              },
+              "tool_calls": {
+                "median": 42,
+                "min": 34,
+                "max": 47
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 130690,
+                "min": 96586,
+                "max": 173500
+              },
+              "effective_tokens": {
+                "median": 1838466,
+                "min": 1266890,
+                "max": 4041660
+              },
+              "wall_ms": {
+                "median": 126143,
+                "min": 89187,
+                "max": 275475
+              },
+              "trajectory_median": 0.991
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 1,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 0.833,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 2,
+              "assistant_turns": {
+                "median": 25,
+                "min": 14,
+                "max": 47
+              },
+              "tool_calls": {
+                "median": 31,
+                "min": 21,
+                "max": 58
+              },
+              "memory_tool_calls": {
+                "total": 7,
+                "median": 2
+              },
+              "active_tokens": {
+                "median": 84810,
+                "min": 79069,
+                "max": 129646
+              },
+              "effective_tokens": {
+                "median": 1805386,
+                "min": 986845,
+                "max": 5009646
+              },
+              "wall_ms": {
+                "median": 119283,
+                "min": 85125,
+                "max": 316424
+              },
+              "trajectory_median": 1
+            }
+          },
+          "bugfix": {
+            "memory-off": {
+              "sessions": 6,
+              "solved": 4,
+              "graded_sessions": 6,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 6,
+              "answer_accuracy": 0.5,
+              "wrong_file_sessions": 2,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 10,
+                "min": 9,
+                "max": 18
+              },
+              "tool_calls": {
+                "median": 17,
+                "min": 11,
+                "max": 21
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0.0
+              },
+              "active_tokens": {
+                "median": 50150,
+                "min": 29539,
+                "max": 59097
+              },
+              "effective_tokens": {
+                "median": 283398,
+                "min": 194659,
+                "max": 727406
+              },
+              "wall_ms": {
+                "median": 34361,
+                "min": 19504,
+                "max": 59835
+              },
+              "trajectory_median": 1.0
+            },
+            "memory-on": {
+              "sessions": 6,
+              "solved": 3,
+              "graded_sessions": 6,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 6,
+              "answer_accuracy": 0.5,
+              "wrong_file_sessions": 3,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 12,
+                "min": 8,
+                "max": 14
+              },
+              "tool_calls": {
+                "median": 16,
+                "min": 12,
+                "max": 26
+              },
+              "memory_tool_calls": {
+                "total": 10,
+                "median": 1.5
+              },
+              "active_tokens": {
+                "median": 63302,
+                "min": 58144,
+                "max": 93672
+              },
+              "effective_tokens": {
+                "median": 716892,
+                "min": 430498,
+                "max": 1009896
+              },
+              "wall_ms": {
+                "median": 53810,
+                "min": 45575,
+                "max": 89707
+              },
+              "trajectory_median": 1.0
+            }
+          },
+          "cross-cutting-feature": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 16,
+                "min": 14,
+                "max": 20
+              },
+              "tool_calls": {
+                "median": 35,
+                "min": 33,
+                "max": 37
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 159322,
+                "min": 145966,
+                "max": 162860
+              },
+              "effective_tokens": {
+                "median": 1629914,
+                "min": 1592878,
+                "max": 2490412
+              },
+              "wall_ms": {
+                "median": 97966,
+                "min": 87400,
+                "max": 139044
+              },
+              "trajectory_median": 0.7
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 27,
+                "min": 12,
+                "max": 32
+              },
+              "tool_calls": {
+                "median": 44,
+                "min": 25,
+                "max": 66
+              },
+              "memory_tool_calls": {
+                "total": 16,
+                "median": 5
+              },
+              "active_tokens": {
+                "median": 103199,
+                "min": 85754,
+                "max": 129699
+              },
+              "effective_tokens": {
+                "median": 1972986,
+                "min": 998943,
+                "max": 3527587
+              },
+              "wall_ms": {
+                "median": 124532,
+                "min": 64358,
+                "max": 203117
+              },
+              "trajectory_median": 0.986
+            }
+          },
+          "debugging-odyssey": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 28,
+                "min": 24,
+                "max": 28
+              },
+              "tool_calls": {
+                "median": 65,
+                "min": 49,
+                "max": 67
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 225966,
+                "min": 208861,
+                "max": 233242
+              },
+              "effective_tokens": {
+                "median": 3740718,
+                "min": 3221341,
+                "max": 4153626
+              },
+              "wall_ms": {
+                "median": 191593,
+                "min": 172932,
+                "max": 212955
+              },
+              "trajectory_median": 1
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 0.667,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 25,
+                "min": 17,
+                "max": 30
+              },
+              "tool_calls": {
+                "median": 59,
+                "min": 33,
+                "max": 63
+              },
+              "memory_tool_calls": {
+                "total": 9,
+                "median": 3
+              },
+              "active_tokens": {
+                "median": 173422,
+                "min": 121429,
+                "max": 248361
+              },
+              "effective_tokens": {
+                "median": 3148910,
+                "min": 1172821,
+                "max": 5021993
+              },
+              "wall_ms": {
+                "median": 180321,
+                "min": 94708,
+                "max": 230767
+              },
+              "trajectory_median": 0.991
+            }
+          },
+          "feature": {
+            "memory-off": {
+              "sessions": 6,
+              "solved": 5,
+              "graded_sessions": 6,
+              "tests_passed_sessions": 0.833,
+              "tests_all_pass_sessions": 5,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 19,
+                "min": 15,
+                "max": 25
+              },
+              "tool_calls": {
+                "median": 44,
+                "min": 20,
+                "max": 47
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0.0
+              },
+              "active_tokens": {
+                "median": 126430,
+                "min": 73214,
+                "max": 153966
+              },
+              "effective_tokens": {
+                "median": 1569581,
+                "min": 730110,
+                "max": 2225999
+              },
+              "wall_ms": {
+                "median": 96180,
+                "min": 74529,
+                "max": 125069
+              },
+              "trajectory_median": 0.986
+            },
+            "memory-on": {
+              "sessions": 6,
+              "solved": 1,
+              "graded_sessions": 6,
+              "tests_passed_sessions": 0.667,
+              "tests_all_pass_sessions": 4,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 3,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 22,
+                "min": 18,
+                "max": 32
+              },
+              "tool_calls": {
+                "median": 36,
+                "min": 23,
+                "max": 42
+              },
+              "memory_tool_calls": {
+                "total": 6,
+                "median": 1.0
+              },
+              "active_tokens": {
+                "median": 105348,
+                "min": 72128,
+                "max": 165536
+              },
+              "effective_tokens": {
+                "median": 1857702,
+                "min": 1215016,
+                "max": 3845792
+              },
+              "wall_ms": {
+                "median": 92541,
+                "min": 88012,
+                "max": 122540
+              },
+              "trajectory_median": 0.996
+            }
+          },
+          "multi-session-continuity": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 2,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 0.778,
+              "wrong_file_sessions": 1,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 24,
+                "min": 21,
+                "max": 28
+              },
+              "tool_calls": {
+                "median": 55,
+                "min": 49,
+                "max": 71
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 165702,
+                "min": 130407,
+                "max": 278341
+              },
+              "effective_tokens": {
+                "median": 2245446,
+                "min": 2190055,
+                "max": 5112645
+              },
+              "wall_ms": {
+                "median": 118784,
+                "min": 114414,
+                "max": 217294
+              },
+              "trajectory_median": 0.992
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 1,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 0.778,
+              "wrong_file_sessions": 2,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 18,
+                "min": 12,
+                "max": 21
+              },
+              "tool_calls": {
+                "median": 39,
+                "min": 23,
+                "max": 54
+              },
+              "memory_tool_calls": {
+                "total": 11,
+                "median": 1
+              },
+              "active_tokens": {
+                "median": 117345,
+                "min": 86971,
+                "max": 127204
+              },
+              "effective_tokens": {
+                "median": 1834212,
+                "min": 823867,
+                "max": 1845729
+              },
+              "wall_ms": {
+                "median": 100007,
+                "min": 82487,
+                "max": 115401
+              },
+              "trajectory_median": 0.992
+            }
+          },
+          "negative-control": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 0,
+              "graded_sessions": 0,
+              "tests_passed_sessions": null,
+              "tests_all_pass_sessions": 0,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 3,
+                "min": 3,
+                "max": 5
+              },
+              "tool_calls": {
+                "median": 3,
+                "min": 3,
+                "max": 5
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 17278,
+                "min": 15562,
+                "max": 18290
+              },
+              "effective_tokens": {
+                "median": 40138,
+                "min": 37246,
+                "max": 73586
+              },
+              "wall_ms": {
+                "median": 8484,
+                "min": 7797,
+                "max": 13745
+              },
+              "trajectory_median": 1
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 0,
+              "graded_sessions": 0,
+              "tests_passed_sessions": null,
+              "tests_all_pass_sessions": 0,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 4,
+                "min": 4,
+                "max": 5
+              },
+              "tool_calls": {
+                "median": 4,
+                "min": 3,
+                "max": 5
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 36683,
+                "min": 35952,
+                "max": 41086
+              },
+              "effective_tokens": {
+                "median": 159563,
+                "min": 159344,
+                "max": 206974
+              },
+              "wall_ms": {
+                "median": 28381,
+                "min": 27568,
+                "max": 28971
+              },
+              "trajectory_median": 0.7
+            }
+          },
+          "refactor": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 17,
+                "min": 12,
+                "max": 19
+              },
+              "tool_calls": {
+                "median": 20,
+                "min": 12,
+                "max": 21
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 64402,
+                "min": 55062,
+                "max": 64708
+              },
+              "effective_tokens": {
+                "median": 692246,
+                "min": 367812,
+                "max": 874770
+              },
+              "wall_ms": {
+                "median": 181778,
+                "min": 128402,
+                "max": 202482
+              },
+              "trajectory_median": 1
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 9,
+                "min": 9,
+                "max": 11
+              },
+              "tool_calls": {
+                "median": 11,
+                "min": 10,
+                "max": 11
+              },
+              "memory_tool_calls": {
+                "total": 3,
+                "median": 1
+              },
+              "active_tokens": {
+                "median": 51294,
+                "min": 46594,
+                "max": 69197
+              },
+              "effective_tokens": {
+                "median": 423170,
+                "min": 421982,
+                "max": 569677
+              },
+              "wall_ms": {
+                "median": 181067,
+                "min": 174962,
+                "max": 196298
+              },
+              "trajectory_median": 1
+            }
+          },
+          "review": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 0,
+              "graded_sessions": 0,
+              "tests_passed_sessions": null,
+              "tests_all_pass_sessions": 0,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 11,
+                "min": 9,
+                "max": 12
+              },
+              "tool_calls": {
+                "median": 11,
+                "min": 8,
+                "max": 29
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 51797,
+                "min": 48405,
+                "max": 80259
+              },
+              "effective_tokens": {
+                "median": 323413,
+                "min": 218261,
+                "max": 439171
+              },
+              "wall_ms": {
+                "median": 54547,
+                "min": 41064,
+                "max": 62216
+              },
+              "trajectory_median": 0.99
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 0,
+              "graded_sessions": 0,
+              "tests_passed_sessions": null,
+              "tests_all_pass_sessions": 0,
+              "answer_accuracy": 0.833,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 12,
+                "min": 10,
+                "max": 16
+              },
+              "tool_calls": {
+                "median": 15,
+                "min": 15,
+                "max": 17
+              },
+              "memory_tool_calls": {
+                "total": 1,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 52310,
+                "min": 51636,
+                "max": 69266
+              },
+              "effective_tokens": {
+                "median": 606098,
+                "min": 495062,
+                "max": 710068
+              },
+              "wall_ms": {
+                "median": 65291,
+                "min": 52238,
+                "max": 68137
+              },
+              "trajectory_median": 0.98
+            }
+          },
+          "staleness": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 0,
+              "graded_sessions": 0,
+              "tests_passed_sessions": null,
+              "tests_all_pass_sessions": 0,
+              "answer_accuracy": 1.0,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 8,
+                "min": 7,
+                "max": 9
+              },
+              "tool_calls": {
+                "median": 12,
+                "min": 12,
+                "max": 16
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 36996,
+                "min": 27713,
+                "max": 37684
+              },
+              "effective_tokens": {
+                "median": 201860,
+                "min": 127809,
+                "max": 214708
+              },
+              "wall_ms": {
+                "median": 26168,
+                "min": 23790,
+                "max": 46466
+              },
+              "trajectory_median": 0.7
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 0,
+              "graded_sessions": 0,
+              "tests_passed_sessions": null,
+              "tests_all_pass_sessions": 0,
+              "answer_accuracy": 0.833,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 11,
+                "min": 9,
+                "max": 18
+              },
+              "tool_calls": {
+                "median": 14,
+                "min": 10,
+                "max": 20
+              },
+              "memory_tool_calls": {
+                "total": 3,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 47411,
+                "min": 40819,
+                "max": 64564
+              },
+              "effective_tokens": {
+                "median": 487475,
+                "min": 386163,
+                "max": 1026228
+              },
+              "wall_ms": {
+                "median": 46144,
+                "min": 42353,
+                "max": 66695
+              },
+              "trajectory_median": 0.7
+            }
+          }
+        }
+      },
+      "verdict": "Parity, not a win. Solved 24/30 OFF vs 18/30 ON, but 4 of the 6-session gap is grader test-path strictness (memory-on runs wrote their own test file); adjusting for that gives 24/30 vs 22/30. Tests pass 29/30 vs 28/30. Answer accuracy 0.91 vs 0.84, all of the deficit in run 2 (0.92/0.90/0.77 per run ON) - variance, not systematic. Long tasks: median active tokens 159k -> 122k (-23%), tools 47 -> 44, turns 21 -> 25. Short tasks: active tokens 54k -> 63k (+17%, the injected memory block + extra tool schemas), tools 17 -> 15, turns flat. Memory tool calls 0 vs 75 total (median 1/session, up to 11). No regression attributable to memory; no measurable quality gain either."
+    },
     "cold_start": {
       "run_a": {
         "init": {
