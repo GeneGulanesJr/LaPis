@@ -8,8 +8,8 @@
   },
   "prompt": "Add a new hook 'onCompact' to the session-lifecycle module that gets called when Pi's context is compacted. It should save a lightweight session summary with the topics discussed and the turn count. Add a test for the new hook.",
   "success": {
-    "tests": ["npm test -- test/session-lifecycle.test.js --reporter=verbose 2>&1"],
-    "must_touch": ["extensions/memory-layer/hooks/session-lifecycle.ts"],
+    "tests": ["npm test -- test/*session*.test.js --reporter=verbose 2>&1"],
+    "must_touch": ["extensions/memory-layer/hooks/session-lifecycle.ts", "test/*session*.test.js"],
     "must_not_touch": ["db.js"],
     "expected_facts": [
       {

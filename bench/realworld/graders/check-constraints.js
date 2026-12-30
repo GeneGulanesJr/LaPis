@@ -2,6 +2,7 @@
 'use strict';
 
 const { execSync } = require('child_process');
+const { diffBase } = require('./check-diff');
 
 function checkConstraints(task, worktreePath) {
   const constraints = task.success?.constraints || [];
@@ -11,7 +12,7 @@ function checkConstraints(task, worktreePath) {
 
   let rawDiff;
   try {
-    rawDiff = execSync('git diff', {
+    rawDiff = execSync(`git diff ${diffBase(worktreePath)}`, {
       cwd: worktreePath,
       encoding: 'utf-8',
       timeout: 10_000,
