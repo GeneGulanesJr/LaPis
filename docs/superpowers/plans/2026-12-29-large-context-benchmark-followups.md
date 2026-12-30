@@ -34,11 +34,21 @@ running it, not retuning of the large-context defaults. No default was changed t
   project memory even when the worktree is not indexed under a matching repo name.
 - **Acceptance (done 2026-12-30):** `--runs 3` matrix recorded (78 sessions; `results.realworld_matrix`
   in the baseline, Stage 3 of the report). 32/39 memory-on sessions got the seeded memories + code
-  index; parity verdict, no regression.
+  index. The matrix itself was later marked **invalid as a memory comparison** (arms differed by more
+  than memory; the fixture repo exposed the reference solution) — see `results.realworld_matrix.validity`
+  and the validity re-run in `results.realworld_matrix_validity`.
 - **Files:** `bench/realworld/bench-pi-realworld.js`, `test/bench-pi-realworld.test.js`,
   `src/hooks-engine/project.js` (product follow-up).
 
-## 3. Realworld grader accepts a new test file, and answer-only tasks can pass
+## 3. Realworld grader accepts a new test file, and answer-only tasks can pass — DONE
+
+- **Status (2026-12-31):** fixed in `b51afd8` (`check-diff` globs + untracked files + baseline diff +
+  surfaced git errors; `overall` grades answer-only tasks on `answer.matched/total`; guardian regex
+  narrowed to imported dependency names; `must_not_touch test/trust-sync.test.js` dropped).
+  `5e22d4a` removed the two upstream causes (task repos are now standalone one-commit repos and the
+  two arms get identical bench-owned homes). Re-ran the 4 affected tasks: 24 sessions, both arms 12/12
+  solved, memory-on 41% fewer active tokens — recorded in `results.realworld_matrix_validity` and
+  Stage 3 of the report.
 
 - **Problem:** (a) `must_touch` pins an exact test path: 4 memory-on runs did the requested work in a
   new file (`test/context-limit-override.test.js`, `test/session-compact.test.js`) and were graded

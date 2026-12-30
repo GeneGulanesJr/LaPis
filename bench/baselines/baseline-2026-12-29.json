@@ -137,6 +137,21 @@
   },
   "results": {
     "realworld_matrix": {
+      "validity": {
+        "status": "invalid_as_memory_comparison",
+        "summary": "Harness/throughput data only. The two arms differed by more than memory and the fixture repo exposed the reference solution, so the ON/OFF gap is not attributable to memory. Superseded by results.realworld_matrix_validity.",
+        "reasons": [
+          "arms not memory-only: the memory-on home copied the live ~/.pi/agent/settings.json, so ON loaded 6 packages (LaPis, PiArgus, PiGen, PiSubagent, PiSync, ponytail) plus the user's skills while OFF loaded none. Median system prompt 27,096 chars ON vs 9,220 chars OFF. 13/38 ON sessions ended by listing what they skipped (ponytail) vs 2/39 OFF; 4 failing ON runs said they skipped the pinned test suite.",
+          "fixture repo carried the reference solution: task worktrees were `git worktree add` of this repo at cf6b83b, so the descendant commit b3cb5cf (exactly the contextLimit change + its test) was reachable. 16/39 OFF and 10/38 ON sessions ran git log --all / git show.",
+          "check-diff compared against HEAD while the injected bug patch was uncommitted, so the canonical fix (restoring the pre-patch code) produced an empty diff: bugfix-search-ranking 1/6 solved.",
+          "answer grading is alias matching and one run lost its answer to a MiniMax 429: correct bugfix-createdb-config ON r2 scored 0/1.",
+          "overall required tests.total > 0, so the 3 answer-only tasks (negative-control-readme, staleness-code-index, review-pr-trust-sync) could never be solved.",
+          "architectural-guardian must_not_contain /embedding/ fired on pre-existing wording in the touched files, on both sides.",
+          "must_not_touch test/trust-sync.test.js fired on 2 ON + 1 OFF runs although the task asks for a new trust-sync test."
+        ],
+        "adjusted_verdict": "Counting the 4 runs that did the work in a new test file as solved gives 24/30 OFF vs ~22-23/30 ON: parity, with the residual gap = turn/tool overhead.",
+        "superseded_by": "realworld_matrix_validity"
+      },
       "command": "node bench/realworld/bench-pi-realworld.js --runs 3 (78 Pi sessions: 13 tasks x 2 sides x 3 runs)",
       "reports": [
         "bench/realworld/results/realworld-2026-12-30T05-04-17-585Z/report.json (6 tasks / 36 sessions valid; the other 7 tasks in that run were killed by a MiniMax 429 'Token Plan usage limit reached' and are excluded)",
@@ -1316,6 +1331,543 @@
         }
       },
       "verdict": "Parity, not a win. Solved 24/30 OFF vs 18/30 ON, but 4 of the 6-session gap is grader test-path strictness (memory-on runs wrote their own test file); adjusting for that gives 24/30 vs 22/30. Tests pass 29/30 vs 28/30. Answer accuracy 0.91 vs 0.84, all of the deficit in run 2 (0.92/0.90/0.77 per run ON) - variance, not systematic. Long tasks: median active tokens 159k -> 122k (-23%), tools 47 -> 44, turns 21 -> 25. Short tasks: active tokens 54k -> 63k (+17%, the injected memory block + extra tool schemas), tools 17 -> 15, turns flat. Memory tool calls 0 vs 75 total (median 1/session, up to 11). No regression attributable to memory; no measurable quality gain either."
+    },
+    "realworld_matrix_validity": {
+      "command": "node bench/realworld/bench-pi-realworld.js --runs 3 --only <task> --out-dir bench/realworld/results/realworld-2026-12-31-validity-<task> (4 tasks x 2 sides x 3 runs = 24 sessions)",
+      "reports": [
+        "bench/realworld/results/realworld-2026-12-31-validity-feature-context-hook/report.json (6 sessions)",
+        "bench/realworld/results/realworld-2026-12-31-validity-feature-session-summary/report.json (6 sessions)",
+        "bench/realworld/results/realworld-2026-12-31-validity-bugfix-search-ranking/report.json (6 sessions)",
+        "bench/realworld/results/realworld-2026-12-31-validity-multi-session-continuity-trust-policy/report.json (6 sessions)"
+      ],
+      "harness_commits": [
+        "5e22d4a fix(bench): build single-commit task repos and align memory-on/off homes",
+        "b51afd8 fix(bench): grader accepts new test files and answer-only tasks"
+      ],
+      "model": "minimax/DeepSeek-Flash (contextWindow 1M, thinkingLevel high)",
+      "runs": 3,
+      "tasks": 4,
+      "task_ids": [
+        "bugfix-search-ranking",
+        "feature-context-hook",
+        "feature-session-summary",
+        "multi-session-continuity-trust-policy"
+      ],
+      "sessions": 24,
+      "why_these_tasks": "the 4 tasks whose 3-run matrix grades were distorted by the harness/grader defects (must_touch on a new test file, uncommitted-patch diff baseline, must_not_touch on test/trust-sync.test.js). The other 9 matrix tasks were not re-run and remain invalid.",
+      "what_changed": [
+        "task repos: git archive <checkout> | tar -x into a standalone repo, git init + ONE commit with the injected patch already applied (no upstream history, no patch commit to diff against), baseline sha recorded in .git/bench-baseline for grading",
+        "homes aligned: both arms get bench-owned settings.json identical except packages ([] off, git:github.com/GeneGulanesJr/LaPis on), the same AGENTS.md, an empty skills dir, and the same models.json/auth.json/models-store.json; no live-home packages, no user skills",
+        "check-diff: must_touch/must_not_touch accept globs and alternatives, untracked files count as touched, diff is taken against the task baseline, git errors surface instead of grading as untouched",
+        "overall: answer-only tasks are graded on answer.matched/total",
+        "tasks: feature-context-hook runs test/*context*.test.js and accepts a new test file; feature-session-summary runs test/*session*.test.js and requires a new/modified session test; multi-session-continuity-trust-policy no longer forbids editing test/trust-sync.test.js; architectural-guardian's must_not_contain matches imported dependency names instead of the word 'embedding'"
+      ],
+      "prompt_alignment": "Captured with a local stub provider against both isolated homes: identical section keys; the only differences are the ON arm's memory-layer skill block, the injected '## Memory Context (auto-loaded)' message, and 13 extra memory-* tool schemas (OFF tools: read, bash, edit, write, codemode, tool_search).",
+      "memory_injection": "12/12 memory-on sessions show 'Project: **PiMemoryExtension**' + code index (290 files / 7,783 symbols) + '### Prompt-Matched Memory'; 0/12 memory-off sessions received a memory-context block. Memory tool calls 0 (OFF) vs 23 (ON).",
+      "history_mining": "Every session still runs git log/git show (41 calls per side), but the task repo has exactly one commit and none of the upstream objects, so the only answer it can return is the injected bug itself, already visible in the file.",
+      "results": {
+        "all": {
+          "memory-off": {
+            "sessions": 12,
+            "solved": 12,
+            "graded_sessions": 12,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 12,
+            "answer_accuracy": 0.944,
+            "wrong_file_sessions": 0,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 18,
+              "min": 8,
+              "max": 31
+            },
+            "tool_calls": {
+              "median": 34,
+              "min": 11,
+              "max": 73
+            },
+            "memory_tool_calls": {
+              "total": 0,
+              "median": 0.0
+            },
+            "active_tokens": {
+              "median": 138119,
+              "min": 41603,
+              "max": 254630
+            },
+            "effective_tokens": {
+              "median": 1636017,
+              "min": 306307,
+              "max": 5148838
+            },
+            "wall_ms": {
+              "median": 91228,
+              "min": 24654,
+              "max": 159511
+            },
+            "trajectory_median": 0.99
+          },
+          "memory-on": {
+            "sessions": 12,
+            "solved": 12,
+            "graded_sessions": 12,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 12,
+            "answer_accuracy": 0.917,
+            "wrong_file_sessions": 0,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 16,
+              "min": 12,
+              "max": 30
+            },
+            "tool_calls": {
+              "median": 30,
+              "min": 14,
+              "max": 64
+            },
+            "memory_tool_calls": {
+              "total": 23,
+              "median": 1.0
+            },
+            "active_tokens": {
+              "median": 81268,
+              "min": 28558,
+              "max": 205394
+            },
+            "effective_tokens": {
+              "median": 1074757,
+              "min": 440974,
+              "max": 3934357
+            },
+            "wall_ms": {
+              "median": 94767,
+              "min": 30791,
+              "max": 165134
+            },
+            "trajectory_median": 0.998
+          }
+        },
+        "short": {
+          "memory-off": {
+            "sessions": 9,
+            "solved": 9,
+            "graded_sessions": 9,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 9,
+            "answer_accuracy": 1,
+            "wrong_file_sessions": 0,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 18,
+              "min": 8,
+              "max": 31
+            },
+            "tool_calls": {
+              "median": 34,
+              "min": 11,
+              "max": 73
+            },
+            "memory_tool_calls": {
+              "total": 0,
+              "median": 0
+            },
+            "active_tokens": {
+              "median": 136094,
+              "min": 41603,
+              "max": 254630
+            },
+            "effective_tokens": {
+              "median": 1622724,
+              "min": 306307,
+              "max": 5148838
+            },
+            "wall_ms": {
+              "median": 78892,
+              "min": 24654,
+              "max": 140577
+            },
+            "trajectory_median": 0.992
+          },
+          "memory-on": {
+            "sessions": 9,
+            "solved": 9,
+            "graded_sessions": 9,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 9,
+            "answer_accuracy": 1,
+            "wrong_file_sessions": 0,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 17,
+              "min": 12,
+              "max": 30
+            },
+            "tool_calls": {
+              "median": 29,
+              "min": 14,
+              "max": 64
+            },
+            "memory_tool_calls": {
+              "total": 13,
+              "median": 1
+            },
+            "active_tokens": {
+              "median": 68297,
+              "min": 28558,
+              "max": 205394
+            },
+            "effective_tokens": {
+              "median": 880969,
+              "min": 440974,
+              "max": 3934357
+            },
+            "wall_ms": {
+              "median": 87377,
+              "min": 30791,
+              "max": 165134
+            },
+            "trajectory_median": 1
+          }
+        },
+        "long": {
+          "memory-off": {
+            "sessions": 3,
+            "solved": 3,
+            "graded_sessions": 3,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 3,
+            "answer_accuracy": 0.778,
+            "wrong_file_sessions": 0,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 18,
+              "min": 15,
+              "max": 31
+            },
+            "tool_calls": {
+              "median": 40,
+              "min": 30,
+              "max": 53
+            },
+            "memory_tool_calls": {
+              "total": 0,
+              "median": 0
+            },
+            "active_tokens": {
+              "median": 174578,
+              "min": 130819,
+              "max": 178985
+            },
+            "effective_tokens": {
+              "median": 2125554,
+              "min": 1443075,
+              "max": 4085929
+            },
+            "wall_ms": {
+              "median": 102800,
+              "min": 94377,
+              "max": 159511
+            },
+            "trajectory_median": 0.97
+          },
+          "memory-on": {
+            "sessions": 3,
+            "solved": 3,
+            "graded_sessions": 3,
+            "tests_passed_sessions": 1.0,
+            "tests_all_pass_sessions": 3,
+            "answer_accuracy": 0.667,
+            "wrong_file_sessions": 0,
+            "constraint_violations": 0,
+            "assistant_turns": {
+              "median": 16,
+              "min": 15,
+              "max": 18
+            },
+            "tool_calls": {
+              "median": 35,
+              "min": 30,
+              "max": 46
+            },
+            "memory_tool_calls": {
+              "total": 10,
+              "median": 3
+            },
+            "active_tokens": {
+              "median": 102113,
+              "min": 67690,
+              "max": 106824
+            },
+            "effective_tokens": {
+              "median": 1409761,
+              "min": 966506,
+              "max": 1597384
+            },
+            "wall_ms": {
+              "median": 102157,
+              "min": 82391,
+              "max": 120380
+            },
+            "trajectory_median": 0.991
+          }
+        },
+        "by_category": {
+          "bugfix": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 11,
+                "min": 8,
+                "max": 19
+              },
+              "tool_calls": {
+                "median": 23,
+                "min": 11,
+                "max": 23
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 48335,
+                "min": 41603,
+                "max": 80353
+              },
+              "effective_tokens": {
+                "median": 408527,
+                "min": 306307,
+                "max": 1038817
+              },
+              "wall_ms": {
+                "median": 39464,
+                "min": 24654,
+                "max": 57786
+              },
+              "trajectory_median": 0.7
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 1,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 12,
+                "min": 12,
+                "max": 15
+              },
+              "tool_calls": {
+                "median": 24,
+                "min": 14,
+                "max": 25
+              },
+              "memory_tool_calls": {
+                "total": 3,
+                "median": 1
+              },
+              "active_tokens": {
+                "median": 46214,
+                "min": 28558,
+                "max": 53448
+              },
+              "effective_tokens": {
+                "median": 560262,
+                "min": 440974,
+                "max": 805064
+              },
+              "wall_ms": {
+                "median": 52767,
+                "min": 30791,
+                "max": 61284
+              },
+              "trajectory_median": 1
+            }
+          },
+          "feature": {
+            "memory-off": {
+              "sessions": 6,
+              "solved": 6,
+              "graded_sessions": 6,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 6,
+              "answer_accuracy": 1,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 18,
+                "min": 15,
+                "max": 31
+              },
+              "tool_calls": {
+                "median": 36,
+                "min": 29,
+                "max": 73
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0.0
+              },
+              "active_tokens": {
+                "median": 140762,
+                "min": 113849,
+                "max": 254630
+              },
+              "effective_tokens": {
+                "median": 1664071,
+                "min": 1461049,
+                "max": 5148838
+              },
+              "wall_ms": {
+                "median": 91253,
+                "min": 78339,
+                "max": 140577
+              },
+              "trajectory_median": 0.994
+            },
+            "memory-on": {
+              "sessions": 6,
+              "solved": 6,
+              "graded_sessions": 6,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 6,
+              "answer_accuracy": 1,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 20,
+                "min": 16,
+                "max": 30
+              },
+              "tool_calls": {
+                "median": 44,
+                "min": 22,
+                "max": 64
+              },
+              "memory_tool_calls": {
+                "total": 10,
+                "median": 1.5
+              },
+              "active_tokens": {
+                "median": 106210,
+                "min": 64774,
+                "max": 205394
+              },
+              "effective_tokens": {
+                "median": 1489250,
+                "min": 778246,
+                "max": 3934357
+              },
+              "wall_ms": {
+                "median": 115684,
+                "min": 79395,
+                "max": 165134
+              },
+              "trajectory_median": 0.992
+            }
+          },
+          "multi-session-continuity": {
+            "memory-off": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 0.778,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 18,
+                "min": 15,
+                "max": 31
+              },
+              "tool_calls": {
+                "median": 40,
+                "min": 30,
+                "max": 53
+              },
+              "memory_tool_calls": {
+                "total": 0,
+                "median": 0
+              },
+              "active_tokens": {
+                "median": 174578,
+                "min": 130819,
+                "max": 178985
+              },
+              "effective_tokens": {
+                "median": 2125554,
+                "min": 1443075,
+                "max": 4085929
+              },
+              "wall_ms": {
+                "median": 102800,
+                "min": 94377,
+                "max": 159511
+              },
+              "trajectory_median": 0.97
+            },
+            "memory-on": {
+              "sessions": 3,
+              "solved": 3,
+              "graded_sessions": 3,
+              "tests_passed_sessions": 1.0,
+              "tests_all_pass_sessions": 3,
+              "answer_accuracy": 0.667,
+              "wrong_file_sessions": 0,
+              "constraint_violations": 0,
+              "assistant_turns": {
+                "median": 16,
+                "min": 15,
+                "max": 18
+              },
+              "tool_calls": {
+                "median": 35,
+                "min": 30,
+                "max": 46
+              },
+              "memory_tool_calls": {
+                "total": 10,
+                "median": 3
+              },
+              "active_tokens": {
+                "median": 102113,
+                "min": 67690,
+                "max": 106824
+              },
+              "effective_tokens": {
+                "median": 1409761,
+                "min": 966506,
+                "max": 1597384
+              },
+              "wall_ms": {
+                "median": 102157,
+                "min": 82391,
+                "max": 120380
+              },
+              "trajectory_median": 0.991
+            }
+          }
+        }
+      },
+      "verdict": "All 12 sessions on each side solved (was 8/12 OFF vs 2/12 ON under the defective harness), tests all-pass 12/12, answer accuracy 0.94 OFF vs 0.92 ON, 0 wrong-file sessions and 0 constraint violations on both sides. Active tokens 138,119 OFF vs 81,268 ON (short 136k -> 68k, long 175k -> 102k), tools 34 vs 30, turns 18 vs 16. With the arms actually differing only by memory and the grader measuring the agent's own diff, memory-on is at least at parity and cheaper in active tokens on these 4 tasks; n=4 tasks is too small to claim a quality win (both sides solve everything).",
+      "residual_limitations": [
+        "n=4 tasks, all solved by both arms: the solved metric has no headroom left, only token/turn cost separates the arms",
+        "the fixture repo is this repo at cf6b83b, so its own AGENTS.md is part of the task environment; because the worktrees live under bench/realworld/results/, Pi also picks up this repo's AGENTS.md by walking up from cwd. It is present on BOTH arms, so it does not bias the comparison, but it does mention memory-* tools to the memory-off arm",
+        "bugfix-search-ranking's graded test (test/accuracy.test.js) passes on the injected bug, so that task is graded on must_touch + tests staying green, not on catching the bug",
+        "answer grading is still alias matching"
+      ]
     },
     "cold_start": {
       "run_a": {
