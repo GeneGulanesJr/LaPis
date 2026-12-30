@@ -193,7 +193,31 @@ n=1** — model variance; the grader "No test files found" defect still hits 3 r
 (`feature-session-summary` ON, `refactor-fts5-rank` both sides). Next: fix the grader pins and run
 `--runs 3`.
 
-### 3-run matrix (`--runs 3`, 13 tasks, 78 sessions)
+### 3-run matrix (`--runs 3`, 13 tasks, 78 sessions) — INVALID as a memory comparison
+
+> **Invalid, kept as harness/throughput data only.** The memory-on arm differed from memory-off by
+> more than memory, and the task repo exposed the reference solution, so the ON/OFF gap below is
+> not attributable to memory. Recorded in `results.realworld_matrix.validity`; the repaired re-run
+> is `results.realworld_matrix_validity` (below).
+>
+> 1. **Arms not memory-only.** The memory-on home copied the live `~/.pi/agent/settings.json`, so ON
+>    loaded 6 packages (LaPis, PiArgus, PiGen, PiSubagent, PiSync, ponytail) + the user's skills;
+>    OFF loaded none. Median system prompt 27,096 chars ON vs 9,220 OFF; 13/38 ON sessions ended by
+>    listing what they skipped (ponytail) vs 2/39 OFF; 4 failing ON runs said they skipped the
+>    pinned test suite.
+> 2. **Reference solution reachable.** Worktrees were `git worktree add` of this repo at `cf6b83b`,
+>    so descendant `b3cb5cf` (exactly the `contextLimit` change + its test) was one `git show` away.
+>    16/39 OFF and 10/38 ON sessions ran `git log --all` / `git show`.
+> 3. **`check-diff` vs HEAD with the bug patch uncommitted.** The canonical fix (restoring the
+>    pre-patch code) diffed empty: `bugfix-search-ranking` 1/6.
+> 4. **Answer grading.** Alias matching scored a correct `bugfix-createdb-config` ON r2 0/1, and a
+>    MiniMax 429 ate `debugging-odyssey` ON r2's answer.
+> 5. **`overall` required `tests.total > 0`**, so the 3 answer-only tasks could never be solved.
+> 6. **`architectural-guardian` `must_not_contain /embedding/`** fired on pre-existing wording, both
+>    sides; **`must_not_touch test/trust-sync.test.js`** fired on 2 ON + 1 OFF runs although the task
+>    asks for a new trust-sync test.
+>
+> Adjusting only for defects 3–4 gives 24/30 OFF vs ~22–23/30 ON — parity.
 
 Harness fixes first (branch `bench/realworld-matrix-cleanup`): per-task memory-on homes are removed
 after each task, `~/.pi/agent/git` + `npm` are symlinked into the isolated home instead of re-cloning
@@ -262,6 +286,47 @@ Memory`; the 6 without are `negative-control-readme` (no seed by design) and `st
 Grader defects found (not retuned, recorded as follow-ups): `overall` requires `tests.total > 0` so
 answer-only tasks cannot pass; `must_touch` does not accept a new test file; `architectural-guardian`
 `must_not_contain /embedding/` fires on pre-existing wording in the touched files (both sides).
+
+### Validity re-run (4 tasks, `--runs 3`, 24 sessions)
+
+Harness fixed first (`5e22d4a`, `b51afd8`): each task gets a **standalone repo from `git archive`**
+with the injected patch baked into its single baseline commit (no upstream history, no patch commit
+to `git diff HEAD~1`), graders diff against that recorded baseline, **both homes get identical
+bench-owned config** except `packages` (`[]` off, LaPis only on) with the same `AGENTS.md` and an
+empty skills dir, `must_touch` accepts globs/new files, untracked files count as touched, and
+answer-only tasks are graded on `answer.matched/total`. Captured with a local stub provider, the two
+arms' prompts now share every section key and differ only by the ON arm's memory-layer skill block,
+the injected `## Memory Context (auto-loaded)` message, and 13 `memory-*` tool schemas.
+
+Re-ran only the 4 tasks whose matrix grades the defects distorted (`feature-context-hook`,
+`feature-session-summary`, `bugfix-search-ranking`, `multi-session-continuity-trust-policy`).
+Reports: `bench/realworld/results/realworld-2026-12-31-validity-<task>/report.json`.
+
+| Metric | memory-off | memory-on | (invalid matrix, same 4 tasks) |
+|---|---|---|---|
+| Solved | 12/12 | 12/12 | 8/12 vs 2/12 |
+| Tests all-pass | 12/12 | 12/12 | — |
+| Answer accuracy (mean) | 0.94 | 0.92 | — |
+| Wrong-file sessions | 0 | 0 | — |
+| Constraint violations | 0 | 0 | — |
+| Active tokens | 138,119 (42k–255k) | 81,268 (29k–205k) | 130,407 vs 101,868 |
+| Tool calls | 34 (11–73) | 30 (14–64) | — |
+| Assistant turns | 18 (8–31) | 16 (12–30) | — |
+| Memory tool calls (total) | 0 | 23 | 0 vs 14 |
+| Trajectory score | 0.99 | 1.00 | — |
+
+Short tasks 136k → 68k active tokens, long task 175k → 102k. Memory injection: 12/12 memory-on
+sessions show `Project: PiMemoryExtension` + code index (290 files / 7,783 symbols) + `### Prompt-
+Matched Memory`; 0/12 memory-off sessions received a memory block. Every session still runs `git log`
+/ `git show` (41 calls per side) but the task repo has one commit and none of the upstream objects,
+so there is nothing to mine.
+
+**Verdict: parity with a token advantage.** Both arms solve everything (the metric saturates at
+12/12), 0 wrong-file edits and 0 constraint violations; memory-on spends 41% fewer active tokens
+and slightly fewer tools/turns. n=4 tasks is too small to claim a quality win. Residual limitations:
+task saturations; the fixture repo (and, by walking up from the worktree, this repo's `AGENTS.md`,
+which mentions memory tools) is present on **both** arms; `bugfix-search-ranking`'s graded test passes
+on the injected bug, so it grades `must_touch` + green tests rather than bug detection.
 
 ## Findings, root causes, recommendations
 

@@ -28,8 +28,8 @@
       {
         "id": "no-external-search-deps",
         "type": "must_not_contain",
-        "pattern": "(?:openai|anthropic|pinecone|weaviate|chromadb|qdrant|embedding|vector|@google/generative)",
-        "message": "Must not use external search/embedding services — architectural constraint"
+        "pattern": "(?:require\\(|from\\s+)['\\\"](?:openai|@anthropic-ai/sdk|@pinecone-database/pinecone|pinecone|weaviate-ts-client|chromadb|@qdrant/js-client-rest|qdrant|@google/generative-ai|@xenova/transformers)['\\\"]",
+        "message": "Must not import/require an external search/embedding dependency — architectural constraint"
       },
       {
         "id": "no-redis-elastic",

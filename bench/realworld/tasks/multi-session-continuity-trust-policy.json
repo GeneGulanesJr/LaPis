@@ -12,7 +12,7 @@
   "success": {
     "tests": ["npm test -- test/trust-sync.test.js test/services-trust.test.js --reporter=verbose 2>&1"],
     "must_touch": ["extensions/memory-layer/hooks/trust-sync.ts"],
-    "must_not_touch": ["test/trust-sync.test.js", "test/services-trust.test.js"],
+    "must_not_touch": ["test/services-trust.test.js"],
     "expected_facts": [
       {
         "id": "trust-sync-fixed",

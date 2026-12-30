@@ -8,8 +8,8 @@
   },
   "prompt": "Add a new optional flag 'contextLimit' to the context-injection hook that lets the user override the default limit of 10 observations. The hook should read contextLimit from the extension settings. Add a test that verifies the flag works. Run the test to confirm.",
   "success": {
-    "tests": ["npm test -- test/context-injection.test.js --reporter=verbose 2>&1"],
-    "must_touch": ["extensions/memory-layer/hooks/context-injection.ts", "test/context-injection.test.js"],
+    "tests": ["npm test -- test/*context*.test.js --reporter=verbose 2>&1"],
+    "must_touch": ["extensions/memory-layer/hooks/context-injection.ts", "test/*context*.test.js"],
     "must_not_touch": ["db.js"],
     "expected_facts": [
       {

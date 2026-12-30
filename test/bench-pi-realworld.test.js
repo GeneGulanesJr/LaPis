@@ -1,5 +1,7 @@
 // Realworld bench: memory-on isolation must not leak into the ambient DB and
 // must index the task worktree so seeded memories + code context resolve.
+// Task repos must carry no upstream history, and both arms must differ only by
+// the memory package.
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +9,18 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 
-const { seedMemory, indexWorktree, prepareMemoryOnHome } = require('../bench/realworld/bench-pi-realworld.js');
+const {
+  seedMemory,
+  indexWorktree,
+  prepareMemoryOnHome,
+  prepareNoMemoryHome,
+  createTaskRepo,
+  gradeRun,
+} = require('../bench/realworld/bench-pi-realworld.js');
+const { checkDiff } = require('../bench/realworld/graders/check-diff.js');
+
+const FIXTURE_CHECKOUT = 'cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3';
+const REPO_ROOT = path.resolve(__dirname, '..');
 
 function makeHome() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-home-'));
@@ -91,5 +104,100 @@ describe('realworld bench memory-on isolation', () => {
       expect(fs.lstatSync(gitLink).isSymbolicLink()).toBe(true);
       expect(fs.realpathSync(gitLink)).toBe(fs.realpathSync(ambientGit));
     }
+  });
+});
+
+function makeTaskRepo(patch) {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-task-')), 'repo');
+  createTaskRepo(REPO_ROOT, FIXTURE_CHECKOUT, dir, patch ? path.join(REPO_ROOT, patch) : null);
+  return dir;
+}
+function gitOut(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
+}
+
+describe('realworld bench task repos', () => {
+  it('has at most two commits and none of the upstream future', () => {
+    const dir = makeTaskRepo(null),
+      commits = gitOut(dir, ['log', '--oneline', '--all']).split('\n'),
+      sourceHead = gitOut(REPO_ROOT, ['rev-parse', 'HEAD']);
+    expect(commits.length).toBe(1);
+    // The reference solution lives in a later commit of the source repo; the task
+    // repo must not contain it (or any other upstream object).
+    expect(() =>
+      execFileSync('git', ['cat-file', '-e', `${sourceHead}^{commit}`], { cwd: dir, stdio: 'ignore' }),
+    ).toThrow();
+    expect(fs.existsSync(path.join(dir, 'package.json'))).toBe(true);
+  });
+
+  it('commits the injected patch into the baseline so git diff shows only the agent change', () => {
+    const dir = makeTaskRepo('bench/realworld/fixtures/patches/break-search-ranking.patch'),
+      patched = 'src/memory-domain/search.js';
+    // One commit only: a separate "task patch" commit would reveal the reference
+    // fix through `git diff HEAD~1`.
+    expect(gitOut(dir, ['rev-list', '--count', 'HEAD'])).toBe('1');
+    // The injected bug is the baseline, not a pending change.
+    expect(gitOut(dir, ['diff', '--name-only'])).toBe('');
+    fs.appendFileSync(path.join(dir, patched), '\n// agent edit\n');
+    expect(gitOut(dir, ['diff', '--name-only'])).toBe(patched);
+  });
+});
+
+describe('realworld bench both arms', () => {
+  it('gives memory-off and memory-on the same config except the package list', () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-out-')),
+      off = prepareNoMemoryHome(outDir),
+      on = prepareMemoryOnHome(outDir, 'task-a'),
+      agentFile = (home, file) => path.join(home, '.pi', 'agent', file),
+      read = (home, file) => fs.readFileSync(agentFile(home, file), 'utf-8'),
+      offSettings = JSON.parse(read(off, 'settings.json')),
+      onSettings = JSON.parse(read(on, 'settings.json')),
+      withoutPackages = (s) => ({ ...s, packages: [] });
+
+    expect(offSettings.packages).toEqual([]);
+    expect(onSettings.packages).toEqual(['git:github.com/GeneGulanesJr/LaPis']);
+    expect(withoutPackages(onSettings)).toEqual(withoutPackages(offSettings));
+    expect(read(off, 'AGENTS.md')).toBe(read(on, 'AGENTS.md'));
+    expect(fs.readdirSync(agentFile(off, 'skills'))).toEqual([]);
+    expect(fs.readdirSync(agentFile(on, 'skills'))).toEqual([]);
+    // memory-off must not have any package install reachable at all
+    expect(fs.existsSync(agentFile(off, 'git'))).toBe(false);
+    for (const file of ['models.json', 'auth.json', 'models-store.json']) {
+      if (fs.existsSync(agentFile(off, file))) {
+        expect(read(on, file)).toBe(read(off, file));
+      }
+    }
+  });
+});
+
+describe('realworld bench graders', () => {
+  it('accepts a new test file that matches a must_touch glob', () => {
+    const dir = makeTaskRepo(null);
+    fs.writeFileSync(path.join(dir, 'test/context-limit-override.test.js'), 'export {};\n');
+    const task = { success: { must_touch: ['test/context-limit-override.test.js|test/*context*.test.js'] } };
+    expect(checkDiff(task, dir).passed).toBe(true);
+    expect(checkDiff({ success: { must_touch: ['test/*session*.test.js'] } }, dir).missed).toEqual([
+      'test/*session*.test.js',
+    ]);
+  });
+
+  it('surfaces git diff failures instead of grading as untouched', () => {
+    const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-norepo-'));
+    const result = checkDiff({ success: { must_touch: [] } }, notARepo);
+    expect(result.passed).toBe(false);
+    expect(result.error).toMatch(/git diff/);
+  });
+
+  it('grades answer-only tasks on their answer', () => {
+    const dir = makeTaskRepo(null),
+      task = {
+        success: {
+          tests: [],
+          expected_facts: [{ id: 'f', description: 'fact', aliases: ['alpha', 'beta'] }],
+        },
+      },
+      parsed = (answer) => ({ answer, tool_counts: {}, behavior: {} });
+    expect(gradeRun(task, dir, parsed('it was beta')).overall).toBe(true);
+    expect(gradeRun(task, dir, parsed('no match here')).overall).toBe(false);
   });
 });
