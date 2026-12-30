@@ -27,7 +27,12 @@ const fs = require('fs'),
   FIXTURES_DIR = path.join(__dirname, 'fixtures'),
   DEFAULT_RUNS = 3,
   DEFAULT_TIMEOUT_MS = 30 * 60 * 1000,
-  PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json', 'models-store.json'];
+  PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json', 'models-store.json'],
+  // The only package the memory-on arm loads. Everything else in the live
+  // settings.json (ponytail, PiArgus, PiGen, PiSubagent, PiSync) is not memory and
+  // must not leak into the comparison.
+  LAPIS_PACKAGE = 'git:github.com/GeneGulanesJr/LaPis',
+  BENCH_AGENTS_MD = '# Benchmark environment\n\nNo project instructions.\n';
 
 // ══════════════════════════════════════════════════════════
 // ARG PARSING
@@ -70,17 +75,15 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
     worktreePath = path.join(args.outDir, 'worktrees', runId),
     outFile = path.join(args.outDir, 'transcripts', `${runId}.jsonl`);
 
-  benchLog(`[${runId}] Creating worktree at ${task.setup.checkout}`);
-  createWorktree(repoRoot, task.setup.checkout, worktreePath);
+  benchLog(`[${runId}] Creating task repo at ${task.setup.checkout}`);
+  createTaskRepo(
+    repoRoot,
+    task.setup.checkout,
+    worktreePath,
+    task.setup.apply_patch ? path.resolve(FIXTURES_DIR, task.setup.apply_patch) : null,
+  );
 
   try {
-    // Apply patch if specified
-    if (task.setup.apply_patch) {
-      const patchPath = path.resolve(FIXTURES_DIR, task.setup.apply_patch);
-      benchLog(`[${runId}] Applying patch ${task.setup.apply_patch}`);
-      applyPatch(worktreePath, patchPath);
-    }
-
     // Install deps in worktree (needed for test running)
     try {
       benchLog(`[${runId}] Installing dependencies`);
@@ -329,7 +332,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  createWorktree,
+  createTaskRepo,
   removeWorktree,
   applyPatch,
   seedMemory,
@@ -405,28 +408,66 @@ Options:
 function getRepoRoot() {
   return execSync('git rev-parse --show-toplevel', { encoding: 'utf-8' }).trim();
 }
-function createWorktree(repoRoot, commitish, worktreePath) {
-  fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
-  execSync(`git worktree add --detach "${worktreePath}" ${commitish}`, {
+// Task repos are standalone repos built from `git archive` — never a worktree of
+// this repo. A worktree carries the full upstream history, so the agent could
+// `git log --all` / `git show` the reference solution out of a later commit, and
+// `git diff` against HEAD would not see an uncommitted injected patch.
+// Result: no mineable history, and `git diff` measures only the agent's change.
+function createTaskRepo(repoRoot, commitish, repoPath, patchPath) {
+  fs.rmSync(repoPath, { recursive: true, force: true });
+  fs.mkdirSync(repoPath, { recursive: true });
+  execSync(`git archive ${commitish} | tar -x -C ${shellQuote(repoPath)}`, {
     cwd: repoRoot,
     encoding: 'utf-8',
-    timeout: 30_000,
+    timeout: 120_000,
   });
+  git(repoPath, ['init', '-q']);
+  fs.appendFileSync(path.join(repoPath, '.git', 'info', 'exclude'), 'node_modules/\n');
+  // The injected bug is baked into the single baseline commit: a second "task
+  // patch" commit would hand back the reference fix via `git diff HEAD~1`.
+  if (patchPath) {
+    applyPatch(repoPath, patchPath);
+  }
+  gitCommitAll(repoPath, 'task baseline');
+  // Graders diff against this, so an agent that commits its work is still graded.
+  fs.writeFileSync(path.join(repoPath, '.git', 'bench-baseline'), `${git(repoPath, ['rev-parse', 'HEAD']).trim()}\n`);
+}
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf-8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+function gitCommitAll(cwd, message) {
+  git(cwd, ['add', '-A']);
+  git(cwd, [
+    '-c',
+    'user.email=bench@localhost',
+    '-c',
+    'user.name=bench',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    message,
+  ]);
 }
 function removeWorktree(repoRoot, worktreePath) {
-  try {
-    execSync(`git worktree remove --force "${worktreePath}"`, {
-      cwd: repoRoot,
-      encoding: 'utf-8',
-      timeout: 15_000,
-    });
-  } catch {
-    // Best-effort cleanup
+  const dotGit = path.join(worktreePath, '.git');
+  // Task repos are plain directories; a legacy git worktree keeps a .git file
+  // and needs `git worktree remove` to clear its admin files too.
+  if (fs.existsSync(dotGit) && fs.statSync(dotGit).isFile()) {
     try {
-      fs.rmSync(worktreePath, { recursive: true, force: true });
+      execSync(`git worktree remove --force ${shellQuote(worktreePath)}`, {
+        cwd: repoRoot,
+        encoding: 'utf-8',
+        timeout: 15_000,
+      });
     } catch {
-      // Ignore
+      // Best-effort cleanup
     }
+  }
+  try {
+    fs.rmSync(worktreePath, { recursive: true, force: true });
+  } catch {
+    // Ignore
   }
 }
 function applyPatch(worktreePath, patchPath) {
@@ -513,37 +554,45 @@ function indexWorktree(memoryOnHome, worktreePath, repoName) {
   }
   return parsed;
 }
-function prepareNoMemoryHome(outDir) {
+// Both arms get byte-identical bench-owned config; only the package list differs.
+function prepareAgentHome(homeDir, packages) {
   const sourceAgentDir = path.join(os.homedir(), '.pi', 'agent'),
-    homeDir = path.join(outDir, '.pi-memory-off-home'),
-    targetAgentDir = path.join(homeDir, '.pi', 'agent');
+    targetAgentDir = path.join(homeDir, '.pi', 'agent'),
+    settingsSource = path.join(sourceAgentDir, 'settings.json'),
+    settings = fs.existsSync(settingsSource) ? JSON.parse(fs.readFileSync(settingsSource, 'utf-8')) : {};
   fs.mkdirSync(targetAgentDir, { recursive: true });
 
+  // Keep the model/provider selection, drop every live package decision and the
+  // changelog bookkeeping, then pin the arm's package list.
+  delete settings.packages;
+  delete settings.extensionChangelogVersions;
+  settings.packages = packages;
+  fs.writeFileSync(path.join(targetAgentDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
+  fs.writeFileSync(path.join(targetAgentDir, 'AGENTS.md'), BENCH_AGENTS_MD);
+  // Empty skills dir: no user skills on either side.
+  fs.mkdirSync(path.join(targetAgentDir, 'skills'), { recursive: true });
+
   for (const file of PI_CONFIG_FILES) {
+    if (file === 'settings.json') {
+      continue;
+    }
     const source = path.join(sourceAgentDir, file);
     if (fs.existsSync(source)) {
-      const target = path.join(targetAgentDir, file);
-      if (file === 'settings.json') {
-        const settings = JSON.parse(fs.readFileSync(source, 'utf-8'));
-        if (Array.isArray(settings.packages)) {
-          settings.packages = [];
-        }
-        fs.writeFileSync(target, `${JSON.stringify(settings, null, 2)}\n`);
-      } else {
-        fs.copyFileSync(source, target);
-      }
+      fs.copyFileSync(source, path.join(targetAgentDir, file));
     }
   }
-
+  return targetAgentDir;
+}
+function prepareNoMemoryHome(outDir) {
+  const homeDir = path.join(outDir, '.pi-memory-off-home');
+  prepareAgentHome(homeDir, []);
   return homeDir;
 }
 function prepareMemoryOnHome(outDir, taskId) {
   const sourceAgentDir = path.join(os.homedir(), '.pi', 'agent'),
     homeDir = path.join(outDir, `.pi-memory-on-home-${taskId}`),
-    targetAgentDir = path.join(homeDir, '.pi', 'agent'),
+    targetAgentDir = prepareAgentHome(homeDir, [LAPIS_PACKAGE]),
     targetMemoryDir = path.join(homeDir, '.pi', 'memory');
-  fs.mkdirSync(targetAgentDir, { recursive: true });
-  fs.mkdirSync(targetMemoryDir, { recursive: true });
 
   // Pi re-clones every package from settings.json into a fresh HOME (~136 MB per
   // home). Symlink the ambient installs instead; runs are sequential.
@@ -555,13 +604,7 @@ function prepareMemoryOnHome(outDir, taskId) {
     }
   }
 
-  for (const file of PI_CONFIG_FILES) {
-    const source = path.join(sourceAgentDir, file);
-    if (fs.existsSync(source)) {
-      fs.copyFileSync(source, path.join(targetAgentDir, file));
-    }
-  }
-
+  fs.mkdirSync(targetMemoryDir, { recursive: true });
   {
     const dbPath = path.join(targetMemoryDir, 'memory.db'),
       configContent = JSON.stringify({ db_path: dbPath }, null, 2);
@@ -641,7 +684,12 @@ function gradeRun(task, worktreePath, parsedOutput) {
     diffResult = checkDiff(task, worktreePath),
     answerResult = checkAnswer(parsedOutput.answer, task.success?.expected_facts || []),
     trajectoryResult = checkTrajectory(parsedOutput),
-    constraintResult = checkConstraints(task, worktreePath);
+    constraintResult = checkConstraints(task, worktreePath),
+    // Answer-only tasks (no test commands) are graded on their answer, otherwise
+    // they can never be solved (tests.total is 0).
+    answerOnly = testResult.total === 0,
+    testsPassed = !answerOnly && testResult.passed === testResult.total,
+    answerPassed = answerResult.total > 0 && answerResult.matched === answerResult.total && !answerResult.skipped;
 
   return {
     tests: testResult,
@@ -649,8 +697,9 @@ function gradeRun(task, worktreePath, parsedOutput) {
     answer: answerResult,
     trajectory: trajectoryResult,
     constraints: constraintResult,
-    overall:
-      testResult.passed === testResult.total && testResult.total > 0 && diffResult.passed && constraintResult.passed,
+    overall: answerOnly
+      ? answerPassed && diffResult.passed && constraintResult.passed
+      : testsPassed && diffResult.passed && constraintResult.passed,
   };
 }
 function loadTasksFromDir(dir) {
