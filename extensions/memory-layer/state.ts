@@ -15,6 +15,7 @@ export interface RepoInfo {
   indexed_at: string;
   file_count: number;
   symbol_count: number;
+  head_commit?: string | null;
 }
 
 export interface DocRepoInfo {
