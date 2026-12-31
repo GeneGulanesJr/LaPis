@@ -322,4 +322,14 @@ describe('daemon pid safety', () => {
       }
     }
   });
+
+  test("countSessionMemories leaves out the session's own logs", () => {
+    const db = require('../../db'),
+      add = (type) =>
+        db.sqlRun("INSERT INTO observations (session_id, type, title, content) VALUES ('count-1', ?, 't', 'c')", [
+          type,
+        ]);
+    ['decision', 'bugfix', 'progress', 'session_summary'].forEach(add);
+    expect(dispatchClient.countSessionMemories('count-1')).toBe(2);
+  });
 });

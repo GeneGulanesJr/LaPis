@@ -3,9 +3,9 @@
 /**
  * Claude Code SessionEnd handler.
  *
- * Awaited (Claude Code awaits SessionEnd before exit). Reads the transcript
- * via transcript-reader, builds a session summary, then runs `session-summary`
- * + `session-end`. The memory count passed to session-end is DB-derived
+ * Awaited (Claude Code awaits SessionEnd before exit, but only for a short
+ * time). Writes the final summary first, then runs the dream fallback and
+ * `session-end`. The memory count passed to session-end is DB-derived
  * (SELECT COUNT(*) FROM observations WHERE session_id = ?), NOT the fragile
  * in-process counter, per #207. Resets the state file on the way out.
  *
@@ -14,9 +14,8 @@
 
 const { resolveCwd } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
-  { buildSessionSummary } = require('../../hooks-engine/session-summary'),
   { shouldDreamAtSessionEnd } = require('../../hooks-engine/passive-capture'),
-  { readTranscript } = require('../hooks-engine/transcript-reader');
+  { saveSummary } = require('../save-summary');
 
 /**
  * Reset the state but keep the record of injected text: `--resume` replays that
@@ -42,25 +41,22 @@ async function handleSessionEnd({ payload, dispatch, dispatchClient, stateStore,
   }
 
   {
-    const transcript = readTranscript(payload.transcript_path),
-      // DB-derived count is authoritative for both summary text and session-end.
-      memories = dispatchClient.countSessionMemories(state.sessionId),
-      summaryContent = buildSessionSummary({
-        userMessages: transcript.userMessages,
-        assistantCount: transcript.assistantMessageCount,
-        turnCount: state.turnCount,
-        memoriesSaved: memories,
-        editedFiles: state.editedFiles,
-        savedMemories: state.savedMemoryNotes || [],
-        cwd,
-      });
+    // DB-derived count is authoritative for both summary text and session-end.
+    const memories = dispatchClient.countSessionMemories(state.sessionId);
 
     try {
+      await saveSummary({
+        dispatch,
+        state,
+        project,
+        cwd,
+        transcriptPath: payload.transcript_path,
+        memoriesSaved: memories,
+      });
       // Session-end fallback: never dreamed, but the session was long enough.
       if (shouldDreamAtSessionEnd(state.turnCount || 0, Boolean(state.dreamTriggeredThisSession))) {
         await dispatch('dream', {}).catch(() => {});
       }
-      await dispatch('session-summary', { content: summaryContent, project });
       await dispatch('session-end', {
         id: String(state.sessionId),
         memories: String(memories),

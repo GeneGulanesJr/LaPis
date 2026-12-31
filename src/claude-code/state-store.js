@@ -42,6 +42,7 @@ const fs = require('node:fs'),
 function defaultState() {
   return {
     sessionId: null,
+    startedAt: null, // ms; files changed after it belong to the session's summary
     currentProject: null,
     projectSessionCount: 0,
     memoriesSavedThisSession: 0,

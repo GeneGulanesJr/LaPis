@@ -17,6 +17,7 @@
 
 const { resolveDaemonUrl, ensureDaemonRunning } = require('./daemon'),
   { resolveHttpApiKey } = require('../http/auth'),
+  { CONTEXT } = require('../../constants'),
   { getKnownRepos, getKnownProjects } = require('../platform/project-db');
 
 /**
@@ -130,7 +131,13 @@ function countSessionMemories(sessionId) {
   }
   try {
     const { getDb } = require('../../db'),
-      row = getDb().prepare('SELECT COUNT(*) AS n FROM observations WHERE session_id = ?').get(sessionId);
+      // The session's own logs (summary, checkpoints) are no saved memories.
+      logs = CONTEXT.EXCLUDED_TYPES,
+      row = getDb()
+        .prepare(
+          `SELECT COUNT(*) AS n FROM observations WHERE session_id = ? AND type NOT IN (${logs.map(() => '?').join(', ')})`,
+        )
+        .get(sessionId, ...logs);
     return Number(row?.n) || 0;
   } catch {
     return 0;

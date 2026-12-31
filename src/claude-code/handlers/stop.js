@@ -5,8 +5,8 @@
  *
  * SILENT + ASYNC-ONLY. Emits no stdout (returns null) so Claude Code does not
  * continue the turn / loop. Ports passive-capture.ts message_end + turn_end:
- * passive-capture on the last assistant message, progress checkpoint at
- * turn % 10, dream at turn 50, negative-recall flush. All fire-and-forget.
+ * passive-capture on the last assistant message, the session's summary, then
+ * progress checkpoint, dream and negative-recall flush. All fire-and-forget.
  *
  * Defensive: if payload.stop_hook_active is truthy, return immediately to avoid
  * re-entrancy loops.
@@ -24,8 +24,10 @@ const path = require('node:path'),
   { extractMessageText } = require('../../hooks-engine/prompt-classifiers'),
   { shouldAutoCapture } = require('../../hooks-engine/pattern-matcher'),
   { readTranscriptStream } = require('../hooks-engine/transcript-reader'),
+  { saveSummary } = require('../save-summary'),
   {
     buildAutoDecisionPayload,
+    buildCheckpointPayload,
     checkpointInterval,
     shouldCheckpoint,
     shouldDream,
@@ -78,21 +80,15 @@ async function resolveAssistantText(lastText, transcriptPath) {
   return '';
 }
 
-/**
- * Progress checkpoint at turn % CHECKPOINT_INTERVAL.
- */
+/** Progress checkpoint: audits and saves the files edited last. */
 async function checkpoint({ dispatch, state, project, repos }) {
   if (!project) {
     return;
   }
 
   // audit-diff caps at AUDIT_DIFF.MAX_FILES files per call, so a session that
-  // edited more than that audits the first batch instead of skipping the audit.
-  const editedPaths = uniqueEditedPaths(state.editedFiles).slice(0, AUDIT_DIFF.MAX_FILES),
-    summaryFiles = editedPaths
-      .slice(0, 10)
-      .map((f) => `- ${path.basename(f)}`)
-      .join('\n'),
+  // edited more than that audits the latest ones instead of skipping the audit.
+  const editedPaths = uniqueEditedPaths(state.editedFiles).slice(-AUDIT_DIFF.MAX_FILES),
     // `project` is the memory project label, not necessarily an indexed code
     // repo — resolve the repo that actually contains the edited files, the same
     // way the Pi hook does (#388). Fall back to the project label when the
@@ -118,20 +114,17 @@ async function checkpoint({ dispatch, state, project, repos }) {
     // Audit-diff is optional.
   }
 
-  await dispatch('save', {
-    title: `Progress checkpoint (turn ${state.turnCount})`,
-    type: 'progress',
-    project,
-    scope: 'project',
-    force: 'true',
-    content: [
-      `**What**: Auto-checkpoint at turn ${state.turnCount}`,
-      `**Where**: Session ${state.sessionId}`,
-      `**Learned**: ${state.memoriesSavedThisSession} explicit memories saved, ${editedPaths.length} files edited`,
-      summaryFiles ? `Files touched:\n${summaryFiles}` : '',
+  await dispatch(
+    'save',
+    buildCheckpointPayload({
+      project,
+      sessionId: state.sessionId,
+      turnCount: state.turnCount,
+      memoriesSaved: state.memoriesSavedThisSession,
+      editedFiles: state.editedFiles,
       auditNote,
-    ].join('\n'),
-  });
+    }),
+  );
 }
 
 /**
@@ -184,7 +177,7 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
     return null;
   }
 
-  const _cwd = resolveCwd(payload.cwd),
+  const cwd = resolveCwd(payload.cwd),
     { project, repos } = resolveProjectForCwd(payload.cwd, getKnownRepos, getKnownProjects),
     claudeSessionId = payload.session_id,
     now = Date.now(),
@@ -202,6 +195,7 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
     claudeSessionId,
     turnCount,
     project,
+    cwd,
     repos,
     now,
     lastText,
@@ -221,6 +215,7 @@ async function runStopCapture({
   claudeSessionId,
   turnCount,
   project,
+  cwd = process.cwd(),
   repos,
   now,
   lastText,
@@ -252,6 +247,42 @@ async function runStopCapture({
         });
       } catch {
         // Passive capture is best-effort; cooldown not stamped on failure.
+      }
+    }
+
+    // Before the dream, which can take long enough for the session to be gone. Every turn, not only
+    // at checkpoints: a turn is one prompt here, and long sessions often have only a few.
+    try {
+      await saveSummary({
+        dispatch,
+        state: stateStore.loadState(claudeSessionId),
+        project,
+        cwd,
+        transcriptPath,
+        lastReply: text,
+      });
+    } catch {
+      // The next turn writes it again.
+    }
+
+    {
+      // Turn-interval boundary OR checkpoint.edit_trigger new edited files.
+      const due = await mutate((state) => {
+        const since = Math.max(0, (state.editedFiles || []).length - (state.editedAtLastCheckpoint || 0));
+        return shouldCheckpoint(turnCount, checkpointInterval(), since) ? since : -1;
+      });
+      if (due >= 0) {
+        const snapshot = await mutate((state) => {
+          state.editedAtLastCheckpoint = (state.editedFiles || []).length;
+          return {
+            sessionId: state.sessionId,
+            turnCount: state.turnCount,
+            memoriesSavedThisSession: state.memoriesSavedThisSession,
+            editedFiles: state.editedFiles,
+          };
+        });
+        // Best-effort: the dream and the recall flush below still run.
+        await checkpoint({ dispatch, state: snapshot, project, repos }).catch(() => {});
       }
     }
 
@@ -296,24 +327,6 @@ async function runStopCapture({
           } catch {
             // Negative-recall flush is best-effort.
           }
-        }
-
-        // Turn-interval boundary OR checkpoint.edit_trigger new edited files.
-        const due = await mutate((state) => {
-          const since = Math.max(0, (state.editedFiles || []).length - (state.editedAtLastCheckpoint || 0));
-          return shouldCheckpoint(turnCount, checkpointInterval(), since) ? since : -1;
-        });
-        if (due >= 0) {
-          const snapshot = await mutate((state) => {
-            state.editedAtLastCheckpoint = (state.editedFiles || []).length;
-            return {
-              sessionId: state.sessionId,
-              turnCount: state.turnCount,
-              memoriesSavedThisSession: state.memoriesSavedThisSession,
-              editedFiles: state.editedFiles,
-            };
-          });
-          await checkpoint({ dispatch, state: snapshot, project, repos });
         }
       }
     }
