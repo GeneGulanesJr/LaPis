@@ -19,6 +19,15 @@ const CHECK_COMMAND_RE =
 const lines = (output) => output.replace(ANSI_RE, '').split(/\r?\n/);
 const count = (text, word) => Number((text.match(new RegExp(`(\\d+) ${word}`)) || [])[1] || 0);
 
+// Too little coverage fails a run without a failing test. results.js decides whether that counts: some of the
+// tests alone can't reach the coverage of all.
+const LOW_COVERAGE_RE = {
+    vitest: /^ERROR: (?:Coverage for|Uncovered) .* threshold \(/,
+    jest: /^Jest: (?:.* threshold |Coverage data for )/,
+    pytest: /^FAIL Required test coverage of /, // pytest-cov
+  },
+  lowCoverage = (ls, verifier) => ls.filter((l) => LOW_COVERAGE_RE[verifier].test(l)).length || null;
+
 function addCheck(units, file, check) {
   let u = units.get(file);
   if (!u) {
@@ -90,30 +99,36 @@ function parseEslint(output, command, ok) {
   return report('eslint', units, { proved: 0, unproved: errors, justified: 0, flow_errors: 0 });
 }
 
-// --- Vitest: `Test Files  1 failed | 1 passed (2)` / `Tests  1 failed | 2 passed (3)`.
+// --- Vitest: `Test Files  1 failed | 1 passed (2)` / `Tests  1 failed | 2 passed (3)`, and
+// `Errors  1 error` for what was thrown outside a test: that fails a run in which every test passed.
 function parseVitest(output) {
   const ls = lines(output),
     testsLine = ls.find((l) => /^\s*Tests\s{2,}/.test(l)),
-    filesLine = ls.find((l) => /^\s*Test Files\s{2,}/.test(l));
+    filesLine = ls.find((l) => /^\s*Test Files\s{2,}/.test(l)),
+    errorsLine = ls.find((l) => /^\s*Errors\s{2,}\d+ errors?$/.test(l)) || '';
   if (!filesLine || !testsLine) {
     return null;
   }
   const units = new Map();
   for (const l of ls) {
     const t = l.match(/^\s*FAIL\s+(\S+) > (.+)$/),
-      suite = l.match(/^\s*FAIL\s+(\S+)\s+\[ .+ \]$/);
+      suite = l.match(/^\s*FAIL\s+(\S+)\s+\[ .+ \]$/),
+      error = l.match(/^This error originated in "(.+)" test file\./);
     if (t) {
       addCheck(units, t[1], { line: null, rule: 'test', message: t[2].trim() });
     } else if (suite) {
       addCheck(units, suite[1], { line: null, rule: 'suite', message: 'test file failed to run' });
+    } else if (error) {
+      addCheck(units, error[1], { line: null, rule: 'unhandled error', message: '' });
     }
   }
   return report('vitest', units, {
     proved: count(testsLine, 'passed'),
-    unproved: count(testsLine, 'failed'),
+    unproved: count(testsLine, 'failed') + count(errorsLine, 'errors?'),
     justified: 0,
     flow_errors: 0,
     files: Number((filesLine.match(/\((\d+)\)\s*$/) || [])[1]) || null,
+    low_coverage: lowCoverage(ls, 'vitest'),
   });
 }
 
@@ -146,13 +161,18 @@ function parseJest(output) {
     justified: 0,
     flow_errors: 0,
     files: count(suitesLine, 'total') || null,
+    low_coverage: lowCoverage(ls, 'jest'),
   });
 }
 
-// --- pytest: `FAILED tests/x.py::test_y - msg` / `ERROR tests/x.py - msg`; summary `=== 1 failed, 2 passed in 0.2s ===`.
+// --- pytest: `FAILED tests/x.py::test_y - msg` / `ERROR tests/x.py - msg`; summary `=== 1 failed, 2 passed in 0.2s ===`,
+// with -q without the `=`. `no tests ran`, `3 deselected` or `3 tests collected` alone is not a result.
+const PYTEST_SUMMARY_RE =
+  /^(?:=+ )?(?=.*\b\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b)\d+ [\w -]+(?:, \d+ [\w -]+)* in [\d.]+s(?: \([\w:, ]+\))?(?: =+)?$/;
+
 function parsePytest(output) {
   const ls = lines(output),
-    summary = [...ls].reverse().find((l) => /^=+ .*\bin [\d.]+s\b.* =+$/.test(l));
+    summary = [...ls].reverse().find((l) => PYTEST_SUMMARY_RE.test(l));
   if (!summary) {
     return null;
   }
@@ -169,15 +189,20 @@ function parsePytest(output) {
       });
     }
   }
-  // `collected 10 items / 7 deselected / 3 selected`: the run covered the selected ones.
-  const collected = ls.find((l) => /collected \d+ items?/.test(l)) || '',
-    selected = count(collected, 'selected') || count(collected, 'items?') - count(collected, 'deselected');
+  // `collected 10 items / 7 deselected / 1 skipped`: the run covered the rest, and one skipped file. -q leaves
+  // the line out, so add up the outcomes: not the errors, which can come on top of a passed test.
+  const collected = ls.find((l) => /collected \d+ items?/.test(l)),
+    selected = collected
+      ? count(collected, 'items?') - count(collected, 'deselected') + count(collected, 'skipped')
+      : ['passed', 'failed', 'skipped', 'xfailed', 'xpassed'].reduce((n, word) => n + count(summary, word), 0) -
+        ls.filter((l) => l.startsWith('SUBFAIL')).length; // their test is in `failed` too
   return report('pytest', units, {
     proved: count(summary, 'passed'),
     unproved: count(summary, 'failed') + count(summary, 'errors?'),
     justified: 0,
     flow_errors: 0,
     tests: selected > 0 ? selected : null,
+    low_coverage: lowCoverage(ls, 'pytest'),
   });
 }
 

@@ -203,7 +203,7 @@ Where it appears:
 
 | Command | Purpose |
 | --- | --- |
-| `proof-state [--verifier NAME] [--path <dir>]` | Show the latest run of each checker and prover for the git work tree at `--path`: totals, failures and the files changed since. Also `memory-code` mode `proof-state`. |
+| `proof-state [--verifier NAME] [--path <dir>]` | Show the latest run of each checker and prover for the git work tree at `--path`: totals, failures and the files changed since. Leaves out a checker that `package.json` no longer names, unless you ask for it with `--verifier`. Also `memory-code` mode `proof-state`. |
 | `capture-checks --command <cmd> [--output <text>] [--ok true] [--path <dir>]` | Record a [check result](#check-results-everyday-projects) from a command line and what it printed. The hooks call this. Leave out `--output` when it printed nothing; `--ok true` means it exited with 0. |
 | `verify-ingest --report <path> [--format gnatprove\|neutral] [--path <dir>]` | Store [prover results](#prover-results) for the current commit. |
 | `verify-scan [--base <ref>] [--path <dir>]` | Look for changes that [bypass a prover](#prover-bypass-scan). Exits with 1 when it finds a serious one. |
@@ -224,9 +224,10 @@ When the agent runs a check in its shell tool, Claude Code and Pi record the res
 What is recorded:
 
 - `tsc`, `vue-tsc`, `eslint`, `vitest`, `jest` and `pytest`, by name or through an npm, pnpm, yarn or bun script called `test`, `lint`, `typecheck`, `type-check` or `check` (also `test:unit`). Not `make test`, `pnpm -r test` or `turbo run lint`.
-- Their default output. LaPis can't read JSON reporters or `pytest -q`.
-- In Claude Code, only output of up to about 30,000 characters. Longer output reaches LaPis without its end, where the totals are, so the run is not recorded. Use a shorter reporter, such as `npx vitest run --reporter=dot`.
-- ESLint errors, not warnings. Vitest, Jest and pytest are judged by the failures they print, not by their exit status.
+- Their default output, and `pytest -q`. LaPis can't read JSON reporters, or `pytest -qq`, which prints no totals.
+- Long output too. Claude Code cuts it after 30,000 characters but saves all of it to a file, and LaPis reads the end of that file (up to 4 MB, `verification.max_output_chars`).
+- Only checks in the foreground. A command in the background, or one that Claude Code moved there after its timeout, has no result that LaPis sees.
+- ESLint errors, not warnings. Vitest, Jest and pytest are judged by what they print, not by their exit status. An unhandled error in Vitest is a failure. So is too little coverage (Vitest, Jest, pytest-cov), but not in a partial run. A pytest run in which no test ran is not recorded.
 - Only runs in a git repository with a commit, and only errors in its files.
 
 `tsc` and ESLint print nothing when all is well, so a clean run is recorded only when its success is visible:
@@ -241,7 +242,8 @@ Otherwise, as in `npx tsc --noEmit | tail -3; ls`, only failures are recorded.
 Which run counts:
 
 - The newest run of a checker, per git work tree: a check in a worktree says nothing about the main checkout.
-- A Vitest or Jest run with fewer test files, or a pytest run with fewer tests, than the largest of the last 20 is a **partial run**. It can't clear the failures of the last full run; only another full run can. For up to 20 runs after you delete test files, full runs look partial too.
+- A Vitest or Jest run with fewer test files, or a pytest run with fewer tests, than the largest of the last 20 is a **partial run**. It can't clear the failures of the last full run; only another full run can. Failures in files that you deleted are forgotten, and deleted Vitest and Jest files no longer count towards a full run. After you delete pytest tests, full runs can look partial for up to 20 runs.
+- A checker that `package.json` no longer names, for example Jest after a move to Vitest, no longer counts.
 - For `tsc` and ESLint LaPis can't tell, so a run on fewer files does clear older failures.
 - A file counts as changed since a run when its content differs from what the checker saw.
 
@@ -642,7 +644,7 @@ lapis claude-code <subcommand> [flags]
 
 | Subcommand | Purpose |
 | --- | --- |
-| `install [--global] [--bin <command or path>] [--mcp-name <name>] [--no-claude-md] [--auto-allow] [--daemon] [--daemon-port <port>]` | Set up the MCP server, the hooks and a short `CLAUDE.md` text for the project in the current folder. Run it again after an update: it replaces its own entries and keeps yours. Before you switch to or from `--global` or a `--bin` path, run `uninstall`, or both sets of hooks run. |
+| `install [--global] [--bin <command or path>] [--mcp-name <name>] [--no-claude-md] [--auto-allow] [--daemon] [--daemon-port <port>]` | Set up the MCP server, the hooks and a short `CLAUDE.md` text for the project in the current folder. Run it again after an update: it replaces its own entries and keeps yours. An install of another kind (`--global`, or a `--bin` path) replaces the earlier one in this project. It leaves alone a settings file that is in git, and the install for all projects: then every hook runs twice, and `install` says so. |
 | `uninstall [--global] [--mcp-name <name>]` | Remove what `install` added to this project, under any server name, and stop the daemon. `--global` removes the user-wide install instead. `--mcp-name` is only needed to clean up the `--auto-allow` rule of a renamed server that is already gone. |
 | `doctor [--mcp-name <name>]` | Check the SQLite module, the database, the MCP server entry and its command, the hooks, and the session state folder. Exits with 1 when a check fails. Pass `--mcp-name` if you installed with it. |
 | `start [--port <port>] [--host <host>] [--detached]` | Start the optional [daemon](CLAUDE_CODE.md#daemon), by default on `127.0.0.1:9100`. It runs in the foreground until Ctrl+C; `--detached` starts it in the background and waits up to 15 seconds until it answers. A daemon that already runs is kept, also when you ask for another port. A `--host` other than this machine needs an [API key](CONFIGURATION.md#http-server-configuration). |

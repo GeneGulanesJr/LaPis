@@ -1,0 +1,33 @@
+
+ RUN  v4.1.11 <ROOT>
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯
+Error: boom after the test
+ ❯ Timeout._onTimeout test/late.test.mjs:3:30
+      1| describe('late', () => {
+      2|   it('adds', () => {
+      3|     setTimeout(() => { throw new Error('boom after the test'); }, 5);
+       |                              ^
+      4|     expect(1 + 1).toBe(2);
+      5|   });
+ ❯ listOnTimeout node:internal/timers:685:17
+ ❯ process.processTimers node:internal/timers:618:7
+
+This error originated in "test/late.test.mjs" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "waits". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  2 passed (2)
+      Tests  3 passed (3)
+     Errors  1 error
+   Start at  00:18:50
+   Duration  155ms (transform 17ms, setup 0ms, import 27ms, tests 45ms, environment 0ms)
+

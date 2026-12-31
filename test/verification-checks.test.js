@@ -9,6 +9,7 @@ const fs = require('fs'),
   path = require('path'),
   { execFileSync } = require('child_process'),
   dbModule = require('../db'),
+  { resetConfigCache } = require('../config'),
   { parseCheckOutput, isCheckCommand } = require('../src/verification/checkers'),
   { captureCheckOutput } = require('../src/verification/capture'),
   { proofState, gateEnabled, verificationEnabled } = require('../src/verification'),
@@ -69,11 +70,36 @@ describe('check output parsers (real output)', () => {
     expect(only('npm test', 'vitest-clean')).toMatchObject({ units: [], totals: { proved: 1, unproved: 0 } });
   });
 
+  it('Vitest: an error outside the tests fails the run, though every test passed', () => {
+    const r = only('npm test', 'vitest-error');
+    expect(r.totals).toMatchObject({ proved: 3, unproved: 1 });
+    expect(checks(r)).toEqual(['test/late.test.mjs: unhandled error ']);
+    const [none] = parseCheckOutput(
+      'npm test',
+      fixture('vitest-clean').replace('Tests  1', 'Type Errors  no errors\n Tests  1'),
+    );
+    expect(none.totals.unproved).toBe(0);
+  });
+
   it('Jest: failing file and test from the ● lines', () => {
     const r = only('npx jest', 'jest');
     expect(r.totals).toMatchObject({ proved: 2, unproved: 1 });
     expect(checks(r)).toEqual(['test/jmath.test.js: test math › fails on purpose']);
     expect(only('yarn test', 'jest-clean').totals).toMatchObject({ proved: 1, unproved: 0 });
+  });
+
+  it.each([
+    ['jest', 'jest-clean', 'Jest: Coverage for lines (50%) does not meet "global" threshold (90%)'],
+    ['jest', 'jest-clean', 'Jest: Uncovered count for lines (12) exceeds global threshold (10)'],
+    ['jest', 'jest-clean', 'Jest: Coverage data for ./src/cart.js was not found.'],
+    ['jest', 'jest-clean', 'Jest: "global" coverage threshold for lines (90%) not met: 50%'], // Jest 27 to 29
+    ['vitest', 'vitest-clean', 'ERROR: Coverage for lines (50%) does not meet global threshold (90%)'],
+    ['vitest', 'vitest-clean', 'ERROR: Uncovered lines (12) exceed "src/**" threshold (10) for src/cart.js'],
+    ['pytest', 'pytest-clean', 'FAIL Required test coverage of 90% not reached. Total coverage: 50.00%'],
+  ])('%s: too little coverage is reported apart from the tests, which all passed (%#)', (verifier, clean, line) => {
+    const totals = (output) => parseCheckOutput(`npx ${verifier}`, output)[0].totals;
+    expect(totals(`${line}\n${fixture(clean)}`)).toMatchObject({ proved: 1, unproved: 0, low_coverage: 1 });
+    expect(totals(fixture(clean)).low_coverage).toBeNull();
   });
 
   it('pytest: default and -v, paths under rootdir', () => {
@@ -86,6 +112,62 @@ describe('check output parsers (real output)', () => {
       expect(checks(r)).toEqual(['/repo/pytests/test_calc.py: test test_broken - AssertionError: deliberate']);
     }
     expect(only('pytest', 'pytest-clean').totals).toMatchObject({ proved: 1, unproved: 0 });
+  });
+
+  it('pytest -q: no = around the summary, and paths relative to the folder', () => {
+    const r = only('pytest -q', 'pytest-q');
+    expect(r.totals).toMatchObject({ proved: 2, unproved: 1, tests: 3 });
+    expect(checks(r)).toEqual(['pytests/test_calc.py: test test_broken - AssertionError: deliberate']);
+  });
+
+  it.each([
+    ['1 passed in 0.01s', 1, 0, 1],
+    ['2 failed in 1.20s', 0, 2, 2],
+    ['1 error in 0.08s', 0, 1, null],
+    ['2 failed, 1 passed, 3 errors in 1.2s', 1, 5, 3],
+    ['1 passed, 1 warning in 0.00s', 1, 0, 1],
+    // The error is that of a test which passed, then failed to clean up.
+    ['1 passed, 1 skipped, 1 xfailed, 1 xpassed, 1 error in 0.02s', 1, 1, 4],
+    ['3 passed, 7 deselected, 2 rerun in 65.43s (0:01:05)', 3, 0, 3],
+    ['3 passed, 4 subtests passed in 90061.20s (1 day, 1:01:01)', 3, 0, 3],
+    ['1 skipped in 0.00s', 0, 0, 1],
+  ])('pytest: "%s", with and without =', (line, proved, unproved, tests) => {
+    for (const summary of [line, `===== ${line} =====`]) {
+      const [r] = parseCheckOutput('pytest -q', `.    [100%]\n${summary}\n`);
+      expect(r).toMatchObject({ verifier: 'pytest', totals: { proved, unproved, tests } });
+    }
+  });
+
+  it.each([
+    'no tests ran in 0.00s',
+    '1 deselected in 0.00s',
+    '2 tests collected in 0.00s',
+    '1 warning in 0.01s',
+    'processed 3 files in 1.25s',
+    '12 files passed in 1.25s',
+    'Build: 3 passed in 1.25s',
+    '3 passed in 1.25s, 2 slow',
+    '3 passed (1.25s)',
+    'found 2 errors in 3 files',
+  ])('"%s" is no result of a pytest run', (line) => {
+    expect(parseCheckOutput('pytest -q', `${line}\n`)).toEqual([]);
+    expect(parseCheckOutput('pytest', `===== ${line} =====\n`)).toEqual([]);
+  });
+
+  it('pytest: a suite has the same size with and without -q, and before and after a fix', () => {
+    const size = (output) => parseCheckOutput('pytest', output)[0].totals.tests;
+    // A file that skips itself is no item.
+    expect(size('collected 1 item / 1 skipped\n===== 1 passed, 1 skipped in 0.02s =====')).toBe(2);
+    expect(size('1 passed, 1 skipped in 0.02s')).toBe(2);
+    // A failed subtest is in `failed`, next to its test.
+    expect(
+      size(
+        'SUBFAILED(i=1) tests/test_subs.py::test_subs - assert 1 != 1\n' +
+          'FAILED tests/test_subs.py::test_subs - contains 1 failed subtest\n' +
+          '2 failed, 1 passed, 2 subtests passed in 0.02s',
+      ),
+    ).toBe(2);
+    expect(size('2 passed, 3 subtests passed in 0.01s')).toBe(2);
   });
 
   it('records how much each run covered', () => {
@@ -416,6 +498,106 @@ describe('capture, staleness, rendering and the gate', () => {
       expect(evaluateGate(state(), baseline, ['src/ok.ts']).block).toBe(false);
     });
 
+    it('too little coverage fails a run of all tests, and says nothing in a run of some', () => {
+      const vitest = (files, low) =>
+          captureCheckOutput(dbModule, {
+            cwd: dir,
+            command: 'npx vitest run --coverage',
+            output:
+              ` Test Files  ${files} passed (${files})\n      Tests  9 passed (9)\n` +
+              (low ? 'ERROR: Coverage for lines (50%) does not meet global threshold (90%)\n' : ''),
+          }),
+        verdict = (baseline) => evaluateGate(state(), baseline, ['src/ok.ts']),
+        shown = () => renderCheckState(state()).join('\n');
+      vitest(3, false);
+      const baseline = gateBaseline(state());
+      write('src/ok.ts', '// edited\n');
+      vitest(1, true);
+      expect(verdict(baseline).block).toBe(false);
+      expect(shown()).toMatch(/✓ clean \(partial run: 1 of 3 test files/);
+
+      vitest(3, true);
+      expect(verdict(baseline).reason).toMatch(/\n {2}- vitest coverage below the threshold\n/);
+      expect(shown()).toMatch(/✗ 1 failing, 9 passing: coverage below the threshold/);
+      expect(verdict(gateBaseline(state())).block).toBe(false); // it was low before
+
+      vitest(1, false); // can't clear it
+      expect(verdict(baseline).reason).toMatch(
+        /vitest coverage below the threshold\n {2}\(Some come from the last full run/,
+      );
+      vitest(3, false);
+      expect(verdict(baseline).block).toBe(false);
+    });
+
+    describe('after a failing test file was deleted', () => {
+      const vitest = (files, ...failing) =>
+          captureCheckOutput(dbModule, {
+            cwd: dir,
+            command: 'npx vitest run',
+            output: [
+              ...failing.map((file) => ` FAIL  ${file} > breaks`),
+              ` Test Files  ${files} passed (${files})`,
+              `      Tests  ${failing.length} failed | 5 passed (9)`,
+            ].join('\n'),
+          }),
+        pytest = (output) => captureCheckOutput(dbModule, { cwd: dir, command: 'pytest -q', output }),
+        verdict = (baseline, edited = 'src/ok.ts') => evaluateGate(state(), baseline, [edited]),
+        remove = (file) => fs.rmSync(path.join(dir, file));
+
+      it('a run of the files that are left is a full one, and clears the other failures too', () => {
+        vitest(4);
+        const baseline = gateBaseline(state());
+        write('src/ok.ts', '// edited\n');
+        vitest(4, 'test/vmath.test.mjs', 'test/jmath.test.js');
+        remove('test/vmath.test.mjs');
+
+        vitest(1); // only one file: says nothing about jmath
+        expect(run('vitest').partial).toMatchObject({ checked: 1, of: 3, full_run: { totals: { unproved: 1 } } });
+        expect(verdict(baseline).fresh).toEqual(['vitest|test/jmath.test.js|test|breaks']);
+
+        vitest(3);
+        expect(run('vitest').partial).toBeNull();
+        expect(verdict(baseline).block).toBe(false);
+
+        vitest(1); // the last full run is now the one without the deleted file
+        expect(verdict(baseline).block).toBe(false);
+        git('checkout', '--', 'test/vmath.test.mjs');
+        expect(run('vitest').partial).toMatchObject({ checked: 1, of: 4 });
+      });
+
+      it('pytest, which only prints a number of tests, forgets the failures of that file', () => {
+        write('pytests/test_other.py', '# other\n');
+        pytest('4 passed in 0.10s');
+        const baseline = gateBaseline(state()),
+          fail = (file) => `FAILED ${file}::test_x - boom\n`;
+        write('app.py', '# edited\n');
+        pytest(`${fail('pytests/test_calc.py')}1 failed, 3 passed in 0.10s`);
+        remove('pytests/test_calc.py');
+        pytest('2 passed in 0.10s');
+        expect(verdict(baseline, 'app.py').block).toBe(false);
+        expect(renderCheckState(state()).find((l) => l.includes('last full run'))).toMatch(/✓ clean/);
+      });
+    });
+
+    it('does not ask for a checker that package.json no longer names', () => {
+      const manifest = (...names) =>
+          JSON.stringify({ devDependencies: Object.fromEntries(names.map((n) => [n, '1'])) }),
+        asked = () => evaluateGate(state(), gateBaseline(state()), ['src/ok.ts']).unchecked?.map((u) => u.verifier);
+      write('package.json', manifest('jest', 'vitest', '@testing-library/jest-dom'));
+      git('add', '.');
+      git('commit', '-q', '-m', 'both runners');
+      capture('npx jest', 'jest-clean');
+      capture('npx vitest run', 'vitest-clean');
+      capture('npx tsc', 'tsc-clean'); // package.json never named it
+      write('src/ok.ts', '// edited\n');
+      expect(asked()).toEqual(['jest', 'tsc', 'vitest']);
+
+      write('package.json', manifest('vitest', '@testing-library/jest-dom'));
+      expect(asked()).toEqual(['tsc', 'vitest']);
+      git('commit', '-qam', 'only Vitest');
+      expect(asked()).toEqual(['tsc', 'vitest']);
+    });
+
     it('a git worktree has results of its own, and the gate asks about the one that was edited', async () => {
       const tree = path.join(dir, '.worktrees', 'fix'),
         getState = async (root) => proofState(dbModule, { cwd: root }),
@@ -487,6 +669,89 @@ describe('capture, staleness, rendering and the gate', () => {
       );
       expect(await handleVerifyGate({ payload, dispatch, stateStore: st })).toBeNull();
       expect(st.s.gateBlocks).toBe(3);
+    });
+
+    describe('long output, which Claude Code cuts at its end and saves to a file', () => {
+      let file, outputs;
+      const clean = ' Test Files  1 passed (1)\n      Tests  10000 passed (10000)\n',
+        npmTest = async (st, summary, response) => {
+          const text = `> app@1.0.0 test\n> vitest run\n\n${' ✓ test/vmath.test.mjs > math > adds 1ms\n'.repeat(10000)}\n${summary}`;
+          fs.writeFileSync(file, text);
+          await handlePostToolUse({
+            payload: {
+              session_id: 's1',
+              tool_name: 'Bash',
+              tool_input: { command: 'npm test' },
+              tool_response: { stdout: text.slice(0, 30000), stderr: '', persistedOutputPath: file, ...response },
+              cwd: dir,
+            },
+            dispatch: async (cmd, args) => {
+              outputs.push(args.output);
+              return captureCheckOutput(dbModule, { cwd: args.path, ...args, ok: args.ok === 'true' });
+            },
+            stateStore: st,
+          });
+        },
+        gate = (st) =>
+          handleVerifyGate({
+            payload: { session_id: 's1', cwd: dir },
+            dispatch: async (_cmd, args) => proofState(dbModule, { cwd: args.path }),
+            stateStore: st,
+          });
+
+      beforeEach(() => {
+        file = `${dir}-output.txt`;
+        outputs = [];
+      });
+      afterEach(() => fs.rmSync(file, { force: true }));
+
+      it('satisfies the gate when it is clean, and not when Vitest caught an error', async () => {
+        const st = store();
+        capture('npx vitest run', 'vitest-clean');
+        st.s.checkBaseline = gateBaseline(state());
+        st.s.editedFiles = [path.join(dir, 'src', 'ok.ts')];
+        write('src/ok.ts', '// edited\n');
+        expect((await gate(st)).reason).toMatch(/Re-run vitest/);
+
+        await npmTest(st, clean);
+        expect(outputs[0].length).toBeGreaterThan(400 * 1024);
+        expect(run('vitest').totals).toMatchObject({ proved: 10000, unproved: 0 });
+        expect(await gate(st)).toBeNull();
+
+        await npmTest(st, `${clean}     Errors  1 error\n`);
+        expect((await gate(st)).reason).toMatch(/New failures since the session started:\n {2}- vitest/);
+      });
+
+      it('reads only the end of the file, and falls back to the visible part without one', async () => {
+        vi.stubEnv('LAPIS_VERIFY_MAX_OUTPUT_CHARS', '1000');
+        resetConfigCache();
+        try {
+          await npmTest(store(), clean);
+          await npmTest(store(), clean, { stdout: clean, persistedOutputPath: `${file}.gone` });
+          await npmTest(store(), clean, { stdout: clean, persistedOutputPath: dir });
+        } finally {
+          vi.unstubAllEnvs();
+          resetConfigCache();
+        }
+        expect(outputs[0].length).toBeLessThanOrEqual(1000);
+        expect(outputs[0].endsWith(clean)).toBe(true);
+        expect(outputs.slice(1)).toEqual([clean, clean]);
+      });
+    });
+
+    it('a check that still runs in the background has no result yet, though it printed nothing', async () => {
+      const calls = [];
+      await handlePostToolUse({
+        payload: {
+          tool_name: 'Bash',
+          tool_input: { command: 'npx tsc --noEmit' },
+          tool_response: { stdout: '', stderr: '', backgroundTaskId: 'b1' },
+          cwd: dir,
+        },
+        dispatch: async (...call) => calls.push(call),
+        stateStore: store(),
+      });
+      expect(calls).toEqual([]);
     });
 
     it('PostToolUseFailure captures a failing check run', async () => {

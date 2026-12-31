@@ -143,7 +143,7 @@ function readGuardReason(payload, deps) {
     const rel = path.relative(matched.path || matched.name, absPath);
     return (
       `Blocked by LaPis read guard: ${rel} is indexed code in repo "${matched.path || matched.name}". ` +
-      'Whole-file reads are discouraged — use mcp__lapis__memory_code with mode "outline" (or "search") ' +
+      'Whole-file reads are discouraged — use mcp_lapis_memory_code with mode "outline" (or "search") ' +
       'for this file first; targeted reads with offset/limit are allowed for editing.'
     );
   }
@@ -193,7 +193,7 @@ function searchGuardReason(payload, deps) {
     const name = matched.name || matched.path;
     return (
       `Blocked by LaPis search guard: broad code search in indexed repo "${name}". ` +
-      'Use mcp__lapis__memory_code instead: mode "search" for semantic queries, ' +
+      'Use mcp_lapis_memory_code instead: mode "search" for words from names, comments and code, ' +
       '"outline" for file structure, "callers"/"callees" for hierarchy. ' +
       'For a single-symbol lookup, use a plain symbol pattern (no regex) or scope to one file.'
     );

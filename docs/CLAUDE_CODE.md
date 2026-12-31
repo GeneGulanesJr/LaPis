@@ -56,10 +56,10 @@ Run `lapis claude-code doctor` in the project. It runs five checks and exits wit
 | `better-sqlite3 native module` | SQLite does not load in this Node version. Reinstall LaPis with the Node you use now; in a checkout, run `npm install`. |
 | `database` | The database can't be opened or written. Check the permissions of `~/.pi/memory/`, and `db_path` if you set it. |
 | `MCP server config` | There is no LaPis server for this project, or its command no longer exists. Run `install` again. If you installed with `--mcp-name`, give `doctor` the same flag. |
-| `hooks config` | No settings file has LaPis hooks. Run `install` again. |
+| `hooks config` | No settings file has LaPis hooks, or two files have different ones, so that every hook runs twice. Run the `install` you want again. |
 | `session state store` | `~/.pi/memory/claude-sessions/` is not writable. |
 
-If `hooks config` lists two files, LaPis is installed twice. Remove one with `uninstall` or `uninstall --global`. `doctor` does not see whether you approved the server in Claude Code, and it does not check the [daemon](#daemon).
+If `hooks config` lists two files and passes, both hold the same hooks, and Claude Code runs them once. `doctor` does not see whether you approved the server in Claude Code, and it does not check the [daemon](#daemon).
 
 To see what Claude would get for a prompt:
 
@@ -82,6 +82,8 @@ All flags are in [`COMMANDS.md`](COMMANDS.md#claude-code-bridge). These are the 
 | `--bin <path>`: this project, from a checkout | `~/.claude.json`, under this project | `.claude/settings.local.json` | `.claude/CLAUDE.md` |
 
 The files of the default install hold no paths from your machine, so you can commit them for your team. Keep `.claude/settings.local.json` out of git.
+
+A new install of another kind replaces the earlier one in this project. Two places it leaves alone, with a warning that every hook runs twice: a settings file that is in git, because your team may use it, and the install for all projects.
 
 **How LaPis is started.** By default through `npx`. On every hook, `npx` asks the npm registry for the newest LaPis and installs a new release by itself; your prompts are not part of that request. To choose the time of an update yourself, or if the registry is slow or blocked, install LaPis globally and use `--bin lapis`, which starts it directly. `--bin ./memory-store.js` runs a checkout.
 
@@ -127,7 +129,7 @@ LaPis knows its own entries by `claude-code`, `hook` and the event name in `args
 
 ## Session summary
 
-Each session has one `session_summary` memory. LaPis rewrites it at the end of every turn, after a compaction and at the end of the session, so a session that is killed still leaves the summary of its last finished turn. One exception: after the check gate has sent Claude back, LaPis updates it only at the next prompt or at the end of the session. It holds:
+Each session has one `session_summary` memory. LaPis rewrites it at the end of every turn, after a compaction and at the end of the session, so a session that is killed still leaves the summary of its last finished turn. It holds:
 
 - the goal (your first prompt) and Claude's last reply;
 - the latest prompts, edited files and saved memories, newest first;
@@ -218,7 +220,7 @@ A session start deletes files that were not written for 24 hours; `lapis claude-
 | --- | --- | --- |
 | A turn, for checkpoints and cleanup | One reply of the model | One prompt, so both come much later |
 | A repo without an index | Indexed only with guardrails on, while the blocked call waits | Indexed in the background |
-| An outdated code index | Reported to the model | Updated at session start |
+| An outdated code index | Reported to the model | Updated at session start, and reported with `memory-code` results |
 | Injected text | Up to `context.max_injected_chars` (12,000) | Never more than 9,500 characters |
 | Long command output | Compressed | Not compressed |
 

@@ -24,9 +24,15 @@ const MAX_OPEN_CHECKS = 50,
   COUNT_FIELDS = ['proved', 'unproved', 'justified', 'flow_errors'],
   // How much a run covered (test files, or tests for pytest): tells a partial run from a full one.
   SCOPE_FIELDS = ['files', 'tests'],
+  // Coverage limits that the run missed: see lowCoverage().
+  OPTIONAL_FIELDS = [...SCOPE_FIELDS, 'low_coverage'],
   ADA_PAIR = { '.ads': '.adb', '.adb': '.ads' },
   MAX_SNAPSHOT_FILES = 2000,
   KEEP_RUNS = 20, // per repo and verifier
+  // The names Vitest and Jest look for by default.
+  TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\/.+\.[cm]?[jt]sx?$/i,
+  // What package.json calls the checkers that npm installs.
+  NPM_NAMES = { tsc: 'typescript|tsc|vue-tsc', eslint: 'eslint', vitest: 'vitest', jest: 'jest' },
   // A change to one of these can change every unit's result.
   PROJECT_FILE_RE = /(?:\.gpr|\.adc|(?:^|\/)(?:lakefile\.lean|lakefile\.toml|lean-toolchain|lake-manifest\.json))$/i;
 
@@ -110,7 +116,7 @@ function validateNeutral(raw) {
       }
       totals[f] = n;
     }
-    for (const f of SCOPE_FIELDS) {
+    for (const f of OPTIONAL_FIELDS) {
       const n = raw.totals[f];
       if (n != null && !(Number.isInteger(n) && n >= 0)) {
         return { error: `totals: "${f}" must be a non-negative integer` };
@@ -179,7 +185,7 @@ function totalsOf(units, given) {
   for (const f of COUNT_FIELDS) {
     t[f] = given ? given[f] : units.reduce((s, u) => s + u[f], 0);
   }
-  for (const f of SCOPE_FIELDS) {
+  for (const f of OPTIONAL_FIELDS) {
     if (given && given[f] != null) {
       t[f] = given[f];
     }
@@ -206,10 +212,20 @@ function openFailures(resultRows) {
     }));
 }
 
+/** Too little coverage in a run of all tests, as a failure that belongs to no file. */
+function lowCoverage(totals) {
+  const file = 'coverage',
+    check = { file, line: null, rule: 'below the threshold', message: '', status: 'unproved' };
+  return totals.low_coverage
+    ? [{ file, unit: file, line: null, status: 'unproved', proved: 0, unproved: 1, open_checks: [check] }]
+    : [];
+}
+
 /**
  * A run that covered fewer test files (or tests) than the largest kept run of
  * the same checker is partial: it says nothing about what it skipped, so the
- * newest full run's failures are kept alongside it.
+ * newest full run's failures are kept alongside it. Not those in a file that is
+ * gone, and a run without the deleted test files is a full one.
  */
 function partialInfo(sqlJson, run) {
   const scope = scopeOf(JSON.parse(run.totals_json));
@@ -225,20 +241,44 @@ function partialInfo(sqlJson, run) {
   if (scope.n >= max) {
     return null;
   }
-  const full = others.find((r) => r.n === max);
+  const exists = (file) => fs.existsSync(path.join(run.repo_root, file)),
+    [largest] = sqlJson('SELECT * FROM verifier_runs WHERE id = ?', [others.find((r) => r.n === max).id]),
+    // shortcut: pytest prints only how many tests ran, so after a deletion its full runs still look partial.
+    deleted = field === 'files' ? [...(changedSinceRun(run.repo_root, largest) || [])] : [],
+    size = max - deleted.filter((file) => TEST_FILE_RE.test(file) && !exists(file)).length;
+  if (scope.n >= size) {
+    return null;
+  }
+  const full = others.find((r) => r.n >= size),
+    totals = JSON.parse(full.totals_json),
+    rows = sqlJson('SELECT * FROM verifier_results WHERE run_id = ? ORDER BY file_path, line', [full.id]),
+    gone = rows.filter((u) => !exists(u.file_path));
+  totals.unproved = Math.max(0, totals.unproved - gone.reduce((n, u) => n + u.unproved, 0));
   return {
     checked: scope.n,
-    of: max,
+    of: size,
     unit: scope.unit,
     full_run: {
       run_id: full.id,
       ingested_at: full.ingested_at,
-      totals: JSON.parse(full.totals_json),
-      failures: openFailures(
-        sqlJson('SELECT * FROM verifier_results WHERE run_id = ? ORDER BY file_path, line', [full.id]),
-      ),
+      totals,
+      failures: [...openFailures(rows.filter((u) => !gone.includes(u))), ...lowCoverage(totals)],
     },
   };
+}
+
+/** Whether the project dropped a checker: package.json named it at that run (dependency or script) and no longer does. */
+function givenUp(root, run) {
+  // `@testing-library/jest-dom` is not Jest.
+  const name = new RegExp(`[\\s"](?:${NPM_NAMES[run.verifier]})[\\s"@]`);
+  try {
+    return (
+      !name.test(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) &&
+      name.test(git(root, ['show', `${run.commit_sha}:package.json`]))
+    );
+  } catch {
+    return false; // no package.json, now or then
+  }
 }
 
 function hashFile(root, file) {
@@ -441,14 +481,19 @@ function proofState({ sqlJson }, { cwd = process.cwd(), verifier } = {}) {
        (SELECT MAX(id) FROM verifier_runs WHERE repo_root = ? ${verifier ? 'AND verifier = ?' : ''} GROUP BY verifier)
      ORDER BY verifier`,
     verifier ? [root, verifier] : [root],
-  ).map((run) => {
-    const changed = changedSinceRun(root, run),
-      staleReason =
+  ).flatMap((run) => {
+    const changed = changedSinceRun(root, run);
+    if (!verifier && changed?.has('package.json') && NPM_NAMES[run.verifier] && givenUp(root, run)) {
+      return [];
+    }
+    const staleReason =
         changed === null
           ? `commit ${run.commit_sha.slice(0, 12)} not found`
           : [...changed].some((f) => PROJECT_FILE_RE.test(f))
             ? 'project file changed since the run'
             : null,
+      totals = JSON.parse(run.totals_json),
+      partial = partialInfo(sqlJson, run),
       units = sqlJson('SELECT * FROM verifier_results WHERE run_id = ? ORDER BY file_path, line', [run.id]).map(
         (u) => ({
           file: u.file_path,
@@ -463,6 +508,9 @@ function proofState({ sqlJson }, { cwd = process.cwd(), verifier } = {}) {
         }),
       ),
       summary = {};
+    if (!partial) {
+      units.push(...lowCoverage(totals)); // some of the tests alone can't reach the coverage of all
+    }
     for (const u of units) {
       summary[u.status] = (summary[u.status] || 0) + 1;
     }
@@ -477,10 +525,10 @@ function proofState({ sqlJson }, { cwd = process.cwd(), verifier } = {}) {
       ran_at: run.ran_at,
       ingested_at: run.ingested_at,
       stale_reason: staleReason,
-      totals: JSON.parse(run.totals_json),
+      totals,
       // Repo files edited after the run (any kind), so a clean run can still say "re-run".
       changed_since: changed ? [...changed].sort() : null,
-      partial: partialInfo(sqlJson, run),
+      partial,
       summary,
       units,
     };

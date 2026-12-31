@@ -84,7 +84,8 @@ Nothing updates the index while you edit. Run `reindex-repo` after you changed c
 | Where | Sign |
 | --- | --- |
 | `health-code-repo` | `stale: true` means that another commit is checked out than at the last run; uncommitted edits don't count. `scan.indexed_file_delta` is how many more files there are now than in the index; it is negative when files were deleted. |
-| Analysis commands in a shell, such as `lapis outline` | `_meta.freshness`, see [Code Analysis](COMMANDS.md#code-analysis). The `memory-code` tool doesn't show it. |
+| Analysis commands in a shell, such as `lapis outline` | `_meta.freshness`, see [Code Analysis](COMMANDS.md#code-analysis). |
+| `memory-code` over MCP (Claude Code, Hermes, other clients) | After new commits, a line `_meta: freshness: stale_index` with the result. Pi's `memory-code` doesn't show it. |
 | `get-code-source --symbol` | `stale: true` on a symbol whose code changed on disk; you then see the old version. For code that only moved, the line numbers are the current ones. |
 | `search-code`, `ranked-code-context` | None. They show the indexed text without looking at the file. |
 

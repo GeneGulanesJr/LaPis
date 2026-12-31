@@ -21,6 +21,7 @@ const fs = require('node:fs'),
     parseFlags,
     claudeProjectKey,
     isLapisHookHandler,
+    lapisHookIds,
     isLapisMcpEntry,
     readJson,
     resolveIo,
@@ -57,8 +58,9 @@ function resolveOnPath(command, env = process.env) {
 /** Locate the installed LaPis MCP entry across the three scopes. */
 function findMcpEntry(paths, mcpName, cwd) {
   const candidates = [
-    { scope: 'project', file: paths.projectMcp, get: (c) => c.mcpServers },
+    // The order in which Claude Code picks one of several servers with the same name.
     { scope: 'local', file: paths.claudeJson, get: (c) => c.projects?.[claudeProjectKey(cwd)]?.mcpServers },
+    { scope: 'project', file: paths.projectMcp, get: (c) => c.mcpServers },
     { scope: 'user', file: paths.claudeJson, get: (c) => c.mcpServers },
   ];
   for (const { scope, file, get } of candidates) {
@@ -183,6 +185,16 @@ function checkHooksConfig(paths) {
       name: 'hooks config',
       ok: false,
       detail: 'no LaPis hooks found — run `lapis claude-code install`',
+    };
+  }
+  // Claude Code runs the hooks of all three files, an identical one only once.
+  if (new Set(found.map(({ file }) => lapisHookIds(readJson(file)).toSorted().join())).size > 1) {
+    return {
+      name: 'hooks config',
+      ok: false,
+      detail:
+        `installed in different ways, so every hook runs twice: ${detail}. Keep one: repeat the \`install\` you want, ` +
+        'or take LaPis out of this project with `uninstall`, out of all others with `uninstall --global`',
     };
   }
   return { name: 'hooks config', ok: true, detail };

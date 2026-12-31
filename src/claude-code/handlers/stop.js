@@ -8,8 +8,8 @@
  * passive-capture on the last assistant message, the session's summary, then
  * progress checkpoint, dream and negative-recall flush. All fire-and-forget.
  *
- * Defensive: if payload.stop_hook_active is truthy, return immediately to avoid
- * re-entrancy loops.
+ * When a stop hook sent Claude back (payload.stop_hook_active), the same turn goes
+ * on: only the summary is written again, with the reply that replaces the rejected one.
  *
  * State writes route through mutateState so parallel PostToolUse hooks cannot
  * be clobbered by a stale snapshot (#228). Slow gateway dispatches run OUTSIDE
@@ -49,7 +49,7 @@ function extractInlineAssistantText(payload) {
   // Is resolved asynchronously inside runStopCapture (see resolveAssistantText)
   // So the file read never blocks handleStop's synchronous return.
   const inline = payload?.last_assistant_message || payload?.assistant_message,
-    inlineText = extractMessageText(inline);
+    inlineText = typeof inline === 'string' ? inline : extractMessageText(inline);
   if (typeof inlineText === 'string' && inlineText.trim()) {
     return inlineText;
   }
@@ -172,22 +172,29 @@ async function handleStop({ payload, dispatch, stateStore, getKnownRepos, getKno
   if (roleFilter?.only === 'verify-gate') {
     return handleVerifyGate({ payload, dispatch, stateStore });
   }
-  // Avoid re-entrancy: Claude Code sets stop_hook_active when already inside a
-  // Stop continuation. Bail out so we never create a feedback loop.
-  if (payload?.stop_hook_active) {
-    return null;
-  }
-
   const cwd = resolveCwd(payload.cwd),
     { project, repos } = resolveProjectForCwd(payload.cwd, getKnownRepos, getKnownProjects),
     claudeSessionId = payload.session_id,
-    now = Date.now(),
+    lastText = extractInlineAssistantText(payload);
+
+  if (payload.stop_hook_active) {
+    void saveSummary({
+      dispatch,
+      state: stateStore.loadState(claudeSessionId),
+      project,
+      cwd,
+      transcriptPath: payload.transcript_path,
+      lastReply: lastText,
+    }).catch(() => {});
+    return null;
+  }
+
+  const now = Date.now(),
     mutate = makeMutate(stateStore, claudeSessionId),
     turnCount = await mutate((state) => {
       state.turnCount += 1;
       return state.turnCount;
-    }),
-    lastText = extractInlineAssistantText(payload);
+    });
 
   // All capture work is fire-and-forget: Stop must not block Claude Code.
   void runStopCapture({
