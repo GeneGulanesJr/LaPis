@@ -11,7 +11,7 @@ async function indexRepo(args) {
     repoName = args.name || path.basename(repoPath);
   // Auto-switch to async when --async, when file count exceeds the configured
   // Threshold, or for explicit full reindex (already slow on large repos).
-  if (args.async === 'true' || args.mode === 'full') {
+  if (args.async === true || args.async === 'true' || args.mode === 'full') {
     return codeIndexingService.indexRepoAsyncInternal({}, repoPath, repoName, { mode: 'full' });
   }
   {
@@ -66,7 +66,7 @@ function cancelIndex(args) {
 
 function listIndexJobs(args) {
   return codeIndexingService.listIndexJobsInternal({
-    onlyRunning: args.running === 'true',
+    onlyRunning: args.running === true || args.running === 'true',
     limit: parseInt(args.limit || '20', 10),
   });
 }
