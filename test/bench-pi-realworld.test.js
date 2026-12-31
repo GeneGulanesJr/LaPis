@@ -16,8 +16,12 @@ const {
   prepareNoMemoryHome,
   createTaskRepo,
   gradeRun,
+  memoryUse,
+  summarizeBrief,
 } = require('../bench/realworld/bench-pi-realworld.js');
 const { checkDiff } = require('../bench/realworld/graders/check-diff.js');
+const { runTests } = require('../bench/realworld/graders/run-tests.js');
+const { projectMemory } = require('../bench/realworld/project-memory.js');
 
 const FIXTURE_CHECKOUT = 'cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3';
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -170,7 +174,114 @@ describe('realworld bench both arms', () => {
   });
 });
 
+describe('session-start brief comparison', () => {
+  const FIXTURES = path.join(REPO_ROOT, 'bench', 'realworld', 'fixtures'),
+    TASKS = path.join(REPO_ROOT, 'bench', 'realworld', 'tasks', 'brief'),
+    tasks = fs.readdirSync(TASKS).map((f) => JSON.parse(fs.readFileSync(path.join(TASKS, f), 'utf-8')));
+
+  it('gives the arms the same home except for context.brief', () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-arms-')),
+      configs = ['off', 'index', 'full'].map((brief) => {
+        const home = prepareMemoryOnHome(outDir, brief, {
+            packages: ['/lapis'],
+            context: { brief },
+            ownLapisHome: true,
+          }),
+          agent = path.join(home, '.pi', 'agent');
+        expect(JSON.parse(fs.readFileSync(path.join(agent, 'settings.json'), 'utf-8')).packages).toEqual(['/lapis']);
+        // The installed packages hold a clone of this repo; the task repo's own code must not find the seeds.
+        expect(fs.existsSync(path.join(agent, 'git'))).toBe(false);
+        expect(fs.existsSync(path.join(home, '.pi', 'memory'))).toBe(false);
+        return JSON.parse(fs.readFileSync(path.join(home, 'lapis-home', '.pi', 'memory', 'config.jsonc'), 'utf-8'));
+      });
+    expect(configs.map((c) => c.context)).toEqual([{ brief: 'off' }, { brief: 'index' }, { brief: 'full' }]);
+  });
+
+  it('hides the needed decisions among the memories of a grown project', () => {
+    for (const task of tasks) {
+      const rows = projectMemory(REPO_ROOT, task.setup.checkout, path.join(FIXTURES, task.setup.seed_project)),
+        named = rows.filter((row) => row.id).map((row) => row.id);
+      expect(rows.length).toBeGreaterThan(150);
+      expect(rows.map((row) => row.created_at)).toEqual(rows.map((row) => row.created_at).toSorted());
+      expect(JSON.stringify(rows)).not.toMatch(/co-authored-by/i);
+      expect(named).toEqual(expect.arrayContaining(task.success.decisions));
+      expect(fs.existsSync(path.join(FIXTURES, task.success.checks))).toBe(true);
+    }
+  });
+
+  it('tells apart what the brief listed, what the model opened, and what it read', () => {
+    const seeds = [
+        { id: 'errors', memory_id: 12, content: '**What**: Error messages start with a code\n**Why**: x' },
+        { id: 'limit', memory_id: 30, content: '**What**: A limit above 500 is an error\n**Why**: x' },
+        { id: 'order', memory_id: 31, content: '**What**: Lists are ordered by id\n**Why**: x' },
+      ],
+      event = (e) => JSON.stringify(e),
+      raw = [
+        event({
+          type: 'message_start',
+          message: {
+            role: 'custom',
+            content:
+              '## Memory Context\n\n### Project Brief\n- [#12] [decision] Error text (#99)\n- [#30] [decision] Limits\n\n' +
+              '### Prompt-Matched Memory\n- [decision] Order\n  What: Lists are ordered by id Why: x',
+          },
+        }),
+        event({ type: 'tool_execution_start', toolName: 'memory-get', args: { id: 12 } }),
+        event({
+          type: 'tool_execution_end',
+          result: { content: [{ type: 'text', text: '**What**: Error messages start with a code' }] },
+        }),
+        event({ type: 'tool_execution_start', toolName: 'memory-get', args: { id: 77 } }),
+        event({ type: 'tool_execution_start', toolName: 'memory-search', args: { query: 'x' } }),
+        'not json',
+      ].join('\n');
+    expect(memoryUse(raw, seeds)).toEqual({
+      searches: 1,
+      loads: 0,
+      listed: 2,
+      opened: 2,
+      opened_from_brief: 1,
+      decisions_listed: ['errors', 'limit'],
+      seen: ['errors', 'order'],
+    });
+  });
+
+  it('sums up each arm and leaves out sessions that crashed', () => {
+    const session = (side, oks, extra = {}) => ({
+        side,
+        error: null,
+        elapsed_ms: 1000,
+        usage: { active_tokens: 10, effective_tokens: 20 },
+        behavior: { assistant_turns: 3, tool_calls: 4 },
+        memory_use: { opened: 1, opened_from_brief: 1, searches: 0, loads: 0, seen: ['a'] },
+        grade: {
+          overall: oks.every(Boolean),
+          tests: { passed: 1, total: 1 },
+          checks: { functional: [{ id: 'f', ok: true }], decisions: oks.map((ok, i) => ({ id: 'ab'[i], ok })) },
+        },
+        ...extra,
+      }),
+      { arms, rows } = summarizeBrief([
+        session('brief-off', [true, false]),
+        session('brief-off', [false, false], { error: 'Timed out' }),
+        session('brief-index', [true, true]),
+      ]),
+      table = Object.fromEntries(rows.map(([label, ...cells]) => [label, cells]));
+    expect(arms).toEqual(['brief-off', 'brief-index']);
+    expect(table.Sessions).toEqual([1, 1]);
+    expect(table.Solved).toEqual(['0/1', '1/1']);
+    expect(table['Decisions kept']).toEqual(['1/2', '2/2']);
+    expect(table['Decisions violated']).toEqual([1, 0]);
+    expect(table['Needed decisions seen in full']).toEqual(['1/2', '1/2']);
+  });
+});
+
 describe('realworld bench graders', () => {
+  it('runs the task repo tests in a throwaway home, never the real one', () => {
+    const check = `node -e "process.exit(/lapis-rw-tests-/.test(process.env.HOME) && process.env.HOME === process.env.LAPIS_HOME ? 0 : 1)"`;
+    expect(runTests({ success: { tests: [check] } }, os.tmpdir())).toMatchObject({ passed: 1, total: 1 });
+  });
+
   it('accepts a new test file that matches a must_touch glob', () => {
     const dir = makeTaskRepo(null);
     fs.writeFileSync(path.join(dir, 'test/context-limit-override.test.js'), 'export {};\n');

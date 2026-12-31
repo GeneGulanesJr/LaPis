@@ -238,7 +238,10 @@ function memoryUse(raw, seeds) {
 }
 
 function openingWords(content) {
-  return content.replace(/^\*\*What\*\*:\s*/, '').slice(0, 60);
+  return content
+    .split('\n')[0]
+    .replace(/^\*\*What\*\*:\s*/, '')
+    .slice(0, 60);
 }
 
 // ══════════════════════════════════════════════════════════
