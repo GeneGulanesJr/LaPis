@@ -77,6 +77,10 @@ const PRESET_DETECTORS = [
       if (symbol.kind !== 'function' && symbol.kind !== 'method') {
         return null;
       }
+      // An abstract method has no body to forget.
+      if (/^(?:\w+\s+)*abstract\s+\w/.test(symbol.signature || '')) {
+        return null;
+      }
       try {
         const row = db.prepare('SELECT lines_of_code FROM symbol_complexity WHERE symbol_id = ?').get(symbol.id);
         if (row && row.lines_of_code === 0) {

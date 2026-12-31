@@ -91,6 +91,13 @@ describe('ast-patterns.js', () => {
       const result = detector.detect({ kind: 'class', body_preview: '' }, null);
       expect(result).toBeNull();
     });
+
+    it('should not flag abstract methods, which have no body to fill in', () => {
+      const detect = (signature) => detector.detect({ kind: 'method', signature, body_preview: '' }, null);
+      expect(detect('abstract area(): number')).toBeNull();
+      expect(detect('protected abstract get size(): number')).toBeNull();
+      expect(detect('abstract() {}')).not.toBeNull();
+    });
   });
 
   describe('eval_exec detector', () => {
