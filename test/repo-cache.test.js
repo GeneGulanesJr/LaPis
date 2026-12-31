@@ -1,4 +1,4 @@
-import { invalidateRepoCache, isRepoStale } from '../extensions/memory-layer/host/project-detector.ts';
+import { getKnownRepos, invalidateRepoCache, isRepoStale } from '../extensions/memory-layer/host/project-detector.ts';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,6 +47,25 @@ describe('repo-cache', () => {
       const worktree = path.join(dir, 'wt');
       git('worktree', 'add', '-q', '--detach', worktree, indexed);
       expect(isRepoStale(repo(indexed, worktree))).toBe(false);
+    });
+
+    it('knows the indexed commit from the repo list: stale after a commit, fresh again after a reindex', async () => {
+      const { dispatch } = require('../src/cli/gateway'),
+        stale = async () => {
+          invalidateRepoCache();
+          return isRepoStale((await getKnownRepos()).find((r) => r.name === 'stale-chain'));
+        };
+      git('init', '-q');
+      git('add', '-A');
+      commit('first');
+      await dispatch('index-repo', { path: dir, name: 'stale-chain' });
+      expect(await stale()).toBe(false);
+      fs.writeFileSync(path.join(dir, 'README.md'), 'docs only\n');
+      git('add', '-A');
+      commit('second');
+      expect(await stale()).toBe(true);
+      await dispatch('reindex-repo', { repo: 'stale-chain' });
+      expect(await stale()).toBe(false);
     });
 
     it('calls an index without a commit stale as soon as there is one', () => {
