@@ -93,7 +93,7 @@ function getDashboard(deps) {
     // ── Code Index ────────────────────────────────────────────
     {
       const codeIndexRaw = sqlJson(
-          'SELECT name, path, file_count, symbol_count, indexed_at, base_head FROM code_repos',
+          'SELECT name, path, file_count, symbol_count, indexed_at, head_commit FROM code_repos',
         ),
         codeIndex = codeIndexRaw.map((r) => ({
           name: r.name,
@@ -101,7 +101,7 @@ function getDashboard(deps) {
           fileCount: r.file_count,
           symbolCount: r.symbol_count,
           indexedAt: r.indexed_at,
-          base_head: r.base_head,
+          head_commit: r.head_commit,
           // IsStale is set by the extension command handler (requires git rev-parse)
         }));
 
