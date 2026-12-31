@@ -107,12 +107,18 @@ function topicQueryNeedles(query) {
   }
 
   const phrase = normalized.length <= 120 ? [normalized] : [];
-  const terms = (normalized.match(/[a-z0-9_.\/-]+/g) || [])
+  const terms = (normalized.match(/[\p{L}\p{N}\p{M}_.\/-]+/gu) || [])
     // Sentence punctuation is not part of the word: "list." must match "list".
     .map(trimTermPunctuation)
     .filter((term) => term.length >= 3 && !TOPIC_QUERY_STOP_WORDS.has(term));
 
-  const needles = [...new Set([...phrase, ...[...new Set(terms)].slice(0, TOPIC_QUERY_MAX_TERMS)])];
+  const needles = [
+    ...new Set(
+      [...phrase, ...[...new Set(terms)].slice(0, TOPIC_QUERY_MAX_TERMS)]
+        // SQLite lowers only a to z: "änderung" needs its capital form too, or it misses "Änderung".
+        .flatMap((needle) => [needle, needle.replace(/^\P{ASCII}/u, (letter) => letter.toUpperCase())]),
+    ),
+  ];
   return needles.length > 0 ? needles : [normalized.slice(0, 120)];
 }
 
@@ -143,7 +149,7 @@ function buildTopicQueryMatch(needles) {
 }
 
 // FTS candidate prefilter for the LIKE topic scan, so it no longer reads every row (#396).
-// _extractFtsTerms keeps only lowercase [a-z0-9] words without and/or/not, so no FTS operator reaches MATCH.
+// _extractFtsTerms keeps only lowercase words of letters and digits without and/or/not, so no FTS operator reaches MATCH.
 // Shortcut: mid-word substring hits (e.g. "index" in "reindex") are lost once FTS matches any row; add a trigram index if that matters.
 function topicFtsMatch(needles) {
   const terms = [...new Set(needles.flatMap((needle) => _extractFtsTerms(needle).split(' ')).filter(Boolean))];

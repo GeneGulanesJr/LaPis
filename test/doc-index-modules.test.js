@@ -154,6 +154,18 @@ describe('doc-index focused modules', () => {
         expect(results[0].snippet).toBe('description: Turnstile ledger entity: src/kiosk.ts status: stub Body.');
       }
     });
+
+    it('finds words with letters outside a to z', async () => {
+      write('de.md', '# Änderung der Größe\n\nDie Straße prüfen.\n');
+      write('ru.md', '# Поиск\n\nИсправить буквы.\n');
+      write('trap.md', '# Sum\n\nder gr e\n');
+      await repos.indexDocs(db, root, 'docletters');
+      const id = db.prepare("SELECT id FROM doc_repos WHERE name = 'docletters'").get().id,
+        titles = (query) => analytics.searchDocs(db, id, query).results.map((r) => r.title);
+      expect(titles('Größe der Änderung')).toEqual(['Änderung der Größe']);
+      expect(titles('STRAßE')).toEqual(['Änderung der Größe']);
+      expect(titles('поиск: буквы')).toEqual(['Поиск']);
+    });
   });
 
   it('extracts glossary terms from definition-style bold text', () => {

@@ -58,6 +58,24 @@ describe('context topic FTS prefilter', () => {
     expect(r.topicScans[1]).not.toContain('observations_fts MATCH');
   });
 
+  test.each([
+    ['Bitte die Änderung der Größe prüfen', 'Änderung am Upload'],
+    ['für die größe', 'Größe im Kopf'],
+    ['исправить путь', 'Исправить поиск'],
+    ['fix 数据库配置 please', '我的数据库配置'],
+  ])('matches words outside a to z: %s', (query, title) => {
+    // "sum" and "fung" are what is left of résumé and Prüfung without their other letters.
+    const r = run(
+      [
+        [title, '**What**: x'],
+        ['Summary of a fungus', '**What**: assume the rest'],
+      ],
+      `${query} résumé Prüfung`,
+    );
+
+    expect(r.titles).toEqual([title]);
+  });
+
   test('skips the cross-project full scan when FTS hits exist only in the current project', () => {
     const r = run(
       [
