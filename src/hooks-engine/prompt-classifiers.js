@@ -153,23 +153,46 @@ function isNavigationPrompt(prompt) {
   );
 }
 
+// Verbs that ask for a change of the code.
+const CHANGE_VERB =
+    '(?:add|create|build|implement|fix|refactor|modify|update|change|remove|delete|write|extend|extract|move|rename|migrate|wire up|integrate)\\b',
+  // {0,3}: without a limit, long pasted text could make the patterns below slow.
+  FILLERS = '(?:(?:please|also|now|just|then|first|and|but|so|ok|okay|hey|hi)[, ]+){0,3}',
+  LEAD = `[^a-z]*${FILLERS}`,
+  QUESTION =
+    '(?:(?:what|where|why|how|who)s?|which|when (?:is|are|do|does|did|will|should|can)|is|are|was|were|does|did|has|(?:do|have) (?:i|we|you|they)|should)\\b',
+  CHANGE_RE = new RegExp(`\\b${CHANGE_VERB}`),
+  SENTENCE_END_RE = /(?<=[.?!])\s+|[\r\n]+/,
+  ASKS_RE = new RegExp(`^${LEAD}(?:${QUESTION}|(?:can|could|would|will|explain|describe|tell me|show me)\\b)|\\?$`),
+  // "Fix it", "…, can you fix it?" and "Can you check the path and fix it?", but not "How do I add and remove it?".
+  ORDER_RE = new RegExp(
+    [
+      `^${LEAD}${CHANGE_VERB}`,
+      `(?:^[^a-z]*|, |\\band )${FILLERS}(?:can|could|would|will) (?:you|we) ${FILLERS}${CHANGE_VERB}`,
+      `^(?!${LEAD}${QUESTION}).*(?:, |\\b(?:and|then) )${FILLERS}${CHANGE_VERB}`,
+    ].join('|'),
+  );
+
 function isPreflightWorthyPrompt(prompt) {
   if (!prompt) {
     return false;
+  }
+  const normalized = prompt.toLowerCase();
+  // A verb such as "add" wins over topic words such as "file" or "decision". A prompt that asks something needs an order too.
+  if (CHANGE_RE.test(normalized)) {
+    const sentences = normalized.split(SENTENCE_END_RE);
+    return !sentences.some((s) => ASKS_RE.test(s)) || sentences.some((s) => ORDER_RE.test(s));
   }
   // Skip prompts that are purely questions/navigation/history
   if (isSourceAuthoritativePrompt(prompt) || isHistoricalMemoryPrompt(prompt) || isNavigationPrompt(prompt)) {
     return false;
   }
-  const normalized = prompt.toLowerCase();
-  // Heavily question-shaped prompts (starts with question words and no action verbs)
+  // Heavily question-shaped prompts (starts with question words)
   if (/^(what|where|when|who|how many|does|is there|can you explain|tell me about)\b/.test(normalized)) {
     return false;
   }
-  // Must contain at least one action/coding signal
+  // Must contain at least one other coding signal
   const codingSignals = [
-    /\b(add|create|build|implement|fix|refactor|modify|update|change|remove|delete)\b/,
-    /\b(write|extend|extract|move|rename|migrate|wire up|integrate)\b/,
     /\b(feature|bug|issue|test|function|module|component|endpoint|route)\b/,
     /\b(make it|ensure|so that|need to|should|let's|let me)\b/,
   ];
