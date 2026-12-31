@@ -107,8 +107,10 @@ function findRoutes(filePath, content) {
 // Which symbol a name stands for in a file (`list`, `users.list`, `this.list`), by the scope bindings of the index.
 function symbolFinder(db, repoId) {
   const bindingStmt = db.prepare(
-      `SELECT sr.resolved_symbol_id AS symbolId, sr.resolved_file_id AS fileId
+      // Through the join, a symbol that an incremental run replaced reads as unknown.
+      `SELECT s.id AS symbolId, sr.resolved_file_id AS fileId
        FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
+       LEFT JOIN code_symbols s ON s.id = sr.resolved_symbol_id
        WHERE b.file_id = ? AND b.name = ? AND b.scope_depth = 0 LIMIT 1`,
     ),
     inFileStmt = db.prepare('SELECT id FROM code_symbols WHERE file_id = ? AND name = ? LIMIT 1'),
