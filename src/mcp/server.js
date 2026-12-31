@@ -16,6 +16,7 @@ const path = require('node:path'),
   { toCallToolResult } = require('./translate-result'),
   { resolveCwd, projectFromCwd, resolveProjectKey } = require('../hooks-engine/project'),
   { getKnownRepos, getKnownProjects } = require('../platform/project-db'),
+  { relativePaths } = require('../platform/relative-paths'),
   SERVER_NAME = 'lapis',
   SERVER_VERSION = require('../../package.json').version || '0.0.0';
 
@@ -31,6 +32,15 @@ function detectMcpProject(cwd) {
   } catch {
     return projectFromCwd(resolved);
   }
+}
+
+/** Code results with the repo root named once instead of on every path. */
+function withRelativePaths(result, repo) {
+  const name = String(repo || result?._meta?.repo || result?.repo || '').toLowerCase(),
+    root = name && getKnownRepos().find((r) => r.name?.toLowerCase() === name)?.path;
+  return root && result && typeof result === 'object' && !Array.isArray(result) && !result.error
+    ? { paths_relative_to: root, ...relativePaths(result, root) }
+    : result;
 }
 
 /**
@@ -101,7 +111,7 @@ function createServer(opts = {}) {
         };
       }
 
-      return toCallToolResult(result);
+      return toCallToolResult(name === 'memory-code' ? withRelativePaths(result, args.repo) : result);
     }
   });
 

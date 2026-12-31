@@ -92,7 +92,7 @@ describe('MCP results: compact JSON + one-line _meta warning', () => {
 
   test('the absolute cap carries a pagination hint', () => {
     const out = toCallToolResult({ big: 'x'.repeat(200000) }).content[0].text;
-    expect(out).toMatch(/truncated: \d+ chars omitted — narrow the query or pass top\/limit/);
+    expect(JSON.parse(out)._truncated).toMatch(/^\d+ more characters of big — narrow the query or pass top\/limit$/);
   });
 });
 
@@ -128,7 +128,8 @@ describe('tool descriptions and help come from MODE_META', () => {
     expect(code.inputSchema.properties.top.default).toBe(20);
     expect(code.inputSchema.properties.depth.default).toBe(3);
     expect(code.inputSchema.properties.refresh.default).toBe(false);
-    expect(doc.inputSchema.properties.top.default).toBe(20);
+    // `top` counts results for search and characters for section: a default would cut a section to 20 characters.
+    expect(doc.inputSchema.properties.top.description).toContain('search: max results (default 20)');
     expect(search.inputSchema.properties.limit.default).toBe(10);
   });
 });

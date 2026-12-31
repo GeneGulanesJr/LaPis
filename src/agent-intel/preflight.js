@@ -119,7 +119,7 @@ function findSymbolRows(db, repoId, codeResults) {
         .prepare(
           `SELECT id, name, qualified_name, kind, file_path, start_line
          FROM code_symbols
-         WHERE repo_id = ? AND file_path = ? AND (name = ? OR qualified_name = ?)
+         WHERE file_id = (SELECT id FROM code_files WHERE repo_id = ? AND path = ?) AND (name = ? OR qualified_name = ?)
          LIMIT 3`,
         )
         .all(repoId, item.file, item.symbol, item.qualified_name || item.symbol);
@@ -219,7 +219,7 @@ function getDocMatches(db, task, codeRepo, limit) {
   const docRepos = listDocRepos(db, codeRepo),
     out = [];
   for (const repo of docRepos) {
-    const result = docIndex.searchDocs(db, repo.id, task, {});
+    const result = docIndex.searchDocs(db, repo.id, task, { limit: limit - out.length, closeOnly: true });
     for (const item of result.results || []) {
       out.push({
         repo: repo.name,
@@ -356,7 +356,7 @@ function preflight(deps, args) {
       runtimeHotness = (() => {
         try {
           const enrichment = require('./symbol-enrichment');
-          enrichedCodeItems = codeItems.slice(0, 5).map((item) => {
+          enrichedCodeItems = codeItems.map((item) => {
             const symRow = symbolRows.find((s) => s.name === item.symbol && s.file_path === item.file);
             if (symRow) {
               const meta = enrichment.getSymbolMeta(db, symRow.id);
@@ -446,7 +446,7 @@ function preflight(deps, args) {
 function agentPack(deps, args) {
   const result = preflight(deps, args),
     relevantSymbols = !result.error
-      ? result.likely_existing_code.slice(0, 8).map((item) => ({
+      ? result.likely_existing_code.map((item) => ({
           symbol: item.symbol,
           file: item.file,
           line: item.line,
@@ -454,11 +454,12 @@ function agentPack(deps, args) {
         }))
       : undefined,
     pastDecisions = !result.error
-      ? result.similar_past_tasks.slice(0, 5).map((memory) => ({
-          id: memory.id,
-          title: memory.title,
-          type: memory.type,
-          snippet: memory.snippet,
+      ? result.similar_past_tasks.map(({ id, title, type, snippet, auto_captured }) => ({
+          id,
+          title,
+          type,
+          snippet,
+          ...(auto_captured ? { auto_captured } : {}),
         }))
       : undefined,
     mustRead = !result.error

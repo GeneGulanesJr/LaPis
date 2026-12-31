@@ -123,6 +123,94 @@ describe('memory tool renderer safety', () => {
     expect(allowed.content[0].text).toContain('large unrelated content');
   });
 
+  it('memory-get reads several memories in one call and reports the ones it cannot give', async () => {
+    const memory = (id, project = 'app') => ({
+        id,
+        title: `T${id}`,
+        type: 'decision',
+        scope: 'project',
+        project,
+        content: `body ${id}`,
+      }),
+      mem = vi.fn().mockResolvedValue({
+        memories: [memory(1), memory(2, 'other')],
+        errors: [{ id: 9, error: 'Observation not found' }],
+      }),
+      state = {
+        currentProject: 'app',
+        pendingRecallFeedback: new Map([
+          [1, {}],
+          [2, {}],
+          [5, {}],
+        ]),
+      },
+      tool = captureNamedTool(registerMemoryTools, { state, mem, memCmd: vi.fn(), trustIcon: vi.fn() }, 'memory-get'),
+      { content, isError } = await tool.execute('id', { ids: [1, 2, 9] }, undefined, vi.fn(), {});
+    expect(mem).toHaveBeenCalledWith('get', { id: '1,2,9' });
+    expect(isError).not.toBe(true);
+    expect(content[0].text).toContain('body 1');
+    expect(content[0].text).not.toContain('body 2');
+    expect(content[0].text).toContain('Memory #2 belongs to project "other"');
+    expect(content[0].text).toContain('Memory #9: Observation not found');
+    expect([...state.pendingRecallFeedback.keys()]).toEqual([5]);
+    expect((await tool.execute('id', {}, undefined, vi.fn(), {})).isError).toBe(true);
+  });
+
+  it('memory-load-context prints the memories, not only their titles', async () => {
+    const mem = vi.fn().mockResolvedValue({
+        observations: [
+          {
+            id: 1,
+            type: 'decision',
+            title: 'Use WAL',
+            content: '**What**: WAL mode\n**Why**: readers',
+            trust_score: 1,
+          },
+          { id: 2, type: 'bugfix', title: 'Long one', content: 'What: in short', _truncated: true, trust_score: 1 },
+          { id: 3, type: 'bugfix', title: 'Title only', content: '', _truncated: true, trust_score: 1 },
+        ],
+        stats: { total_memories: 3 },
+      }),
+      deps = { state: { currentProject: 'app' }, mem, memCmd: vi.fn(), trustIcon: () => '' },
+      tool = captureNamedTool(registerMemoryTools, deps, 'memory-load-context'),
+      [{ text }] = (await tool.execute('id', { query: 'db', 'token-budget': 900 }, undefined, vi.fn(), {})).content;
+    expect(mem.mock.calls[0][1]['token-budget']).toBe('900');
+    expect(text).toContain('- [#1] [decision] Use WAL\n  **What**: WAL mode\n  **Why**: readers\n');
+    expect(text).toContain('- [#2] [bugfix] Long one (shortened: memory-get for all of it)\n  What: in short\n');
+    expect(text).toMatch(/- \[#3\] \[bugfix\] Title only \(shortened[^\n]*\)$/m);
+  });
+
+  it('memory-search marks a partial match, which carries only a snippet', async () => {
+    const mem = vi.fn().mockResolvedValue({
+        results: [
+          { id: 1, type: 'decision', title: 'Full', content: 'all of it' },
+          { id: 2, type: 'decision', title: 'Close', snippet: '»most« of it', partial: true },
+        ],
+      }),
+      deps = { state: { currentProject: 'app' }, mem, memCmd: vi.fn(), trustIcon: () => '' },
+      tool = captureNamedTool(registerMemoryTools, deps, 'memory-search'),
+      [{ text }] = (await tool.execute('id', { query: 'most of it' }, undefined, vi.fn(), {})).content;
+    expect(text).toContain('- [#1] [decision] Full\n  all of it');
+    expect(text).toContain('- [#2] [decision] Close (partial match: memory-get for the text)\n  »most« of it');
+  });
+
+  it('memory-code prints paths relative to the repo root and names the root once', async () => {
+    const tool = captureTool(registerCodeTools, {
+        mem: vi
+          .fn()
+          .mockResolvedValue({ symbol: 'x', callers: [{ depth: 1, name: 'y', file_path: '/repo/app/src/y.js' }] }),
+        memStreaming: vi.fn(),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
+        formatCodeResult,
+        invalidateRepoCache: vi.fn(),
+      }),
+      [{ text }] = (await tool.execute('id', { mode: 'callers', repo: 'app', symbol: 'x' }, undefined, vi.fn(), {}))
+        .content;
+    expect(text).toContain('y (src/y.js)');
+    expect(text.match(/\/repo\/app/g)).toHaveLength(1);
+    expect(text).toContain('Paths are relative to /repo/app');
+  });
+
   it('normalizes malformed results into Pi-renderable text results', () => {
     expectRenderable(normalizeToolResult(undefined));
     expectRenderable(normalizeToolResult({}));
@@ -185,7 +273,7 @@ describe('memory tool renderer safety', () => {
           deps: {
             mem: vi.fn().mockResolvedValue(undefined),
             memStreaming: vi.fn(),
-            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
             formatCodeResult: vi.fn(),
           },
           params: { mode: 'deps', repo: 'app' },
@@ -195,7 +283,7 @@ describe('memory tool renderer safety', () => {
           deps: {
             mem: vi.fn().mockResolvedValue({ error: 'boom' }),
             memStreaming: vi.fn(),
-            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
             formatCodeResult: vi.fn(),
           },
           params: { mode: 'deps', repo: 'app' },
@@ -205,7 +293,7 @@ describe('memory tool renderer safety', () => {
           deps: {
             mem: vi.fn().mockResolvedValue({ edges: [] }),
             memStreaming: vi.fn(),
-            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
             formatCodeResult: vi.fn(() => {
               throw new Error('format failed');
             }),
@@ -219,7 +307,7 @@ describe('memory tool renderer safety', () => {
               throw new Error('db locked');
             }),
             memStreaming: vi.fn(),
-            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+            getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
             formatCodeResult: vi.fn(),
           },
           params: { mode: 'deps', repo: 'app' },
@@ -259,7 +347,7 @@ describe('memory tool renderer safety', () => {
       tool = captureTool(registerCodeTools, {
         mem: vi.fn().mockResolvedValue({ file: 'src', classes, standalone, truncated: true }),
         memStreaming: vi.fn(),
-        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
         formatCodeResult: vi.fn(() => 'File outline'),
         invalidateRepoCache: vi.fn(),
       }),
@@ -284,7 +372,7 @@ describe('memory tool renderer safety', () => {
           data: { file: 'src/large.js', classes: [], standalone },
         }),
         memStreaming: vi.fn(),
-        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
         formatCodeResult,
         invalidateRepoCache: vi.fn(),
       }),
@@ -306,7 +394,7 @@ describe('memory tool renderer safety', () => {
       tool = captureTool(registerCodeTools, {
         mem,
         memStreaming: vi.fn(),
-        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
         formatCodeResult,
         invalidateRepoCache: vi.fn(),
       }),
@@ -372,7 +460,7 @@ describe('memory tool renderer safety', () => {
       tool = captureTool(registerCodeTools, {
         mem,
         memStreaming: vi.fn(),
-        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
         formatCodeResult,
         invalidateRepoCache: vi.fn(),
       }),
@@ -407,7 +495,7 @@ describe('memory tool renderer safety', () => {
       tool = captureTool(registerCodeTools, {
         mem,
         memStreaming: vi.fn(),
-        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app' }]),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: '/repo/app' }]),
         formatCodeResult,
         invalidateRepoCache: vi.fn(),
       }),

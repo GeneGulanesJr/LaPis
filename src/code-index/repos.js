@@ -334,6 +334,23 @@ function createCodeIndexRepository(deps) {
       sqlRun('DELETE FROM code_repos WHERE id = ?', [repo.id]);
       return true;
     },
+    /** Symbols with this name (or `Class.method`): functions and types before variables, short paths first. */
+    findSymbolsByName({ repoId, symbolName, filePath = null }) {
+      return sqlJson(
+        `SELECT name, qualified_name, kind, file_id, file_path, start_line, end_line, start_byte, end_byte
+         FROM code_symbols
+         WHERE repo_id = ? AND ${/[.:]/.test(symbolName) ? 'qualified_name' : 'name'} = ?
+           ${filePath ? "AND REPLACE(file_path, '\\', '/') = REPLACE(?, '\\', '/')" : ''}
+         ORDER BY CASE
+             WHEN kind IN ('function', 'method', 'class', 'interface', 'enum', 'type') THEN 0
+             WHEN kind IN ('import', 'dynamic_import', 'test', 'config_key') THEN 2 ELSE 1
+           END, length(file_path), start_line`,
+        filePath ? [repoId, symbolName, filePath] : [repoId, symbolName],
+      );
+    },
+    getFileContent(fileId) {
+      return sqlJson('SELECT content FROM code_files WHERE id = ?', [fileId])[0]?.content ?? '';
+    },
     findSymbolSource({ repoName, filePath, symbolName }) {
       // Stored file paths are platform-native. Try the indexed fast path
       // first, then fall back to separator-insensitive matching so a

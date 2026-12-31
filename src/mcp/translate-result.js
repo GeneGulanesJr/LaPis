@@ -33,14 +33,76 @@ function stripTuiArtifacts(text) {
     .trim();
 }
 
-function truncate(text, max = 100000) {
+const MAX_CHARS = 100000,
+  NARROW_HINT = 'narrow the query or pass top/limit';
+
+function truncate(text, max = MAX_CHARS) {
   if (typeof text !== 'string') {
     return text;
   }
   if (text.length <= max) {
     return text;
   }
-  return `${text.slice(0, max)}\n…[truncated: ${text.length - max} chars omitted — narrow the query or pass top/limit]`;
+  return `${text.slice(0, max)}\n…[truncated: ${text.length - max} chars omitted — ${NARROW_HINT}]`;
+}
+
+/** Every list and long text inside a value, with where it sits and how long it is as JSON. */
+function measure(value, at = '', found = []) {
+  if (value && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      const where = Array.isArray(value) ? `${at}[]` : at ? `${at}.${key}` : key;
+      if (Array.isArray(item) && item.length > 1) {
+        found.push({ rows: item, where, size: JSON.stringify(item).length });
+      } else if (typeof item === 'string') {
+        found.push({ holder: value, key, where, size: item.length });
+      }
+      measure(item, where, found);
+    }
+  }
+  return found;
+}
+
+/**
+ * JSON within `max` characters. Cutting the text would leave broken JSON that looks
+ * complete, so whole rows go from the end of the longest list, and a text is cut only
+ * when no long list is left; `_truncated` says what is missing.
+ */
+function fitJson(value, max = MAX_CHARS) {
+  let text = JSON.stringify(value);
+  if (text.length <= max) {
+    return text;
+  }
+  const copy = JSON.parse(text),
+    left = {},
+    render = () => {
+      const missing = Object.entries(left).map(([where, n]) => `${n} more ${where}`);
+      return JSON.stringify({ _truncated: `${missing.join(', ')} — ${NARROW_HINT}`, ...copy });
+    };
+  // Each round shortens the largest list or text; the bound only guards against a value nothing can shorten.
+  for (let round = 0; round < 50 && text.length > max; round++) {
+    const parts = measure(copy).toSorted((a, b) => b.size - a.size),
+      list = parts.find((p) => p.rows),
+      largest = list && list.size > max / 20 ? list : parts.find((p) => p.holder);
+    let over = text.length - max + 200;
+    if (!largest) {
+      break;
+    }
+    if (largest.rows) {
+      let n = 0;
+      while (over > 0 && largest.rows.length > 1) {
+        over -= JSON.stringify(largest.rows.pop()).length + 1;
+        n++;
+      }
+      left[largest.where] = (left[largest.where] || 0) + n;
+    } else {
+      const { holder, key, where, size } = largest,
+        cut = Math.min(over, size);
+      holder[key] = `${holder[key].slice(0, size - cut)}…`;
+      left[`characters of ${where}`] = (left[`characters of ${where}`] || 0) + cut;
+    }
+    text = render();
+  }
+  return truncate(text, max);
 }
 
 /**
@@ -110,18 +172,18 @@ function toCallToolResult(result) {
   // Dispatch results (search results, outlines, analysis, etc.). Compact, not
   // pretty-printed: the indentation was ~20% of every payload and the model
   // reads JSON either way.
+  const warning = metaWarning(r);
   let text;
   try {
-    text = JSON.stringify(r);
+    text = fitJson(r);
   } catch {
-    text = String(r);
+    text = truncate(String(r));
   }
-  const warning = metaWarning(r);
   return {
-    content: [{ type: 'text', text: truncate(stripTuiArtifacts(warning ? `${warning}\n${text}` : text)) }],
+    content: [{ type: 'text', text: stripTuiArtifacts(warning ? `${warning}\n${text}` : text) }],
   };
 }
 
-module.exports = { toCallToolResult, stripTuiArtifacts, truncate, metaWarning };
+module.exports = { toCallToolResult, stripTuiArtifacts, truncate, fitJson, metaWarning };
 // Re-export for tests that want to assert the regex is unused externally
 module.exports.LEADING_ICON_RUN = LEADING_ICON_RUN;

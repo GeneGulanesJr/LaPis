@@ -116,7 +116,6 @@ const TRUST_DELTA = {
     TOKEN_BUDGET_MIN: 500,
     TRUNCATE_CONTENT_CHARS: 100,
     HEADERS_ONLY_LIMIT: 3,
-    NEVER_TRUNCATE_TYPES: ['decision', 'architecture'],
   },
   PAGERANK = {
     DAMPING_FACTOR: 0.85,

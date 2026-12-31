@@ -190,8 +190,8 @@ set the floors directly:
   small-window profile). **Reindex to apply**:
   `memory-code reindex-repo --repo <name> --mode full`. Existing indexes keep
   their old previews (and old duplicate fingerprints) until then.
-- `search.content_chars` (1200): content returned with each memory-search hit.
-- `search.fts_terms` (8): FTS terms kept from a query (AND→OR→LIKE degradation unchanged).
+- `search.content_chars` (1200): content returned with each memory-search hit, and with doc-search hits when `content` is on. `memory-doc section` returns the whole section.
+- `search.fts_terms` (8): FTS terms kept from a query, for memory and doc search. All terms first; memories or sections with more than half of them fill up the rest.
 - `search.candidate_multiplier` (6), `body_match_lines` (50), `body_match_chars`
   (400), `body_scan_files` (300), `outline_files` (100): code-search sizing.
 
@@ -209,7 +209,7 @@ set the floors directly:
 | `context_limit`             | `5`                                  | Default context-packet size for the `context` command.                  |
 | `tier_config_path`          | `~/.pi/memory/tier.jsonc`            | Path to the tool tier configuration file.                               |
 | `async_index_file_threshold` | `500`                                | File count at which `index-repo` auto-switches to async.                |
-| `auto_index.enabled`        | `true`                               | Claude Code bridge: start a detached background `index-repo` when a hook sees an unindexed git repo, and keep the repo's doc index current at each session start. Override with `LAPIS_AUTO_INDEX=0\|1` (env wins). See [Auto-indexing](CLAUDE_CODE.md#auto-indexing). |
+| `auto_index.enabled`        | `true`                               | Claude Code bridge: start a detached background `index-repo` when a hook sees an unindexed git repo, and refresh the repo's code and doc index at each session start. Override with `LAPIS_AUTO_INDEX=0\|1` (env wins). See [Auto-indexing](CLAUDE_CODE.md#auto-indexing). |
 | `output_compression.*`      | `{ enabled: true, mode: "auto", min_chars: 2000, min_savings_percent: 30 }` | Output compression defaults for the `run` subcommand and extension tool guardrails. Raw output is spilled to `~/.pi/memory/spill/<hash>.txt` first. |
 | `context.*`                 | see [Context budget](#context-budget-context) | The single model-aware budget every transport reads. |
 | `search.*`                  | see [Index quality](#index-quality-symbol_body_lines-search) | One-shot retrieval sizing (content chars, FTS terms, code-search caps). |

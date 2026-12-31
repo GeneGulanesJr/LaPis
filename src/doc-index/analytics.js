@@ -1,11 +1,14 @@
 const fs = require('fs'),
   path = require('path'),
   { RESULT_LIMITS } = require('../../constants'),
-  { getConfig } = require('../../config');
+  { getConfig } = require('../../config'),
+  { extractFtsTerms, matchesMost } = require('../platform/fts-terms');
 
 // Section excerpt kept on a search hit. `preflight.relevant_docs[].snippet` was
 // always empty because searchDocs deleted the content and returned no excerpt.
-const SNIPPET_CHARS = 240;
+const SNIPPET_CHARS = 240,
+  // Safety cap on a section read; a section is otherwise returned whole.
+  SECTION_CHARS = 50000;
 
 function sectionSnippet(content, chars = SNIPPET_CHARS) {
   if (typeof content !== 'string') {
@@ -31,7 +34,7 @@ function searchDocs(db, repoId, query, opts) {
     JOIN doc_sections ds ON ds.id = doc_sections_fts.rowid
     JOIN doc_files df ON df.id = ds.file_id
     WHERE doc_sections_fts MATCH ? AND ds.repo_id = ?`;
-  const params = [query, repoId];
+  const params = [repoId];
   if (opts.level) {
     sql += ' AND ds.level = ?';
     params.push(opts.level);
@@ -45,9 +48,26 @@ function searchDocs(db, repoId, query, opts) {
     limit = Number.isFinite(asked) && asked > 0 ? Math.floor(asked) : RESULT_LIMITS.DOC_SEARCH_LIMIT,
     chars = contentChars();
   sql += ' ORDER BY rank LIMIT ?';
-  params.push(limit);
+  const terms = extractFtsTerms(String(query)).split(' '),
+    // No usable word ("CI", "how to"): quote the raw text so it cannot be a syntax error.
+    match = terms[0] ? terms.join(' ') : `"${String(query).replace(/"/g, '""')}"`;
   try {
-    const results = db.prepare(sql).all(...params);
+    const statement = db.prepare(sql),
+      results = statement.all(match, ...params, limit);
+    let degraded;
+    if (results.length < limit && terms.length > 1) {
+      // Beside a full match, or when nobody asked (`closeOnly`), a partial match needs most of the words.
+      const seen = new Set(results.map((r) => r.id)),
+        closeOnly = seen.size > 0 || opts.closeOnly,
+        partial = statement
+          .all(terms.join(' OR '), ...params, limit * RESULT_LIMITS.SEARCH_MULTIPLIER)
+          .filter((r) => !seen.has(r.id) && (!closeOnly || matchesMost(`${r.title} ${r.content}`, terms)))
+          .slice(0, limit - seen.size);
+      if (seen.size === 0 && partial.length > 0) {
+        degraded = 'or';
+      }
+      results.push(...partial);
+    }
     for (const r of results) {
       const content = r.content || '',
         hasCode = content.includes('```'),
@@ -78,7 +98,7 @@ function searchDocs(db, repoId, query, opts) {
       delete r.content_hash;
       delete r.content_length;
     }
-    return { results };
+    return degraded ? { results, degraded } : { results };
   } catch (e) {
     return { error: `Search failed: ${e.message}` };
   }
@@ -86,7 +106,7 @@ function searchDocs(db, repoId, query, opts) {
 
 /**
  * Read one section's body (the section-content read path for a search hit).
- * Content is capped to config.search.content_chars like search results.
+ * `opts.limit` (characters) overrides the SECTION_CHARS safety cap.
  */
 function getSectionContent(db, repoId, sectionId, opts = {}) {
   const row = db
@@ -100,7 +120,7 @@ function getSectionContent(db, repoId, sectionId, opts = {}) {
     return { error: `Section ${sectionId} not found in this repo.` };
   }
   const chars =
-      Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0 ? Math.floor(Number(opts.limit)) : contentChars(),
+      Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0 ? Math.floor(Number(opts.limit)) : SECTION_CHARS,
     content = row.content || '';
   return {
     id: row.id,
@@ -110,6 +130,7 @@ function getSectionContent(db, repoId, sectionId, opts = {}) {
     file_path: row.file_path,
     content: content.length > chars ? `${content.slice(0, chars - 1)}…` : content,
     truncated: content.length > chars,
+    content_length: content.length,
   };
 }
 

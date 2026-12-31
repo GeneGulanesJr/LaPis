@@ -4,7 +4,7 @@ function mapSearchRows(rows) {
   return (rows || []).map((r) => ({
     id: r.id,
     title: r.title || '',
-    content: r.snippet || r.content || '',
+    content: r.content || r.snippet || '',
     type: r.type || '',
     scope: r.scope || '',
     topicKey: r.topic_key || null,

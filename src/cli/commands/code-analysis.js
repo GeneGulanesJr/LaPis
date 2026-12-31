@@ -320,7 +320,7 @@ function register(commands, deps) {
           symbol: args.symbol || null,
           file: args.file || null,
           depth: args.depth ? parseInt(args.depth) : 2,
-          top: args.top ? parseInt(args.top) : 10,
+          top: args.top,
           days: args.days ? parseInt(args.days) : 90,
         }),
       dispatchDeps,

@@ -68,6 +68,9 @@ async function save(deps, args) {
   return result;
 }
 
+// How much of an edit's old and new value memory-get shows; --full-history true gives all of it.
+const VERSION_VALUE_CHARS = 200;
+
 // Same guard Pi's memory-get applies: a project-scoped memory of another project
 // Needs allow-cross-project. Callers that pass no --current-project are unguarded.
 function crossProjectBlock(args, obs) {
@@ -89,27 +92,39 @@ function crossProjectBlock(args, obs) {
   };
 }
 
+/** One memory by --id, or several (`--id 1,2,3`) as { memories, errors }. */
 function get(deps, args) {
-  const { jsonErrNoExit } = deps,
-    id = args.id,
-    memoryRepository = id ? getMemoryRepository(deps) : undefined,
-    rows = id ? memoryRepository.getObservation(id) : undefined,
-    obs = id && !(rows.length === 0) ? rows[0] : undefined,
-    links = id && !(rows.length === 0) ? memoryRepository.getSymbolLinksForMemory(id) : undefined,
-    recallResult =
-      id && !(rows.length === 0)
-        ? (() => {
-            if (links.length > 0) {
-              obs.symbols = links;
-            }
-
-            return memoryRepository.getRecallCountForMemory(id);
-          })()
-        : undefined;
-  if (!id) {
-    return jsonErrNoExit('Missing --id');
+  const ids = [
+    ...new Set(
+      String(args.id ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (ids.length === 0) {
+    return deps.jsonErrNoExit('Missing --id');
   }
-  if (rows.length === 0) {
+  if (ids.length === 1) {
+    return getOne(deps, args, ids[0]);
+  }
+  const memories = [],
+    errors = [];
+  for (const id of ids) {
+    const obs = getOne(deps, args, id);
+    if (obs.error) {
+      errors.push({ id: Number(id), error: obs.error });
+    } else {
+      memories.push(obs);
+    }
+  }
+  return { memories, ...(errors.length > 0 ? { errors } : {}) };
+}
+
+function getOne(deps, args, id) {
+  const memoryRepository = getMemoryRepository(deps),
+    [obs] = memoryRepository.getObservation(id);
+  if (!obs) {
     return { error: 'Observation not found' };
   }
   const blocked = crossProjectBlock(args, obs);
@@ -121,8 +136,18 @@ function get(deps, args) {
     obsDA.insertRecallLog(deps, [{ memoryId: obs.id, sessionId: Number(args['session-id']), query: null }]);
   }
 
-  obs.recall_count = recallResult[0].cnt;
-  obs.versions = memoryRepository.getObservationVersions ? memoryRepository.getObservationVersions(id) : [];
+  const links = memoryRepository.getSymbolLinksForMemory(id),
+    versions = memoryRepository.getObservationVersions ? memoryRepository.getObservationVersions(id) : [],
+    // Every edit stores the old and the new text in full: up to 20 times the memory itself.
+    short = (text) =>
+      args['full-history'] !== 'true' && text?.length > VERSION_VALUE_CHARS
+        ? `${text.slice(0, VERSION_VALUE_CHARS)}…`
+        : text;
+  if (links.length > 0) {
+    obs.symbols = links;
+  }
+  obs.recall_count = memoryRepository.getRecallCountForMemory(id)[0].cnt;
+  obs.versions = versions.map((v) => ({ ...v, old_value: short(v.old_value), new_value: short(v.new_value) }));
   obs.relations = memoryRepository.getObservationRelations ? memoryRepository.getObservationRelations(id) : [];
   return obs;
 }

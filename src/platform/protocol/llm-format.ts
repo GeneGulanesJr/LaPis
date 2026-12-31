@@ -7,6 +7,228 @@ function safePop(val: any): string {
   return String(val ?? '');
 }
 
+// A list the engine did not limit: show `max` of them and say how many are left out.
+function capped(items: any[], max: number, line: (item: any) => string): string[] {
+  const lines = items.slice(0, max).map(line);
+  if (items.length > max) {
+    lines.push(`  … (+${items.length - max} more)`);
+  }
+  return lines;
+}
+
+function clip(value: unknown, max: number): string {
+  const text = String(value);
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function oneLine(value: unknown): string {
+  return String(value).replace(/\s+/g, ' ').trim();
+}
+
+// The marker for rows the engine left out, when it says how many there were.
+function leftOut(total: number | undefined, shown: number): string[] {
+  return total && total > shown ? [`  … (+${total - shown} more; raise top)`] : [];
+}
+
+// A heading and its lines, or nothing when the list is empty.
+function section(title: string, lines: string[]): string[] {
+  return lines.length ? ['', title, ...lines] : [];
+}
+
+function symbolLine(s: any, indent: string): string {
+  const range = s.start_line ? ` (L${s.start_line}-${s.end_line ?? '?'})` : '';
+  return `${indent}${s.assessment ? `[${s.assessment}] ` : ''}${s.kind ?? '?'} ${s.name ?? '?'}${s.signature ? `: ${clip(s.signature, 60)}` : ''}${range}`;
+}
+
+function outlineLines(outline: any): string[] {
+  return [
+    ...(outline.classes || []).map((c: any) =>
+      [`  📦 ${c.name ?? '?'}`, ...(c.methods || []).map((m: any) => symbolLine(m, '    '))].join('\n'),
+    ),
+    ...(outline.standalone || []).map((s: any) => symbolLine(s, '  ')),
+  ];
+}
+
+// One line per file: a popular symbol has dozens of callers in a few files.
+function callLines(items: any[]): string[] {
+  const files = new Map<string, string[]>();
+  for (const c of items) {
+    const file = c.file_path ?? 'not in the index';
+    if (!files.has(file)) {
+      files.set(file, []);
+    }
+    files.get(file)!.push(`${c.name ?? c.callee_name ?? '?'}${c.depth > 1 ? ` [depth ${c.depth}]` : ''}`);
+  }
+  return [...files].map(([file, names]) => `  ${file}: ${names.join(', ')}`);
+}
+
+const reachedFile = (f: any) =>
+    `  [${(f.reachability ?? 0).toFixed(2)}] ${f.path ?? '?'} — via ${(f.signals || []).join(', ')}`,
+  reachedSymbol = (s: any) => `  [${(s.reachability ?? 0).toFixed(2)}] ${s.name ?? '?'} (${s.file ?? '?'})`,
+  depthPath = (f: any) => `  ${f.path ?? f}${f.depth > 1 ? ` [depth ${f.depth}]` : ''}`,
+  testLine = (t: any) =>
+    typeof t === 'string'
+      ? `  ${t}`
+      : `  ${t.file ?? '?'}${t.line ? `:${t.line}` : ''}${t.reasons?.length ? ` - ${t.reasons.join(', ')}` : ''}`,
+  docLine = (d: any) => `  ${d.title ?? '?'} — ${d.file ?? '?'}`,
+  warningLine = (w: any) => `  ⚠️ ${w.symbol ?? '?'} (${w.file ?? '?'}) — ${w.reason ?? 'similar intent'}`,
+  memoryLine = (m: any) =>
+    `  [#${m.id ?? '?'}] [${m.type ?? '?'}] ${m.title ?? '?'}${m.auto_captured ? ' (auto-captured, unreviewed)' : ''}${m.snippet ? `\n    ${oneLine(m.snippet)}` : ''}`;
+
+function formatCodingContext(result: any): string {
+  const target = result.target || {},
+    summary = result.summary,
+    outline = result.outline || {},
+    blast = result.blast_radius || {},
+    deps = result.deps || {},
+    complexity = result.complexity,
+    churn = result.churn,
+    provenance = result.provenance,
+    callers = result.callers?.callers || [],
+    callees = result.callees?.callees || [],
+    affected = blast.affected_files || [],
+    imports = [...(deps.upstream || []), ...(deps.downstream || []), ...(deps.edges || [])],
+    label = target.symbol ? `${target.symbol} (${target.file ?? '?'})` : (target.file ?? 'target'),
+    lines = [`**Coding context:** ${label}`];
+  if (target.start_line) {
+    lines.push(`Lines ${target.start_line}-${target.end_line ?? '?'}: ${target.signature || target.kind || '?'}`);
+  }
+  if (target.alternative_count) {
+    lines.push(`${target.alternative_count} other symbol(s) share this name; pass file to pick another.`);
+  }
+  if (summary) {
+    lines.push(
+      `Risk: ${summary.risk ?? 'unknown'} | review: ${summary.review_bar ?? 'unknown'} | affected files: ${summary.affected_files ?? 0}`,
+    );
+  }
+  if (summary?.reasons?.length) {
+    lines.push(`Reasons: ${summary.reasons.join(', ')}`);
+  }
+  if (complexity) {
+    lines.push(
+      `Complexity: ${complexity.assessment ?? '?'} (cyclomatic=${complexity.cyclomatic ?? '?'} nesting=${complexity.nesting_depth ?? '?'} lines=${complexity.lines_of_code ?? '?'})`,
+    );
+  }
+  if (churn) {
+    lines.push(
+      `Churn: ${churn.commits ?? 0} commits, ${churn.unique_authors ?? 0} authors (${churn.churn_per_week ?? '?'}/wk), last ${churn.last_modified ?? '?'}`,
+    );
+  }
+  for (const m of result.coupling?.metrics || result.coupling?.files || []) {
+    lines.push(
+      `Coupling: Ca=${m.afferent ?? 0} Ce=${m.efferent ?? 0} I=${m.instability ?? '?'} (${m.category ?? '?'})`,
+    );
+  }
+  if (provenance?.authors?.length) {
+    lines.push(`Authors: ${provenance.authors.map((a: any) => a.name ?? a).join(', ')}`);
+  }
+  if (result.guide?.folder_guide) {
+    lines.push(`Folder guide: ${result.guide.folder_guide}`);
+  }
+  if (result.guide?.cards?.length) {
+    lines.push(
+      '',
+      'Map cards (where a card and the source disagree, the source wins):',
+      ...result.guide.cards.flatMap((card: any) => cardLines(card)),
+    );
+  }
+  lines.push(
+    ...section('Outline:', [
+      ...outlineLines(outline),
+      ...(outline.omitted ? [`  … (+${outline.omitted} more; raise top)`] : []),
+    ]),
+    ...section('Callers:', [...callLines(callers), ...leftOut(summary?.direct_callers, callers.length)]),
+    ...section('Callees:', [...callLines(callees), ...leftOut(summary?.direct_callees, callees.length)]),
+    ...section('Affected files:', [...affected.map(reachedFile), ...leftOut(summary?.affected_files, affected.length)]),
+    ...section('Affected symbols:', (blast.affected_symbols || []).map(reachedSymbol)),
+    ...section('Blast-radius callers:', callLines(blast.callers || [])),
+    ...section('File importers:', (blast.file_importers || []).map(depthPath)),
+    ...section('Imported by:', (deps.upstream || []).map(depthPath)),
+    ...section('Imports:', (deps.downstream || []).map(depthPath)),
+    ...section(
+      'Import edges:',
+      (deps.edges || []).map((e: any) => `  ${e.source ?? '?'} → ${e.target ?? '?'}`),
+    ),
+    ...leftOut(summary?.dependency_edges, imports.length),
+    ...section('Likely tests:', (result.likely_tests || []).map(testLine)),
+  );
+  // The engine's related files are mostly the ones above.
+  const above = lines.join('\n');
+  lines.push(
+    ...section(
+      'Related files:',
+      (result.related_files || []).filter((file: string) => !above.includes(file)).map((file: string) => `  ${file}`),
+    ),
+    ...section(
+      'Next:',
+      (result.recommended_next || []).map((step: string) => `  - ${step}`),
+    ),
+    ...section(
+      'Partial errors:',
+      (result.partial_errors || []).map((e: any) => `  ${e.analyzer ?? '?'}: ${e.error ?? 'failed'}`),
+    ),
+  );
+  return lines.join('\n');
+}
+
+// A source that itself holds a fence needs a longer one around it.
+function fenced(source: unknown): string {
+  const text = String(source ?? ''),
+    fence = text.includes('```') ? '````' : '```';
+  return `${fence}\n${text}\n${fence}`;
+}
+
+const placeOf = (s: any) => `${s.file ?? '?'}:${s.start_line ?? '?'}-${s.end_line ?? '?'}`;
+
+function formatSources(result: any): string {
+  return [
+    ...(result.sources || []).map((s: any) =>
+      [
+        `**${s.symbol ?? '?'}** (${s.kind ?? '?'}) — ${placeOf(s)}${s.stale ? ' (changed since it was indexed: read the file before you edit it)' : ''}`,
+        fenced(s.source),
+        ...(s.omitted_lines ? [`… (+${s.omitted_lines} more lines; raise token_budget or read the file)`] : []),
+        ...(s.same_name
+          ? [
+              `Same name: ${s.same_name.join(', ')}${s.same_name_total > s.same_name.length ? ` (+${s.same_name_total - s.same_name.length} more)` : ''}`,
+            ]
+          : []),
+      ].join('\n'),
+    ),
+    ...(result.omitted || []).map(
+      (s: any) => `Did not fit the token budget: ${s.symbol} — ${placeOf(s)} (${s.tokens} tokens)`,
+    ),
+    ...(result.not_found?.length ? [`Not in the index: ${result.not_found.join(', ')}`] : []),
+  ].join('\n');
+}
+
+function formatRankedContext(result: any): string {
+  const items = result.context_items || [];
+  if (!items.length) {
+    return result.warning || `No context found for ${result.query ?? 'query'}.`;
+  }
+  const left = (result.items_considered ?? items.length) - items.length,
+    blocks = items.map((item: any) => {
+      const repo = result.repo ? '' : `${item.repo}: `;
+      return `**${item.symbol ?? '?'}** (${item.kind ?? '?'}) — ${repo}${placeOf(item)}${item.summary ? `\n${item.summary}` : ''}\n${fenced(item.source)}`;
+    });
+  return `**Ranked context:** ${result.query ?? 'query'}\n${blocks.join('\n')}\n${items.length} items, ${result.total_tokens ?? '?'} of ${result.budget_tokens ?? '?'} tokens; ${left} considered did not fit.`;
+}
+
+function docIndexSummary(result: any, verb: string): string {
+  if (result.error) {
+    return `Error: ${result.error}`;
+  }
+  const name = result.name || result.repo;
+  if (result.unchanged) {
+    return `✅ Doc repo "${name}" already up to date: ${result.files ?? 0} files (nothing changed)`;
+  }
+  return [
+    `✅ Doc repo "${name}" ${verb}: ${result.sections ?? 0} sections in ${result.files ?? 0} files`,
+    ...(result.skipped_files ? [`Skipped ${result.skipped_files} files:`] : []),
+    ...capped(result.warnings || [], 10, (w: any) => `  ${w.path ?? '?'}: ${w.error ?? '?'}`),
+  ].join('\n');
+}
+
 // Fallback for a mode with no dedicated formatter: never emit a mid-token JSON
 // cut that looks like a complete payload. Show the raw JSON when it fits, and a
 // clearly marked, line-aligned excerpt with a counter when it does not.
@@ -44,12 +266,12 @@ function formatCodeResult(mode: string, result: any): string {
           const file = r.file ?? r.file_path ?? '?',
             symbol = r.symbol ?? r.symbol_name ?? r.qualified_name ?? r.name ?? '?',
             line = r.line ?? r.start_line ?? '?',
-            signature = r.signature ? ` — ${String(r.signature).slice(0, 200)}` : '',
-            snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ').slice(0, 300)}` : '',
+            signature = r.signature ? ` — ${clip(r.signature, 200)}` : '',
+            snippet = r.snippet ? `\n    ${clip(oneLine(r.snippet), 300)}` : '',
             // Further lines of a body match, each with its line number.
             more = (r.match_lines || [])
               .slice(1)
-              .map((m: any) => `\n    :${m.line} ${String(m.text).replace(/\s+/g, ' ').slice(0, 200)}`)
+              .map((m: any) => `\n    :${m.line} ${clip(oneLine(m.text), 200)}`)
               .join('');
           return `  ${i + 1}. ${symbol} (${file}:${line})${signature}${snippet}${more}`;
         })
@@ -59,7 +281,9 @@ function formatCodeResult(mode: string, result: any): string {
     case 'callees': {
       const items = result.callers || result.callees || [],
         dir = mode === 'callers' ? 'Callers of' : 'Callees from',
-        lines = items.map((c: any) => `  [depth ${c.depth ?? '?'}] ${c.name ?? '?'} (${c.file_path ?? '?'})`);
+        lines = items.map(
+          (c: any) => `  [depth ${c.depth ?? '?'}] ${c.name ?? c.callee_name ?? '?'} (${c.file_path ?? '?'})`,
+        );
       return `**${dir} ${result.symbol ?? '?'}:**\n${lines.length ? lines.join('\n') : '(none found)'}`;
     }
     case 'blast-radius': {
@@ -73,19 +297,7 @@ function formatCodeResult(mode: string, result: any): string {
             `**Blast radius of ${result.symbol ?? result.seed_file ?? '?'}** (${result.seed_file ?? '?'})`,
             `Affected files: ${result.affected_files_total ?? aFiles.length} (by reachability)`,
           ];
-        for (const f of aFiles.slice(0, 15)) {
-          const score = (f.reachability ?? 0).toFixed(2),
-            signals = (f.signals || []).join(', ');
-          lines.push(`  [${score}] ${f.path ?? '?'} — via ${signals}`);
-        }
-        if (aSyms.length > 0) {
-          lines.push('');
-          lines.push('Affected symbols:');
-          for (const s of aSyms.slice(0, 10)) {
-            const score = (s.reachability ?? 0).toFixed(2);
-            lines.push(`  [${score}] ${s.name ?? '?'} (${s.file ?? '?'})`);
-          }
-        }
+        lines.push(...aFiles.map(reachedFile), ...section('Affected symbols:', aSyms.map(reachedSymbol)));
         if (result.note) {
           lines.push('', result.note);
         }
@@ -111,13 +323,12 @@ function formatCodeResult(mode: string, result: any): string {
       return [
         `**Dead code analysis** — ${deadFiles.length} dead files, ${deadSyms.length} dead symbols`,
         deadFiles.length ? `Dead files:\n${deadFiles.map((f: any) => `  ${f.path ?? '?'}`).join('\n')}` : '',
-        deadSyms
-          .slice(0, 20)
-          .map(
-            (s: any) =>
-              `  [${s.confidence ?? '?'}] ${s.name ?? '?'} (${s.file ?? '?'}) — ${(s.signals || []).join(', ')}`,
-          )
-          .join('\n'),
+        capped(
+          deadSyms,
+          20,
+          (s: any) =>
+            `  [${s.confidence ?? '?'}] ${s.name ?? '?'} (${s.file ?? '?'}) — ${(s.signals || []).join(', ')}`,
+        ).join('\n'),
       ]
         .filter(Boolean)
         .join('\n');
@@ -128,13 +339,13 @@ function formatCodeResult(mode: string, result: any): string {
           med = result.filter((r: any) => r.assessment === 'medium');
         return [
           `**Complexity:** ${result.length} functions — ${high.length} high, ${med.length} medium, ${result.length - high.length - med.length} low`,
-          ...high
-            .slice(0, 10)
-            .map(
-              (r: any) =>
-                `  🔴 ${r.name ?? '?'} (${safePop(r.file_path)}): cyclomatic=${r.cyclomatic ?? '?'} nesting=${r.nesting_depth ?? '?'}`,
-            ),
-          ...med.slice(0, 5).map((r: any) => `  🟡 ${r.name ?? '?'}: cyclomatic=${r.cyclomatic ?? '?'}`),
+          ...capped(
+            high,
+            10,
+            (r: any) =>
+              `  🔴 ${r.name ?? '?'} (${safePop(r.file_path)}): cyclomatic=${r.cyclomatic ?? '?'} nesting=${r.nesting_depth ?? '?'}`,
+          ),
+          ...capped(med, 5, (r: any) => `  🟡 ${r.name ?? '?'}: cyclomatic=${r.cyclomatic ?? '?'}`),
         ].join('\n');
       }
       return `**${result.name ?? '?'}** (${safePop(result.file_path)}): cyclomatic=${result.cyclomatic ?? '?'} nesting=${result.nesting_depth ?? '?'} params=${result.param_count ?? '?'} lines=${result.lines_of_code ?? '?'} — ${result.assessment ?? '?'}`;
@@ -154,14 +365,13 @@ function formatCodeResult(mode: string, result: any): string {
           .join('\n');
       }
       return `**Import graph:** ${edges.length} edges\n${edges
-        .slice(0, 20)
         .map((e: any) => `  ${e.source ?? '?'} → ${e.target ?? '?'} (${e.type ?? '?'})`)
         .join('\n')}`;
     }
     case 'outline': {
       const outline = result;
       if (outline.not_found) {
-        const suggestions = (outline.suggestions || []).slice(0, 10).map((file: string) => `  ${file}`);
+        const suggestions = (outline.suggestions || []).map((file: string) => `  ${file}`);
         return [
           `File not found: ${outline.file ?? '?'}`,
           outline.message || '',
@@ -172,27 +382,12 @@ function formatCodeResult(mode: string, result: any): string {
           .join('\n');
       }
       if (outline.directory) {
-        const files = (outline.files || []).slice(0, 25).map((file: string) => `  ${file}`),
-          suffix = outline.truncated
-            ? `\n  ... ${Math.max(0, (outline.total_files || 0) - files.length)} more files`
-            : '';
+        const files = (outline.files || []).map((file: string) => `  ${file}`),
+          suffix = outline.truncated ? `\n  … (+${Math.max(0, (outline.total_files || 0) - files.length)} more)` : '';
         return `**Directory outline** ${outline.file ?? ''}: ${outline.total_files ?? files.length} files\n${files.join('\n')}${suffix}\nRefine --file to a specific file for symbols.`;
       }
       if (outline.classes) {
-        const lines = outline.classes.map((c: any) => {
-            const methods = (c.methods || [])
-              .map(
-                (m: any) =>
-                  `    ${m.assessment ? `[${m.assessment}] ` : ''}${m.kind ?? '?'} ${m.name ?? '?'}${m.signature ? `: ${m.signature.slice(0, 60)}` : ''}`,
-              )
-              .join('\n');
-            return `  📦 ${c.name ?? '?'}\n${methods}`;
-          }),
-          standalone = (outline.standalone || []).map(
-            (s: any) =>
-              `  ${s.assessment ? `[${s.assessment}] ` : ''}${s.kind ?? '?'} ${s.name ?? '?'}${s.signature ? `: ${s.signature.slice(0, 60)}` : ''}`,
-          ),
-          body = [...lines, ...standalone].join('\n');
+        const body = outlineLines(outline).join('\n');
         return body ? `**File outline**\n${body}` : `No symbols found in ${outline.file ?? 'file'}.`;
       }
       return JSON.stringify(outline, null, 2);
@@ -202,12 +397,11 @@ function formatCodeResult(mode: string, result: any): string {
         return `Error: ${result.error}`;
       }
       if (result.repo) {
-        return `**${result.repo}** churn (${result.window_days ?? '?'}d): ${result.total_files_changed ?? 0} files changed\n${(
-          result.top_files || []
-        )
-          .slice(0, 10)
+        const files = result.top_files || [],
+          left = (result.total_files_changed ?? 0) - files.length;
+        return `**${result.repo}** churn (${result.window_days ?? '?'}d): ${result.total_files_changed ?? 0} files changed\n${files
           .map((f: any) => `  ${f.file ?? '?'}: ${f.commits ?? 0} commits (${f.churn_per_week ?? '?'}/wk)`)
-          .join('\n')}`;
+          .join('\n')}${left > 0 ? `\n  … (+${left} more)` : ''}`;
       }
       return `**Churn:** ${result.commits ?? 0} commits, ${result.unique_authors ?? 0} authors (${result.churn_per_week ?? '?'}/wk)\n  First: ${result.first_seen ?? '?'} | Last: ${result.last_modified ?? '?'}`;
     }
@@ -313,125 +507,76 @@ function formatCodeResult(mode: string, result: any): string {
         )
         .join('\n\n');
     }
-    case 'coding-context': {
+    case 'coding-context':
+      return result.error ? `Error: ${result.error}` : formatCodingContext(result);
+    case 'source':
+      return result.error ? `Error: ${result.error}` : formatSources(result);
+    case 'ranked-context':
+      return result.error ? `Error: ${result.error}` : formatRankedContext(result);
+    case 'preflight': {
       if (result.error) {
         return `Error: ${result.error}`;
       }
-      const target = result.target || {},
-        summary = result.summary || {};
-      let targetLabel = 'target';
-      if (target.symbol) {
-        targetLabel = `${target.symbol} (${target.file ?? '?'})`;
-      } else if (target.file) {
-        targetLabel = target.file;
-      }
-      const lines = [
-        `**Coding context:** ${targetLabel}`,
-        `Risk: ${summary.risk ?? 'unknown'} | review: ${summary.review_bar ?? 'unknown'} | affected files: ${summary.affected_files ?? 0}`,
-      ];
-      if ((summary.reasons || []).length) {
-        lines.push(`Reasons: ${(summary.reasons || []).slice(0, 5).join(', ')}`);
-      }
-      if (result.guide?.folder_guide) {
-        lines.push(`Folder guide: ${result.guide.folder_guide}`);
-      }
-      if (result.guide?.cards?.length) {
-        lines.push(
-          '',
-          'Map cards (where a card and the source disagree, the source wins):',
-          ...result.guide.cards.flatMap((card: any) => cardLines(card)),
-        );
-      }
-      if ((result.related_files || []).length) {
-        lines.push(
-          '',
+      return [
+        `**Preflight:** ${result.task_summary ?? 'task'} — risk: ${result.risk ?? 'unknown'} | duplicate risk: ${result.duplicate_risk ?? 'unknown'}`,
+        `Recommended: ${result.recommended_action ?? 'Review relevant context before editing.'}`,
+        ...section('Duplicate warnings:', (result.duplicate_warnings || []).map(warningLine)),
+        ...section(
+          'Likely existing code:',
+          (result.likely_existing_code || []).map(
+            (c: any) =>
+              `  ${c.symbol ?? '?'} (${c.file ?? '?'}:${c.line ?? '?'})${c.signature ? ` — ${oneLine(c.signature)}` : ''}${c.intent ? `\n    Intent: ${c.intent}` : ''}${c.constraints ? `\n    Constraints: ${[c.constraints].flat().join('; ')}` : ''}`,
+          ),
+        ),
+        ...section('Similar past tasks:', (result.similar_past_tasks || []).map(memoryLine)),
+        ...section('Related docs:', (result.relevant_docs || []).map(docLine)),
+        ...section(
           'Related files:',
-          ...(result.related_files || []).slice(0, 10).map((file: string) => `  ${file}`),
-        );
-      }
-      if ((result.likely_tests || []).length) {
-        lines.push(
-          '',
-          'Likely tests:',
-          ...(result.likely_tests || [])
-            .slice(0, 8)
-            .map((test: any) => `  ${test.file ?? '?'}${test.reasons?.length ? ` - ${test.reasons.join(', ')}` : ''}`),
-        );
-      }
-      if ((result.recommended_next || []).length) {
-        lines.push('', 'Next:', ...(result.recommended_next || []).slice(0, 5).map((step: string) => `  - ${step}`));
-      }
-      if ((result.partial_errors || []).length) {
-        lines.push(
-          '',
-          'Partial errors:',
-          ...(result.partial_errors || [])
-            .slice(0, 5)
-            .map((err: any) => `  ${err.analyzer ?? '?'}: ${err.error ?? 'failed'}`),
-        );
-      }
-      return lines.join('\n');
-    }
-    case 'preflight': {
-      const code = result.likely_existing_code || [],
-        memories = result.similar_past_tasks || [],
-        warnings = result.duplicate_warnings || [],
-        files = result.related_files || [],
-        lines = [
-          `**Preflight:** ${result.task_summary ?? 'task'} — risk: ${result.risk ?? 'unknown'} | duplicate risk: ${result.duplicate_risk ?? 'unknown'}`,
-          `Recommended: ${result.recommended_action ?? 'Review relevant context before editing.'}`,
-        ];
-      if (warnings.length) {
-        lines.push('', 'Duplicate warnings:');
-        for (const w of warnings.slice(0, 5)) {
-          lines.push(`  ⚠️ ${w.symbol ?? '?'} (${w.file ?? '?'}) — ${w.reason ?? 'similar intent'}`);
-        }
-      }
-      if (code.length) {
-        lines.push('', 'Likely existing code:');
-        for (const c of code.slice(0, 8)) {
-          lines.push(`  ${c.symbol ?? '?'} (${c.file ?? '?'}:${c.line ?? '?'})`);
-        }
-      }
-      if (memories.length) {
-        lines.push('', 'Similar past tasks:');
-        for (const m of memories.slice(0, 5)) {
-          lines.push(`  [${m.type ?? '?'}] ${m.title ?? '?'}`);
-        }
-      }
-      if (files.length) {
-        lines.push('', `Related files: ${files.slice(0, 8).join(', ')}`);
-      }
-      return lines.join('\n');
+          (result.related_files || []).map((f: string) => `  ${f}`),
+        ),
+        ...section('Likely tests:', (result.tests_likely_affected || []).map(testLine)),
+        ...section(
+          'Structural duplicates:',
+          (result.structural_duplicates || []).map(
+            (g: any) =>
+              `  ${g.intent ?? 'group'} (${g.risk ?? '?'}): ${(g.instances || []).join(', ')}${g.recommendation ? `\n    ${g.recommendation}` : ''}`,
+          ),
+        ),
+        ...section(
+          'Hot at runtime:',
+          (result.runtime_hotness?.hot_matches || []).map((h: any) => `  ${h.symbol ?? '?'} (${h.file ?? '?'})`),
+        ),
+      ].join('\n');
     }
     case 'agent-pack': {
-      const lines = [
+      if (result.error) {
+        return `Error: ${result.error}`;
+      }
+      const context = result.compact_context || {};
+      return [
         `**Agent pack:** ${result.task_summary ?? 'task'} — risk: ${result.risk ?? 'unknown'}`,
         `Recommended: ${result.recommended_action ?? 'Review relevant context before editing.'}`,
-      ];
-      if (result.must_read?.length) {
-        lines.push('', 'Must read:', ...result.must_read.slice(0, 10).map((f: string) => `  - ${f}`));
-      }
-      if (result.duplicate_warnings?.length) {
-        lines.push('', 'Duplicate warnings:');
-        for (const w of result.duplicate_warnings.slice(0, 5)) {
-          lines.push(`  ⚠️ ${w.symbol ?? '?'} (${w.file ?? '?'})`);
-        }
-      }
-      if (result.past_decisions?.length) {
-        lines.push('', 'Past decisions:');
-        for (const d of result.past_decisions.slice(0, 5)) {
-          lines.push(`  - [${d.type ?? '?'}] ${d.title ?? '?'}`);
-        }
-      }
-      if (result.suggested_plan?.length) {
-        lines.push(
-          '',
+        ...section(
+          'Must read:',
+          (result.must_read || []).map((f: string) => `  - ${f}`),
+        ),
+        ...section(
+          'Relevant symbols:',
+          (result.relevant_symbols || []).map((s: any) => `  ${s.symbol ?? '?'} (${s.file ?? '?'}:${s.line ?? '?'})`),
+        ),
+        ...section('Duplicate warnings:', (result.duplicate_warnings || []).map(warningLine)),
+        ...section('Past decisions:', (result.past_decisions || []).map(memoryLine)),
+        ...section('Related docs:', (context.relevant_docs || []).map(docLine)),
+        ...section(
+          'Related files:',
+          (context.related_files || []).map((f: string) => `  ${f}`),
+        ),
+        ...section('Likely tests:', (context.tests_likely_affected || []).map(testLine)),
+        ...section(
           'Suggested plan:',
-          ...result.suggested_plan.map((step: string, i: number) => `  ${i + 1}. ${step}`),
-        );
-      }
-      return lines.join('\n');
+          (result.suggested_plan || []).map((step: string, i: number) => `  ${i + 1}. ${step}`),
+        ),
+      ].join('\n');
     }
     case 'index-repo': {
       if (result.error) {
@@ -453,18 +598,6 @@ function formatCodeResult(mode: string, result: any): string {
         const extractedNote = reindexExtracted !== null ? ` (${reindexExtracted} new)` : '';
         return `✅ Repo "${result.name || result.repo}" reindexed: ${result.file_count || 0} files, ${reindexSymbols} symbols${extractedNote} (${result.mode || 'incremental'})`;
       }
-    }
-    case 'index-docs': {
-      if (result.error) {
-        return `Error: ${result.error}`;
-      }
-      return `✅ Doc repo "${result.name || result.repo}" indexed: ${result.section_count || 0} sections in ${result.file_count || 0} files`;
-    }
-    case 'reindex-docs': {
-      if (result.error) {
-        return `Error: ${result.error}`;
-      }
-      return `✅ Doc repo "${result.name || result.repo}" reindexed: ${result.section_count || 0} sections (${result.mode || 'full'})`;
     }
     case 'health': {
       const diagnostics = result.diagnostics || {},
@@ -495,7 +628,6 @@ function formatCodeResult(mode: string, result: any): string {
         return 'No duplicate code groups found.';
       }
       return `Found ${result.groups_found ?? groups.length} duplicate groups (${result.total_symbols_scanned ?? '?'} symbols scanned, ${result.scan_duration_ms ?? '?'}ms):\n\n${groups
-        .slice(0, 10)
         .map((g: any) => {
           const instances = (g.instances || [])
             .map((i: any) => `  - ${i.symbol_name} in ${safePop(i.file_path)}:${i.line_start ?? '?'}`)
@@ -517,12 +649,9 @@ function formatCodeResult(mode: string, result: any): string {
         return lines.join('\n');
       }
       lines.push('', `Violations (${violations.length}):`);
-      for (const v of violations.slice(0, 20)) {
-        lines.push(`  [${v.severity || '?'}] ${v.type || '?'}: ${v.message || ''}`);
-      }
-      if (violations.length > 20) {
-        lines.push(`  … (+${violations.length - 20} more)`);
-      }
+      lines.push(
+        ...capped(violations, 20, (v: any) => `  [${v.severity || '?'}] ${v.type || '?'}: ${v.message || ''}`),
+      );
       return lines.join('\n');
     }
     case 'proof-state': {
@@ -561,7 +690,6 @@ function formatCodeResult(mode: string, result: any): string {
         const open = (run.units || []).filter((u: any) => u.status === 'unproved' || u.status === 'not-analyzed');
         for (const u of open.slice(0, 15)) {
           const checks = (u.open_checks || [])
-            .slice(0, 3)
             .map((c: any) => `${c.line ?? '?'}: ${c.message || c.rule || 'open check'}`)
             .join('; ');
           lines.push(
@@ -590,6 +718,10 @@ function formatCodeResult(mode: string, result: any): string {
 
 function formatDocResult(mode: string, result: any): string {
   switch (mode) {
+    case 'index-docs':
+      return docIndexSummary(result, 'indexed');
+    case 'reindex-docs':
+      return docIndexSummary(result, 'reindexed');
     case 'search': {
       const items = result.results || [];
       if (!items.length) {
@@ -597,7 +729,7 @@ function formatDocResult(mode: string, result: any): string {
       }
       // Snippets make a doc search actionable without a second read; the
       // section-content read path is `memory-doc section`.
-      return `**Doc search:** ${items.length} results\n${items
+      return `**Doc search:** ${items.length} results${result.degraded === 'or' ? ' (no section has all the words; these match some)' : ''}\n${items
         .map((r: any) => {
           const head = `  [${r.role ?? '?'}] (L${r.level ?? '?'}) ${r.title ?? '?'} — ${r.file_path ?? '?'}`,
             snippet = r.snippet ? `\n    ${String(r.snippet).replace(/\s+/g, ' ')}` : '',
@@ -610,12 +742,16 @@ function formatDocResult(mode: string, result: any): string {
       if (result.error) {
         return `Error: ${result.error}`;
       }
-      const body = String(result.content ?? '');
+      const body = String(result.content ?? ''),
+        // The engine ends a cut body with "…", which is not one of the document's characters.
+        left = (result.content_length ?? 0) - body.length + 1;
       return [
         `**${result.title ?? '?'}** (L${result.level ?? '?'}) — ${result.file_path ?? '?'} (section #${result.id ?? '?'})`,
         '',
         body,
-        result.truncated ? '\n… (truncated to search.content_chars; pass top for more)' : '',
+        result.truncated
+          ? `\n… (${result.content_length ? `+${left} more characters` : 'truncated'}; pass top for more)`
+          : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -640,20 +776,22 @@ function formatDocResult(mode: string, result: any): string {
     }
     case 'broken-links': {
       const bad = result.broken_links || [];
-      return `**Broken links:** ${bad.length}\n${bad
-        .slice(0, 20)
-        .map((l: any) => `  ${l.source_file ?? '?'}: "${l.link_text ?? ''}" → ${l.target_path ?? '?'}`)
-        .join('\n')}`;
+      return `**Broken links:** ${bad.length}\n${capped(
+        bad,
+        20,
+        (l: any) => `  ${l.source_file ?? '?'}: "${l.link_text ?? ''}" → ${l.target_path ?? '?'}`,
+      ).join('\n')}`;
     }
     case 'glossary': {
       if (result.error) {
         return result.error;
       }
       if (Array.isArray(result)) {
-        return `**Glossary:** ${result.length} terms\n${result
-          .slice(0, 20)
-          .map((t: any) => `  **${t.term ?? '?'}** — ${(t.definition ?? '').slice(0, 80)}`)
-          .join('\n')}`;
+        return `**Glossary:** ${result.length} terms\n${capped(
+          result,
+          20,
+          (t: any) => `  **${t.term ?? '?'}** — ${t.definition ?? ''}`,
+        ).join('\n')}`;
       }
       return `**${result.term ?? '?'}** — ${result.definition ?? ''}`;
     }
@@ -663,7 +801,7 @@ function formatDocResult(mode: string, result: any): string {
     }
     case 'code-examples': {
       const examples = result.results || [];
-      return `**Code examples:** ${examples.length}\n${examples.map((e: any) => `  ${e.section_title ?? '?'} (${e.file_path ?? '?'}) [${e.lang ?? '?'}]:\n${(e.content ?? '').slice(0, 150)}...`).join('\n\n')}`;
+      return `**Code examples:** ${examples.length}\n${examples.map((e: any) => `  ${e.section_title ?? '?'} (${e.file_path ?? '?'}) [${e.lang ?? '?'}]:\n${e.content ?? ''}`).join('\n\n')}`;
     }
     case 'orphans': {
       if (!result.orphans?.length) {
@@ -676,14 +814,15 @@ function formatDocResult(mode: string, result: any): string {
         .join('\n')}`;
     }
     case 'coverage': {
-      return (
-        `Doc coverage: ${result.coverage_pct ?? '?'}% (${result.documented ?? 0}/${result.total_symbols ?? 0} symbols documented)\n\n` +
-        `**Documented** (showing up to 20):\n${(result.documented_list || [])
-          .map((s: any) => `  ✅ ${s.name ?? '?'} (${s.kind ?? '?'}) — ${safePop(s.file_path)}`)
-          .join('\n')}\n\n**Undocumented** (showing up to 20):\n${(result.undocumented_list || [])
-          .map((s: any) => `  ❌ ${s.name ?? '?'} (${s.kind ?? '?'}) — ${safePop(s.file_path)}`)
-          .join('\n')}`
-      );
+      const list = (items: any[], total: number, mark: string) => [
+        ...items.map((s: any) => `  ${mark} ${s.name ?? '?'} (${s.kind ?? '?'}) — ${safePop(s.file_path)}`),
+        ...(total > items.length ? [`  … (+${total - items.length} more)`] : []),
+      ];
+      return [
+        `Doc coverage: ${result.coverage_pct ?? '?'}% (${result.documented ?? 0}/${result.total_symbols ?? 0} symbols documented)`,
+        ...section('**Documented:**', list(result.documented_list || [], result.documented ?? 0, '✅')),
+        ...section('**Undocumented:**', list(result.undocumented_list || [], result.undocumented ?? 0, '❌')),
+      ].join('\n');
     }
     case 'stale-pages': {
       if (!result.stale?.length && !result.missing?.length) {

@@ -126,10 +126,22 @@ function rankedContext(args) {
 function getCodeSource(args) {
   const repo = args.repo,
     file = args.file,
-    name = args.name;
+    name = args.name,
+    symbols = String(args.symbol || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  if (repo && symbols.length > 0) {
+    return codeSearchService.getCodeSources(repo, symbols, {
+      filePath: file || null,
+      tokenBudget: parseInt(args['token-budget'], 10) || 0,
+    });
+  }
   if (!repo || !file || !name) {
     const { jsonErrNoExit } = require('../db');
-    return jsonErrNoExit('Usage: get-code-source --repo NAME --file PATH --name SYMBOL');
+    return jsonErrNoExit(
+      'Usage: get-code-source --repo NAME (--symbol A,B [--file PATH] [--token-budget N] | --file PATH --name SYMBOL)',
+    );
   }
   return codeSearchService.getCodeSource(repo, file, name);
 }

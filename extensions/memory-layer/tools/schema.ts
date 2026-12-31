@@ -31,6 +31,9 @@ export const Type = {
   Boolean(options: SchemaOptions = {}): Schema {
     return { type: 'boolean', ...options };
   },
+  Array(items: Schema, options: SchemaOptions = {}): Schema {
+    return { type: 'array', items, ...options };
+  },
   Optional(schema: Schema): OptionalSchema {
     return { ...schema, __optional: true };
   },

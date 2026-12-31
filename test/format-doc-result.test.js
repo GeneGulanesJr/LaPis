@@ -102,6 +102,41 @@ describe('tools/format-doc-result', () => {
     });
   });
 
+  describe('index-docs', () => {
+    it('reads the counts the engine returns', () => {
+      for (const mode of ['index-docs', 'reindex-docs']) {
+        expect(formatDocResult(mode, { repo: 'r', files: 3, sections: 12 })).toContain('12 sections in 3 files');
+        expect(formatDocResult(mode, { repo: 'r', files: 3, unchanged: true })).toContain('nothing changed');
+      }
+    });
+  });
+
+  describe('section', () => {
+    it('counts the characters left out of a truncated body', () => {
+      const out = formatDocResult('section', { content: 'abc…', truncated: true, content_length: 103 });
+      expect(out).toContain('… (+100 more characters; pass top for more)');
+    });
+  });
+
+  describe('cuts', () => {
+    const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+
+    it('marks capped lists and prints definitions and examples in full', () => {
+      expect(formatDocResult('broken-links', { broken_links: many(25, () => ({})) })).toContain('… (+5 more)');
+      const long = 'd'.repeat(300),
+        glossary = formatDocResult(
+          'glossary',
+          many(23, (i) => ({ term: `t${i}`, definition: long })),
+        );
+      expect(glossary).toContain(long);
+      expect(glossary).toContain('… (+3 more)');
+      expect(formatDocResult('code-examples', { results: [{ content: long }] })).toContain(long);
+      expect(
+        formatDocResult('coverage', { documented: 0, undocumented: 30, undocumented_list: [{ name: 'u' }] }),
+      ).toContain('… (+29 more)');
+    });
+  });
+
   describe('default', () => {
     it('should JSON-stringify unknown modes', () => {
       const result = formatDocResult('unknown-mode', { foo: 'bar' });

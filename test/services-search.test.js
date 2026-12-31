@@ -251,3 +251,93 @@ describe('services/search: sanitization regressions', () => {
     expect(ranked[0].id).toBe(2); // real path still gets the navigation boost
   });
 });
+
+describe('services/search: snippet and partial fill (real database)', () => {
+  const fs = require('fs'),
+    os = require('os'),
+    path = require('path'),
+    db = require('../db'),
+    { insertObservation } = require('../data-access/observations');
+  let deps, tempDir;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-search-partial-'));
+    db.resetDb();
+    db.createDb({ db_path: path.join(tempDir, 'memory.db') });
+    deps = { sqlJson: db.sqlJson, sqlRun: db.sqlRun, jsonErrNoExit: (msg) => ({ error: msg }) };
+  });
+
+  afterEach(() => {
+    db.resetDb();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const save = (title, content, type = 'discovery') =>
+      insertObservation(deps, {
+        sessionId: '1',
+        type,
+        title,
+        content,
+        project: 'test',
+        scope: 'project',
+        topicKey: null,
+      })[0].id,
+    run = (query, limit) => _search(deps, { query, project: 'test', limit }),
+    ids = (result) => result.results.map((r) => r.id);
+
+  it('takes the snippet from the content, not the title', () => {
+    save('Zebra title', 'The body explains the zebra migration');
+    expect(run('zebra').results[0].snippet).toBe('The body explains the »zebra« migration');
+  });
+
+  it('adds close partial matches behind a full one, as pointers without the text', () => {
+    const full = save('Note', `alpha beta gamma ${'filler '.repeat(200)}`, 'session_summary'),
+      close = save('alpha alpha beta', 'alpha beta beta', 'decision'),
+      far = save('gamma', 'gamma gamma gamma', 'decision'),
+      log = save('Session', 'alpha beta', 'progress'),
+      result = run('alpha beta gamma', '10'),
+      [first, second] = result.results;
+
+    expect(ids(result)).toEqual([full, close]);
+    expect(second._score).toBeGreaterThan(first._score);
+    expect(first.partial).toBeUndefined();
+    expect(first.content).toContain('alpha beta gamma');
+    expect(second).toMatchObject({ partial: true, snippet: '»alpha« »beta« »beta«' });
+    expect(second.content).toBeUndefined();
+    expect(result).toMatchObject({ degraded: null, candidates: 2 });
+    expect(ids(result)).not.toContain(far);
+    expect(ids(result)).not.toContain(log);
+    // Asked for by type, a session log counts like any other memory.
+    save('Session 2', 'alpha beta gamma', 'progress');
+    expect(ids(_search(deps, { query: 'alpha beta gamma', project: 'test', type: 'progress' }))).toContain(log);
+    expect(ids(run('alpha beta gamma', '1'))).toHaveLength(1);
+  });
+
+  it('does not count a partial match as a recall', () => {
+    save('Full', 'alpha beta gamma');
+    save('Close', 'alpha beta');
+    const session = db.sqlJson("INSERT INTO session_log (project) VALUES ('test') RETURNING id")[0].id;
+    expect(_search(deps, { query: 'alpha beta gamma', project: 'test', 'session-id': session }).results).toHaveLength(
+      2,
+    );
+    expect(db.sqlJson('SELECT COUNT(*) AS n FROM recall_log')[0].n).toBe(1);
+  });
+
+  it('adds nothing when the AND already has limit hits', () => {
+    const one = save('one', 'alpha beta'),
+      two = save('two', 'alpha beta'),
+      partial = save('three', 'alpha only', 'decision'),
+      result = run('alpha beta', '2');
+
+    expect(ids(result).sort()).toEqual([one, two].sort());
+    expect(ids(result)).not.toContain(partial);
+    expect(result.candidates).toBe(2);
+    expect(result.degraded).toBeNull();
+  });
+
+  it("reports degraded 'or' only when the AND found nothing and the OR found something", () => {
+    save('one', 'alpha only');
+    expect(run('alpha beta')).toMatchObject({ degraded: 'or', results: [{ content: 'alpha only' }] });
+    expect(run('gamma delta')).toMatchObject({ results: [], degraded: null });
+  });
+});
