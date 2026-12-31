@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-const { execSync } = require('child_process');
+const { execSync } = require('child_process'),
+  fs = require('fs'),
+  os = require('os'),
+  path = require('path');
 
 /**
  * Run test commands from a task definition inside a worktree.
@@ -16,10 +19,13 @@ function runTests(task, worktreePath) {
   }
 
   {
-    const results = testCommands.map((cmd) => {
+    // The task repo is an old LaPis: its tests open ~/.pi/memory/memory.db, which must never be the real one.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-tests-')),
+      results = testCommands.map((cmd) => {
         try {
           execSync(cmd, {
             cwd: worktreePath,
+            env: { ...process.env, HOME: home, LAPIS_HOME: home },
             encoding: 'utf-8',
             timeout: 120_000,
             stdio: ['pipe', 'pipe', 'pipe'],
@@ -36,6 +42,7 @@ function runTests(task, worktreePath) {
         }
       }),
       passed = results.filter((r) => r.passed).length;
+    fs.rmSync(home, { recursive: true, force: true });
     return { passed, failed: results.length - passed, total: results.length, results, skipped: false };
   }
 }

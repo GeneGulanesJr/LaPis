@@ -428,7 +428,9 @@ function snapshotPackage(outDir, repoRoot) {
 }
 
 async function runBriefComparison(tasks, args, repoRoot, outDir) {
-  const pkg = snapshotPackage(outDir, repoRoot),
+  // The model sees these paths. The output folder next to them would show it other runs' transcripts.
+  const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-arms-'))),
+    pkg = snapshotPackage(workDir, repoRoot),
     results = [];
   benchLog(`[bench] Brief comparison: ${tasks.length} tasks × ${args.arms.join(', ')} × ${args.runs} runs`);
   benchLog(`[bench] LaPis ${pkg.commit.slice(0, 7)}, model ${args.model || "from Pi's settings"}, output ${outDir}`);
@@ -438,9 +440,10 @@ async function runBriefComparison(tasks, args, repoRoot, outDir) {
       for (const task of tasks) {
         const round = await Promise.all(
           args.arms.map(async (side) => {
-            const home = prepareMemoryOnHome(outDir, `${task.id}-${side}-run${runIndex}`, {
+            const home = prepareMemoryOnHome(workDir, `${task.id}-${side}-run${runIndex}`, {
               packages: [pkg.dir],
               context: { brief: side.replace('brief-', '') },
+              ownLapisHome: true,
             });
             try {
               return await runTaskSide(task, side, runIndex, args, repoRoot, home);
@@ -461,6 +464,9 @@ async function runBriefComparison(tasks, args, repoRoot, outDir) {
       `${JSON.stringify({ generated_at: new Date().toISOString(), commit: pkg.commit, model: args.model, arms: args.arms, runs: args.runs, tasks: tasks.map((t) => t.id), results }, null, 2)}\n`,
     );
     benchLog(`Report saved to: ${reportPath}`);
+    if (!args.noCleanup) {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
     if (results.length > 0) {
       printBriefReport(results);
     }
@@ -787,7 +793,15 @@ function seedMemory(memorySeedPath, memoryOnHome) {
 // Point both HOME and LAPIS_HOME at the isolated memory-on home: config.js reads
 // LAPIS_HOME first, so an ambient LAPIS_HOME would leak seeds/index into another DB.
 function isolatedEnv(home) {
-  return { ...process.env, HOME: home, LAPIS_HOME: home };
+  return { ...process.env, HOME: home, LAPIS_HOME: lapisHome(home) };
+}
+
+// The brief tasks build LaPis commands, and an agent tries out what it builds.
+// Its old checkout only knows HOME, so a LAPIS_HOME of its own keeps the seeded
+// memories out of that output.
+function lapisHome(home) {
+  const own = path.join(home, 'lapis-home');
+  return fs.existsSync(own) ? own : home;
 }
 
 // Index the task worktree into the memory-on home so the extension resolves the
@@ -850,15 +864,18 @@ function prepareNoMemoryHome(outDir) {
   prepareAgentHome(homeDir, []);
   return homeDir;
 }
-function prepareMemoryOnHome(outDir, taskId, { packages = [LAPIS_PACKAGE], context } = {}) {
+function prepareMemoryOnHome(outDir, taskId, { packages = [LAPIS_PACKAGE], context, ownLapisHome = false } = {}) {
   const sourceAgentDir = path.join(os.homedir(), '.pi', 'agent'),
     homeDir = path.join(outDir, `.pi-memory-on-home-${taskId}`),
-    targetAgentDir = prepareAgentHome(homeDir, packages),
-    targetMemoryDir = path.join(homeDir, '.pi', 'memory');
+    targetAgentDir = prepareAgentHome(homeDir, packages);
+  if (ownLapisHome) {
+    fs.mkdirSync(path.join(homeDir, 'lapis-home'), { recursive: true });
+  }
+  const targetMemoryDir = path.join(lapisHome(homeDir), '.pi', 'memory');
 
   // Pi re-clones every package from settings.json into a fresh HOME (~136 MB per
   // home). Symlink the ambient installs instead; runs are sequential.
-  for (const dir of ['git', 'npm']) {
+  for (const dir of packages.some((name) => /^(git|npm):/.test(name)) ? ['git', 'npm'] : []) {
     const source = path.join(sourceAgentDir, dir),
       target = path.join(targetAgentDir, dir);
     if (fs.existsSync(source) && !fs.existsSync(target)) {
@@ -880,7 +897,7 @@ function shellQuote(value) {
 }
 function buildPiCommand(homeDir, prompt, outFile, model) {
   // LAPIS_HOME too: LaPis reads it before HOME, so an ambient one would leak in.
-  const homePrefix = homeDir ? `HOME=${shellQuote(homeDir)} LAPIS_HOME=${shellQuote(homeDir)} ` : '',
+  const homePrefix = homeDir ? `HOME=${shellQuote(homeDir)} LAPIS_HOME=${shellQuote(lapisHome(homeDir))} ` : '',
     modelFlag = model ? `--model ${shellQuote(model)} ` : '';
   return `${homePrefix}pi --print --mode json --no-session ${modelFlag}${shellQuote(prompt)} > ${shellQuote(outFile)} 2>&1`;
 }
