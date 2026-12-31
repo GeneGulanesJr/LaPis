@@ -13,9 +13,7 @@ fn crosshash_help_lists_phase_one_commands() {
         .stdout(contains("discover-edges"))
         .stdout(contains("impact"))
         .stdout(contains("entity"))
-        .stdout(contains("graph"))
-        .stdout(contains("feedback"))
-        .stdout(contains("ai-stats"));
+        .stdout(contains("graph"));
 }
 
 #[test]
@@ -249,39 +247,13 @@ fn multi_repo_index_and_cross_repo_graph_queries_work() {
 }
 
 #[test]
-fn ai_stats_returns_zero_without_ai_calls() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("crosshash.db");
-
-    Command::cargo_bin("crosshash")
-        .unwrap()
-        .args(["--db", db.to_str().unwrap(), "ai-stats"])
-        .assert()
-        .success()
-        .stdout(contains("AI invocations: 0"));
-}
-
-#[test]
-fn feedback_stats_returns_defaults_without_data() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("crosshash.db");
-
-    Command::cargo_bin("crosshash")
-        .unwrap()
-        .args(["--db", db.to_str().unwrap(), "feedback", "stats"])
-        .assert()
-        .success()
-        .stdout(contains("total=0"));
-}
-
-#[test]
-fn discover_edges_static_only_skips_ai() {
+fn discover_edges_lists_exports_and_stores_static_edges() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     fs::create_dir_all(repo.join("src")).unwrap();
     fs::write(
         repo.join("src/lib.rs"),
-        "pub fn hello() -> String { \"hi\".into() }\n",
+        "pub fn hello() -> u32 { helper() }\nfn helper() -> u32 { 1 }\n",
     )
     .unwrap();
     let db = dir.path().join("crosshash.db");
@@ -316,7 +288,28 @@ fn discover_edges_static_only_skips_ai() {
         ])
         .assert()
         .success()
-        .stdout(contains("gate_run_ai=false"));
+        .stdout(contains("static edges stored: 1"));
+
+    Command::cargo_bin("crosshash")
+        .unwrap()
+        .args(["--db", db.to_str().unwrap(), "discover-edges", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("public surfaces: 1 entities across 1 repos"));
+
+    Command::cargo_bin("crosshash")
+        .unwrap()
+        .args([
+            "--db",
+            db.to_str().unwrap(),
+            "--format",
+            "json",
+            "discover-edges",
+            "--dry-run",
+        ])
+        .assert()
+        .success()
+        .stdout(contains("\"name\": \"hello\""));
 }
 
 #[test]
@@ -511,48 +504,4 @@ fn impact_command_sarif_output() {
         ])
         .assert()
         .success();
-}
-
-#[test]
-fn impact_command_reports_zero_ai_calls() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("repo");
-    fs::create_dir_all(repo.join("src")).unwrap();
-    fs::write(repo.join("src/lib.rs"), "pub fn no_ai_fn() -> u32 { 1 }\n").unwrap();
-    let db = dir.path().join("crosshash.db");
-
-    Command::cargo_bin("crosshash")
-        .unwrap()
-        .args([
-            "--db",
-            db.to_str().unwrap(),
-            "repo",
-            "add",
-            repo.to_str().unwrap(),
-            "--name",
-            "no-ai-svc",
-        ])
-        .assert()
-        .success();
-
-    Command::cargo_bin("crosshash")
-        .unwrap()
-        .args(["--db", db.to_str().unwrap(), "index", "--repo", "no-ai-svc"])
-        .assert()
-        .success();
-
-    Command::cargo_bin("crosshash")
-        .unwrap()
-        .args([
-            "--db",
-            db.to_str().unwrap(),
-            "--format",
-            "json",
-            "impact",
-            "--entity",
-            "no_ai_fn",
-        ])
-        .assert()
-        .success()
-        .stdout(contains("\"ai_calls\": 0"));
 }

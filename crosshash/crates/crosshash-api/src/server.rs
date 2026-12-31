@@ -5,10 +5,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use crosshash_ai::AiStats;
 #[cfg(test)]
 use crosshash_core::Language;
-use crosshash_core::{Edge, EdgeKind, EdgeSource, Repo, WorkspaceType};
+use crosshash_core::{Repo, WorkspaceType};
 use crosshash_graph::GraphStorage;
 use crosshash_impact::{
     ChangeKind, ChangedEntity, ImpactAnalyzer, ImpactClassifier, ImpactReportBuilder,
@@ -47,8 +46,6 @@ pub fn api_router_with_storage(config: ApiConfig, storage: GraphStorage) -> Rout
         .route("/v1/repos", get(list_repos).post(register_repo))
         .route("/v1/impact", post(run_impact))
         .route("/v1/discover-edges", post(discover_edges))
-        .route("/v1/feedback", post(feedback))
-        .route("/v1/ai-stats", get(ai_stats))
         .with_state(state)
 }
 
@@ -214,19 +211,12 @@ async fn run_impact(
         classifications,
         generated_at: chrono::Utc::now(),
     };
-    Json(serde_json::json!({"status": "ok", "report": report, "ai_calls": 0})).into_response()
+    Json(serde_json::json!({"status": "ok", "report": report})).into_response()
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 struct DiscoverEdgesRequest {
     repo: Option<String>,
-    #[serde(default)]
-    no_ai: bool,
-    #[serde(default)]
-    force_ai: bool,
-    #[serde(default)]
-    static_only: bool,
 }
 
 async fn discover_edges(
@@ -266,140 +256,9 @@ async fn discover_edges(
     Json(serde_json::json!({
         "status": "ok",
         "static_edges": static_edge_count,
-        "ai_edges_suggested": 0,
-        "ai_cost": 0.0,
         "surfaces": surfaces,
     }))
     .into_response()
-}
-
-#[derive(Debug, Deserialize)]
-struct FeedbackRequest {
-    edge_id: String,
-    decision: String,
-}
-
-async fn feedback(
-    headers: HeaderMap,
-    State(state): State<Arc<ApiState>>,
-    Json(body): Json<FeedbackRequest>,
-) -> impl IntoResponse {
-    if !authorized(&headers, &state.config) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let id = match Uuid::parse_str(&body.edge_id) {
-        Ok(id) => id,
-        Err(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"status": "error", "message": "invalid UUID"})),
-            )
-                .into_response()
-        }
-    };
-    let storage = match lock_storage(&state) {
-        Ok(s) => s,
-        Err(e) => return e.into_response(),
-    };
-    let suggestion = match storage.get_suggestion_by_id(&id) {
-        Ok(Some(s)) => s,
-        Ok(None) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"status": "error", "message": "suggestion not found"})),
-            )
-                .into_response()
-        }
-        Err(e) => return err_json(e).into_response(),
-    };
-    let status = match body.decision.as_str() {
-        "accept" => "accepted",
-        "reject" => "rejected",
-        _ => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"status": "error", "message": "decision must be 'accept' or 'reject'"})),
-            )
-                .into_response()
-        }
-    };
-    if let Err(e) = storage.update_suggestion_status(&id, status) {
-        return err_json(e).into_response();
-    }
-    let fb_id = Uuid::now_v7();
-    if let Err(e) = storage.insert_feedback(&fb_id, &id, &body.decision, None) {
-        return err_json(e).into_response();
-    }
-    if body.decision == "accept" {
-        if let (Some(exporter), Some(consumer)) = (
-            suggestion["exporter_entity_id"]
-                .as_str()
-                .and_then(|s| Uuid::parse_str(s).ok()),
-            suggestion["consumer_entity_id"]
-                .as_str()
-                .and_then(|s| Uuid::parse_str(s).ok()),
-        ) {
-            let edge = Edge {
-                id: Uuid::now_v7(),
-                source_entity_id: consumer,
-                target_entity_id: exporter,
-                kind: EdgeKind::PackageDep,
-                confidence: suggestion["confidence"].as_f64().unwrap_or(0.5),
-                source: EdgeSource::AiInferred,
-                metadata: Some(serde_json::json!({
-                    "edge_type": suggestion["edge_type"],
-                    "reasoning": suggestion["reasoning"],
-                })),
-                created_at: chrono::Utc::now(),
-                validated_at: Some(chrono::Utc::now()),
-            };
-            let _ = storage.insert_edge(&edge);
-        }
-    }
-    Json(serde_json::json!({"status": "recorded"})).into_response()
-}
-
-async fn ai_stats(headers: HeaderMap, State(state): State<Arc<ApiState>>) -> impl IntoResponse {
-    if !authorized(&headers, &state.config) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let storage = match lock_storage(&state) {
-        Ok(s) => s,
-        Err(e) => return e.into_response(),
-    };
-    match storage.get_ai_inference_logs(1000) {
-        Ok(logs) => {
-            let invocations = logs.len();
-            let total_input_tokens: u64 =
-                logs.iter().filter_map(|l| l["input_tokens"].as_u64()).sum();
-            let total_output_tokens: u64 = logs
-                .iter()
-                .filter_map(|l| l["output_tokens"].as_u64())
-                .sum();
-            let total_cost: f64 = logs
-                .iter()
-                .filter_map(|l| l["estimated_cost_usd"].as_f64())
-                .sum();
-            let edges_suggested: usize = logs
-                .iter()
-                .filter_map(|l| l["edges_suggested"].as_u64())
-                .sum::<u64>() as usize;
-            let edges_auto_accepted: usize = logs
-                .iter()
-                .filter_map(|l| l["edges_auto_accepted"].as_u64())
-                .sum::<u64>() as usize;
-            Json(AiStats {
-                invocations,
-                total_input_tokens,
-                total_output_tokens,
-                total_cost_usd: total_cost,
-                edges_suggested,
-                edges_auto_accepted,
-            })
-            .into_response()
-        }
-        Err(e) => err_json(e).into_response(),
-    }
 }
 
 fn detect_workspace_type(root: &std::path::Path, workspace_aware: bool) -> WorkspaceType {
@@ -552,70 +411,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn feedback_no_auth_returns_error_for_missing_suggestion() {
-        let app = test_app(no_auth_config());
-        let id = uuid::Uuid::now_v7();
-        let (status, _body) = send_post(
-            app,
-            "/v1/feedback",
-            Some(&format!(r#"{{"edge_id":"{}","decision":"accept"}}"#, id)),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn feedback_rejects_invalid_uuid() {
-        let app = test_app(no_auth_config());
-        let (status, _body) = send_post(
-            app,
-            "/v1/feedback",
-            Some(r#"{"edge_id":"not-a-uuid","decision":"accept"}"#),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn feedback_rejects_invalid_decision() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        let sug_id = uuid::Uuid::now_v7();
-        let exporter = uuid::Uuid::now_v7();
-        let consumer = uuid::Uuid::now_v7();
-        storage
-            .insert_ai_edge_suggestion(
-                &sug_id,
-                &exporter,
-                &consumer,
-                "APIContract",
-                "test",
-                0.9,
-                "pending",
-            )
-            .unwrap();
-        let app = api_router_with_storage(no_auth_config(), storage);
-        let (status, _body) = send_post(
-            app,
-            "/v1/feedback",
-            Some(&format!(r#"{{"edge_id":"{}","decision":"maybe"}}"#, sug_id)),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn ai_stats_no_auth_returns_defaults() {
-        let app = test_app(no_auth_config());
-        let (status, body) = send_get(app, "/v1/ai-stats", None).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["invocations"], 0);
-        assert_eq!(body["total_cost_usd"], 0.0);
-    }
-
-    #[tokio::test]
     async fn unauthorized_without_api_key_when_auth_enabled() {
         let app = test_app(auth_config());
         let (status, _) = send_get(app, "/v1/repos", None).await;
@@ -643,13 +438,6 @@ mod tests {
             ("/v1/repos", Some(r#"{"path":"/tmp","name":"x"}"#)),
             ("/v1/impact", Some("{}")),
             ("/v1/discover-edges", Some("{}")),
-            (
-                "/v1/feedback",
-                Some(&format!(
-                    r#"{{"edge_id":"{}","decision":"accept"}}"#,
-                    uuid::Uuid::now_v7()
-                )),
-            ),
         ] {
             let app = test_app(auth_config());
             let (status, _) = send_post(app, path, body, None).await;
@@ -692,64 +480,5 @@ mod tests {
         let repos = body["repos"].as_array().unwrap();
         assert_eq!(repos.len(), 1);
         assert_eq!(repos[0]["name"], "test-repo");
-    }
-
-    #[tokio::test]
-    async fn feedback_accept_flow() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        let _repo_id = uuid::Uuid::now_v7();
-        let entity_a = uuid::Uuid::now_v7();
-        let entity_b = uuid::Uuid::now_v7();
-        storage
-            .insert_ai_edge_suggestion(
-                &uuid::Uuid::now_v7(),
-                &entity_a,
-                &entity_b,
-                "APIContract",
-                "test reasoning",
-                0.9,
-                "pending",
-            )
-            .unwrap();
-        let pending = storage.get_pending_suggestions().unwrap();
-        let sug_id = pending[0]["id"].as_str().unwrap();
-
-        let app = api_router_with_storage(no_auth_config(), storage);
-        let (status, body) = send_post(
-            app,
-            "/v1/feedback",
-            Some(&format!(
-                r#"{{"edge_id":"{}","decision":"accept"}}"#,
-                sug_id
-            )),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["status"], "recorded");
-    }
-
-    #[tokio::test]
-    async fn ai_stats_with_logs() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        storage
-            .insert_ai_inference_log(
-                &uuid::Uuid::now_v7(),
-                "NewExports",
-                "all",
-                None,
-                None,
-                100,
-                50,
-                0.003,
-                3,
-                2,
-            )
-            .unwrap();
-        let app = api_router_with_storage(no_auth_config(), storage);
-        let (status, body) = send_get(app, "/v1/ai-stats", None).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["invocations"], 1);
-        assert_eq!(body["edges_suggested"], 3);
     }
 }

@@ -615,253 +615,6 @@ impl GraphStorage {
 
         Ok(versions)
     }
-
-    pub fn insert_ai_inference_log(
-        &self,
-        id: &Uuid,
-        trigger_reason: &str,
-        gate_decision: &str,
-        repo_a: Option<&Uuid>,
-        repo_b: Option<&Uuid>,
-        input_tokens: u64,
-        output_tokens: u64,
-        estimated_cost_usd: f64,
-        edges_suggested: usize,
-        edges_auto_accepted: usize,
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO ai_inference_log \
-                 (id, created_at, trigger_reason, gate_decision, repo_a, repo_b, \
-                  input_tokens, output_tokens, estimated_cost_usd, edges_suggested, edges_auto_accepted) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    id.to_string(),
-                    chrono::Utc::now().to_rfc3339(),
-                    trigger_reason,
-                    gate_decision,
-                    repo_a.map(|u| u.to_string()),
-                    repo_b.map(|u| u.to_string()),
-                    input_tokens as i64,
-                    output_tokens as i64,
-                    estimated_cost_usd,
-                    edges_suggested as i64,
-                    edges_auto_accepted as i64,
-                ],
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(())
-    }
-
-    pub fn get_ai_inference_logs(&self, limit: usize) -> Result<Vec<serde_json::Value>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, created_at, trigger_reason, gate_decision, repo_a, repo_b, \
-                 input_tokens, output_tokens, estimated_cost_usd, edges_suggested, edges_auto_accepted \
-                 FROM ai_inference_log ORDER BY created_at DESC LIMIT ?1",
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        let rows = stmt
-            .query_map(params![limit as i64], |row| {
-                let id: String = row.get(0)?;
-                let created_at: String = row.get(1)?;
-                let trigger_reason: String = row.get(2)?;
-                let gate_decision: String = row.get(3)?;
-                let repo_a: Option<String> = row.get(4)?;
-                let repo_b: Option<String> = row.get(5)?;
-                let input_tokens: i64 = row.get(6)?;
-                let output_tokens: i64 = row.get(7)?;
-                let estimated_cost_usd: f64 = row.get(8)?;
-                let edges_suggested: i64 = row.get(9)?;
-                let edges_auto_accepted: i64 = row.get(10)?;
-                Ok(serde_json::json!({
-                    "id": id,
-                    "created_at": created_at,
-                    "trigger_reason": trigger_reason,
-                    "gate_decision": gate_decision,
-                    "repo_a": repo_a,
-                    "repo_b": repo_b,
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "estimated_cost_usd": estimated_cost_usd,
-                    "edges_suggested": edges_suggested,
-                    "edges_auto_accepted": edges_auto_accepted,
-                }))
-            })
-            .map_err(|e| CoreError::StorageError(e.to_string()))?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(rows)
-    }
-
-    pub fn insert_ai_edge_suggestion(
-        &self,
-        id: &Uuid,
-        exporter_entity_id: &Uuid,
-        consumer_entity_id: &Uuid,
-        edge_type: &str,
-        reasoning: &str,
-        confidence: f64,
-        status: &str,
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO ai_edge_suggestions \
-                 (id, exporter_entity_id, consumer_entity_id, edge_type, reasoning, confidence, status, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    id.to_string(),
-                    exporter_entity_id.to_string(),
-                    consumer_entity_id.to_string(),
-                    edge_type,
-                    reasoning,
-                    confidence,
-                    status,
-                    chrono::Utc::now().to_rfc3339(),
-                ],
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(())
-    }
-
-    pub fn get_pending_suggestions(&self) -> Result<Vec<serde_json::Value>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, exporter_entity_id, consumer_entity_id, edge_type, reasoning, confidence, status, created_at \
-                 FROM ai_edge_suggestions WHERE status = 'pending' ORDER BY created_at DESC",
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| {
-                let id: String = row.get(0)?;
-                let exporter_entity_id: String = row.get(1)?;
-                let consumer_entity_id: String = row.get(2)?;
-                let edge_type: String = row.get(3)?;
-                let reasoning: String = row.get(4)?;
-                let confidence: f64 = row.get(5)?;
-                let status: String = row.get(6)?;
-                let created_at: String = row.get(7)?;
-                Ok(serde_json::json!({
-                    "id": id,
-                    "exporter_entity_id": exporter_entity_id,
-                    "consumer_entity_id": consumer_entity_id,
-                    "edge_type": edge_type,
-                    "reasoning": reasoning,
-                    "confidence": confidence,
-                    "status": status,
-                    "created_at": created_at,
-                }))
-            })
-            .map_err(|e| CoreError::StorageError(e.to_string()))?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(rows)
-    }
-
-    pub fn get_suggestion_by_id(&self, id: &Uuid) -> Result<Option<serde_json::Value>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, exporter_entity_id, consumer_entity_id, edge_type, reasoning, confidence, status, created_at \
-                 FROM ai_edge_suggestions WHERE id = ?1",
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        let result = stmt
-            .query_row(params![id.to_string()], |row| {
-                let id: String = row.get(0)?;
-                let exporter_entity_id: String = row.get(1)?;
-                let consumer_entity_id: String = row.get(2)?;
-                let edge_type: String = row.get(3)?;
-                let reasoning: String = row.get(4)?;
-                let confidence: f64 = row.get(5)?;
-                let status: String = row.get(6)?;
-                let created_at: String = row.get(7)?;
-                Ok(serde_json::json!({
-                    "id": id,
-                    "exporter_entity_id": exporter_entity_id,
-                    "consumer_entity_id": consumer_entity_id,
-                    "edge_type": edge_type,
-                    "reasoning": reasoning,
-                    "confidence": confidence,
-                    "status": status,
-                    "created_at": created_at,
-                }))
-            })
-            .optional()
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(result)
-    }
-
-    pub fn update_suggestion_status(&self, id: &Uuid, status: &str) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE ai_edge_suggestions SET status = ?1 WHERE id = ?2",
-                params![status, id.to_string()],
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(())
-    }
-
-    pub fn insert_feedback(
-        &self,
-        id: &Uuid,
-        suggestion_id: &Uuid,
-        decision: &str,
-        reason: Option<&str>,
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO feedback (id, suggestion_id, decision, reason, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    id.to_string(),
-                    suggestion_id.to_string(),
-                    decision,
-                    reason,
-                    chrono::Utc::now().to_rfc3339(),
-                ],
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(())
-    }
-
-    pub fn get_feedback_events(&self) -> Result<Vec<serde_json::Value>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT f.id, f.suggestion_id, f.decision, f.reason, f.created_at, \
-                 s.edge_type, s.confidence \
-                 FROM feedback f \
-                 LEFT JOIN ai_edge_suggestions s ON f.suggestion_id = s.id \
-                 ORDER BY f.created_at DESC",
-            )
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        let rows = stmt
-            .query_map([], |row| {
-                let id: String = row.get(0)?;
-                let suggestion_id: String = row.get(1)?;
-                let decision: String = row.get(2)?;
-                let reason: Option<String> = row.get(3)?;
-                let created_at: String = row.get(4)?;
-                let edge_type: Option<String> = row.get(5)?;
-                let confidence: Option<f64> = row.get(6)?;
-                Ok(serde_json::json!({
-                    "id": id,
-                    "suggestion_id": suggestion_id,
-                    "decision": decision,
-                    "reason": reason,
-                    "created_at": created_at,
-                    "edge_type": edge_type,
-                    "confidence": confidence,
-                }))
-            })
-            .map_err(|e| CoreError::StorageError(e.to_string()))?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| CoreError::StorageError(e.to_string()))?;
-        Ok(rows)
-    }
 }
 
 fn safe_hash_from_slice(v: &[u8]) -> [u8; 32] {
@@ -1164,130 +917,53 @@ mod tests {
     }
 
     #[test]
-    fn test_ai_inference_log_crud() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        let id = Uuid::now_v7();
-        let repo_a = Uuid::now_v7();
+    fn test_database_with_rows_of_the_removed_ai_step_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("crosshash.db");
+        let storage = GraphStorage::open(&path).unwrap();
+        let repo = test_repo();
+        storage.insert_repo(&repo).unwrap();
+        let entity = test_entity(repo.id);
+        storage.insert_entity(&entity).unwrap();
         storage
-            .insert_ai_inference_log(
-                &id,
-                "NewExports",
-                "run-ai",
-                Some(&repo_a),
-                None,
-                100,
-                50,
-                0.003,
-                3,
-                2,
+            .insert_edge(&Edge {
+                id: Uuid::now_v7(),
+                source_entity_id: entity.id,
+                target_entity_id: entity.id,
+                kind: EdgeKind::PackageDep,
+                confidence: 0.96,
+                source: EdgeSource::AiInferred,
+                metadata: None,
+                created_at: chrono::Utc::now(),
+                validated_at: None,
+            })
+            .unwrap();
+        storage
+            .conn
+            .execute_batch(
+                "INSERT INTO ai_inference_log (id, created_at, trigger_reason, gate_decision)
+                 VALUES ('log', 'now', 'NewRepo', 'all');
+                 INSERT INTO ai_edge_suggestions
+                 (id, exporter_entity_id, consumer_entity_id, edge_type, reasoning, confidence)
+                 VALUES ('suggestion', 'a', 'b', 'DataFlow', 'test', 0.9);
+                 INSERT INTO feedback (id, suggestion_id, decision)
+                 VALUES ('feedback', 'suggestion', 'accept');",
             )
             .unwrap();
-        let logs = storage.get_ai_inference_logs(10).unwrap();
-        assert_eq!(logs.len(), 1);
-        assert_eq!(logs[0]["trigger_reason"], "NewExports");
-        assert_eq!(logs[0]["edges_suggested"], 3);
-    }
+        drop(storage);
 
-    #[test]
-    fn test_ai_edge_suggestion_lifecycle() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        let id = Uuid::now_v7();
-        let exporter = Uuid::now_v7();
-        let consumer = Uuid::now_v7();
-        storage
-            .insert_ai_edge_suggestion(
-                &id,
-                &exporter,
-                &consumer,
-                "APIContract",
-                "test",
-                0.9,
-                "pending",
-            )
-            .unwrap();
-        let pending = storage.get_pending_suggestions().unwrap();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0]["status"], "pending");
-        storage.update_suggestion_status(&id, "accepted").unwrap();
-        let found = storage.get_suggestion_by_id(&id).unwrap().unwrap();
-        assert_eq!(found["status"], "accepted");
-        let pending_after = storage.get_pending_suggestions().unwrap();
-        assert!(pending_after.is_empty());
-    }
-
-    #[test]
-    fn test_feedback_crud() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        let suggestion_id = Uuid::now_v7();
-        let exporter = Uuid::now_v7();
-        let consumer = Uuid::now_v7();
-        storage
-            .insert_ai_edge_suggestion(
-                &suggestion_id,
-                &exporter,
-                &consumer,
-                "DataFlow",
-                "reasoning",
-                0.88,
-                "pending",
-            )
-            .unwrap();
-        let fb_id = Uuid::now_v7();
-        storage
-            .insert_feedback(&fb_id, &suggestion_id, "accept", Some("correct"))
-            .unwrap();
-        let events = storage.get_feedback_events().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0]["decision"], "accept");
-    }
-
-    #[test]
-    fn test_update_suggestion_status_to_rejected() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        let id = Uuid::now_v7();
-        let exporter = Uuid::now_v7();
-        let consumer = Uuid::now_v7();
-        storage
-            .insert_ai_edge_suggestion(
-                &id,
-                &exporter,
-                &consumer,
-                "APIContract",
-                "test",
-                0.88,
-                "pending",
-            )
-            .unwrap();
-        storage.update_suggestion_status(&id, "rejected").unwrap();
-        let found = storage.get_suggestion_by_id(&id).unwrap().unwrap();
-        assert_eq!(found["status"], "rejected");
-        let pending = storage.get_pending_suggestions().unwrap();
-        assert!(pending.is_empty());
-    }
-
-    #[test]
-    fn test_get_ai_inference_logs_respects_limit() {
-        let storage = GraphStorage::open_in_memory().unwrap();
-        for i in 0..5 {
-            let id = Uuid::now_v7();
-            storage
-                .insert_ai_inference_log(
-                    &id,
-                    "NewExports",
-                    "all",
-                    None,
-                    None,
-                    i as u64 * 10,
-                    i as u64 * 5,
-                    0.001 * i as f64,
-                    i,
-                    0,
-                )
+        let storage = GraphStorage::open(&path).unwrap();
+        let edges = storage.get_edges_all().unwrap();
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].source, EdgeSource::AiInferred);
+        for table in ["ai_inference_log", "ai_edge_suggestions", "feedback"] {
+            let rows: i64 = storage
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
                 .unwrap();
+            assert_eq!(rows, 1, "{table}");
         }
-        let logs = storage.get_ai_inference_logs(3).unwrap();
-        assert_eq!(logs.len(), 3);
-        let all_logs = storage.get_ai_inference_logs(100).unwrap();
-        assert_eq!(all_logs.len(), 5);
     }
 }

@@ -8,7 +8,6 @@ repository.workspace = true
 [dependencies]
 axum.workspace = true
 chrono.workspace = true
-crosshash-ai = { path = "../crosshash-ai" }
 crosshash-core = { path = "../crosshash-core" }
 crosshash-git = { path = "../crosshash-git" }
 crosshash-graph = { path = "../crosshash-graph" }

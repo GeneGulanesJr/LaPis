@@ -67,7 +67,7 @@ impl McpServer {
             },
             McpTool {
                 name: "crosshash_impact",
-                description: "run zero-AI impact analysis",
+                description: "run impact analysis",
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -117,7 +117,7 @@ impl McpServer {
             },
             McpTool {
                 name: "crosshash_discover_edges",
-                description: "trigger gated edge discovery",
+                description: "count exported entities and stored edges",
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -136,18 +136,6 @@ impl McpServer {
                         "to": {"type": "string"}
                     },
                     "required": ["repo"]
-                }),
-            },
-            McpTool {
-                name: "crosshash_feedback",
-                description: "accept or reject AI suggestions",
-                input_schema: serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "edge_id": {"type": "string"},
-                        "decision": {"type": "string", "enum": ["accept", "reject"]}
-                    },
-                    "required": ["edge_id", "decision"]
                 }),
             },
         ]
@@ -268,7 +256,6 @@ impl McpServer {
             "crosshash_impact" => self.tool_impact(&arguments)?,
             "crosshash_discover_edges" => self.tool_discover_edges(&arguments)?,
             "crosshash_diff" => self.tool_diff(&arguments)?,
-            "crosshash_feedback" => self.tool_feedback(&arguments)?,
             "crosshash_index" => {
                 let repo = arguments["repo"].as_str().unwrap_or("");
                 format!(
@@ -544,56 +531,6 @@ impl McpServer {
             .collect();
         Ok(lines.join("\n"))
     }
-
-    fn tool_feedback(&self, args: &serde_json::Value) -> Result<String> {
-        let edge_id_str = args["edge_id"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing 'edge_id'"))?;
-        let decision = args["decision"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing 'decision'"))?;
-        let id = Uuid::parse_str(edge_id_str)
-            .map_err(|_| anyhow::anyhow!("invalid UUID: {edge_id_str}"))?;
-        let storage = self.lock()?;
-        let suggestion = storage
-            .get_suggestion_by_id(&id)?
-            .ok_or_else(|| anyhow::anyhow!("suggestion not found: {edge_id_str}"))?;
-        let status = match decision {
-            "accept" => "accepted",
-            "reject" => "rejected",
-            _ => return Err(anyhow::anyhow!("decision must be 'accept' or 'reject'")),
-        };
-        storage.update_suggestion_status(&id, status)?;
-        let fb_id = Uuid::now_v7();
-        storage.insert_feedback(&fb_id, &id, decision, None)?;
-        if decision == "accept" {
-            if let (Some(exporter), Some(consumer)) = (
-                suggestion["exporter_entity_id"]
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok()),
-                suggestion["consumer_entity_id"]
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok()),
-            ) {
-                let edge = crosshash_core::Edge {
-                    id: Uuid::now_v7(),
-                    source_entity_id: consumer,
-                    target_entity_id: exporter,
-                    kind: crosshash_core::EdgeKind::PackageDep,
-                    confidence: suggestion["confidence"].as_f64().unwrap_or(0.5),
-                    source: crosshash_core::EdgeSource::AiInferred,
-                    metadata: Some(serde_json::json!({
-                        "edge_type": suggestion["edge_type"],
-                        "reasoning": suggestion["reasoning"],
-                    })),
-                    created_at: chrono::Utc::now(),
-                    validated_at: Some(chrono::Utc::now()),
-                };
-                storage.insert_edge(&edge)?;
-            }
-        }
-        Ok(format!("{status} suggestion {edge_id_str}"))
-    }
 }
 
 #[cfg(test)]
@@ -609,9 +546,9 @@ mod tests {
     }
 
     #[test]
-    fn exposes_all_nine_tools() {
+    fn exposes_all_eight_tools() {
         let names = tool_names();
-        assert_eq!(names.len(), 9);
+        assert_eq!(names.len(), 8);
     }
 
     #[test]
@@ -626,7 +563,6 @@ mod tests {
             "crosshash_graph_traverse",
             "crosshash_discover_edges",
             "crosshash_diff",
-            "crosshash_feedback",
         ] {
             assert!(names.contains(&expected), "missing tool: {expected}");
         }
@@ -739,7 +675,7 @@ mod tests {
         let server = McpServer::default();
         let result = server.handle_tools_list().unwrap();
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 8);
     }
 
     #[test]
@@ -767,7 +703,7 @@ mod tests {
         });
         let response = server.handle_request(request);
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 8);
     }
 
     #[test]

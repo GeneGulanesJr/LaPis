@@ -15,7 +15,6 @@ axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
 colored = "2"
-crosshash-ai = { path = "../crosshash-ai" }
 crosshash-api = { path = "../crosshash-api" }
 crosshash-core = { path = "../crosshash-core" }
 crosshash-git = { path = "../crosshash-git" }

@@ -13,7 +13,7 @@ fn add_repo(cmd_db: &str, name: &str, path: &str) {
 fn index_all(cmd_db: &str) {
     Command::cargo_bin("crosshash")
         .unwrap()
-        .args(["--db", cmd_db, "index", "--no-ai"])
+        .args(["--db", cmd_db, "index"])
         .assert()
         .success();
 }
@@ -21,7 +21,7 @@ fn index_all(cmd_db: &str) {
 fn index_repo(cmd_db: &str, name: &str) {
     Command::cargo_bin("crosshash")
         .unwrap()
-        .args(["--db", cmd_db, "index", "--repo", name, "--no-ai"])
+        .args(["--db", cmd_db, "index", "--repo", name])
         .assert()
         .success();
 }
@@ -778,7 +778,7 @@ mod subphase_38_indexing_pipeline {
 
         Command::cargo_bin("crosshash")
             .unwrap()
-            .args(["--db", db.to_str().unwrap(), "index", "--no-ai"])
+            .args(["--db", db.to_str().unwrap(), "index"])
             .assert()
             .success()
             .stdout(contains("indexed 3 repos"));
@@ -796,14 +796,7 @@ mod subphase_38_indexing_pipeline {
 
         Command::cargo_bin("crosshash")
             .unwrap()
-            .args([
-                "--db",
-                db.to_str().unwrap(),
-                "index",
-                "--repo",
-                "aaa-core",
-                "--no-ai",
-            ])
+            .args(["--db", db.to_str().unwrap(), "index", "--repo", "aaa-core"])
             .assert()
             .success()
             .stdout(contains("entities extracted"));
@@ -843,7 +836,6 @@ mod subphase_38_indexing_pipeline {
                 "--repo",
                 "svc",
                 "--incremental",
-                "--no-ai",
             ])
             .assert()
             .success()
