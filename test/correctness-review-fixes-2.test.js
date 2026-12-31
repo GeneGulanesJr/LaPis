@@ -434,6 +434,52 @@ describe('correctness review fixes (round 2) — source-level', () => {
         expect(result.tests_likely_affected.length).toBe(1);
         expect(result.tests_likely_affected[0]).toMatch(/api\.test\.js$/);
       });
+
+      it('lists the docs in the folder of the repo, not those of the doc repo that has the same id', () => {
+        const db = new (require('better-sqlite3'))(':memory:'),
+          root = path.resolve('/w/app'),
+          at = (...parts) => path.join(root, ...parts),
+          docRepo = (docPath, ...files) => {
+            const { id } = db
+              .prepare('INSERT INTO doc_repos (name, path) VALUES (?, ?) RETURNING id')
+              .get(docPath, docPath);
+            for (const file of files) {
+              const fileId = db
+                .prepare(
+                  "INSERT INTO doc_files (repo_id, path, content, content_hash) VALUES (?, ?, '', '') RETURNING id",
+                )
+                .get(id, path.normalize(file)).id;
+              // Two sections of a file mention it.
+              for (const start of [0, 9]) {
+                db.prepare(
+                  "INSERT INTO doc_sections (repo_id, file_id, title, level, content, content_hash, byte_start, byte_end) VALUES (?, ?, 't', 1, 'calls hotFn', '', ?, 9)",
+                ).run(id, fileId, start);
+              }
+            }
+            return id;
+          },
+          docs = () => blastRadius(db, 1, 'hotFn').docs_affected.sort();
+        db.exec(fs.readFileSync(path.resolve(__dirname, '..', 'schema.sql'), 'utf8'));
+        db.prepare("INSERT INTO code_repos (id, name, path) VALUES (1, 'app', ?), (2, 'pkg', ?)").run(root, at('pkg'));
+        db.prepare(
+          "INSERT INTO code_files (id, repo_id, path, language, content, content_hash) VALUES (1, 1, ?, '', '', '')",
+        ).run(at('a.js'));
+        db.prepare(
+          `INSERT INTO code_symbols (repo_id, file_id, name, kind, file_path, start_line, end_line, start_byte, end_byte, language, qualified_name)
+           VALUES (1, 1, 'hotFn', 'function', ?, 1, 1, 0, 1, '', 'hotFn')`,
+        ).run(at('a.js'));
+
+        // The ids of code repos and doc repos are counted separately: 1 is another project here.
+        expect(docRepo(path.resolve('/w/app-other'), 'OTHER.md')).toBe(1);
+        expect(docs()).toEqual([]);
+        docRepo(at('docs'), 'guide.md');
+        expect(docs()).toEqual([path.normalize('docs/guide.md')]);
+        // The whole folder, with a file already seen and one of the repo `pkg` inside it; and the folder above.
+        docRepo(root, 'README.md', 'docs/guide.md', 'pkg/PKG.md');
+        docRepo(path.resolve('/w'), 'app/CHANGES.md', 'app/README.md', 'app-other/OTHER.md');
+        expect(docs()).toEqual(['CHANGES.md', 'README.md', path.normalize('docs/guide.md')]);
+        db.close();
+      });
     });
 
     // ── F18 integration: getPrRiskProfile blast-radius branch ──
