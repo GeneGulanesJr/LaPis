@@ -105,7 +105,7 @@ Required parameters are in bold. The full schemas come with the MCP `tools/list`
 | `complexity`, `churn`, `hotspots` | The most complex symbols; the most changed files; both combined (run `churn` once before `hotspots`) | |
 | `importance`, `coupling`, `extractable` | The most depended-on symbols; coupling per file; complex symbols with several callers | |
 | `dead-code`, `cycles`, `dupes`, `layer-violations` | Unused code; import cycles; look-alike symbols; imports that break the rules in `.pimemory-layers.jsonc` | |
-| `signal-chains` | Call chains that start at an HTTP route; [misses most routes](COMMANDS.md#what-signal-chains-finds) | |
+| `signal-chains` | Call chains that start at an HTTP route; [which ones](COMMANDS.md#what-signal-chains-finds) | |
 | `enrich-symbols` | Stores a summary, intent and constraints for each symbol | |
 | `proof-state` | The latest results of tsc, ESLint, tests and provers | No `repo`: uses the server's folder, or `path` |
 | `health` | The state of the index | |

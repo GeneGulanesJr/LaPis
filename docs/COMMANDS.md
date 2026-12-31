@@ -13,7 +13,7 @@ lapis <command> [--option value ...]
 **Options**
 
 - `--name value` and `--name=value` mean the same. Use `=` for a value that starts with `--`.
-- Type a switch the way the tables show it: some stand alone (`--yes`), others need the word `true` (`--refresh true`). In the other form it may be ignored without a message, and so may an option that LaPis doesn't know.
+- A switch works alone (`--refresh`) and with the word `true` (`--refresh true`). An option that LaPis doesn't know may be ignored without a message.
 - `--project` is the name that memories are filed under. Memory commands don't derive it from the folder: without it, `save` files a memory under no project, and an agent that works in a project normally doesn't get to see it.
 - `--repo` is the name that a repo or a docs folder was indexed under.
 
@@ -139,7 +139,7 @@ Checks to run around a code change. They read the code index: run `index-repo` f
 | `runtime-ingest --repo X --coverage <path>` | Store how often each function ran, from an Istanbul/NYC JSON report (`coverage-final.json`): `hot` from 1,000 hits, `warm` from 100, else `cold`. Other formats, such as lcov, do not work. Functions link to the index by absolute path and name, so use a report from this checkout. |
 | `hot-symbols --repo X [--limit 20]` | Functions stored as hot or warm, most hits first. |
 | `cold-symbols --repo X [--limit 20]` | Functions stored as cold, fewest hits first. |
-| `blast --repo X --symbol <name>` | One risk level for changing a symbol, from the number of callers up to two steps away: `medium` from 5, `high` from 10, `critical` from 20, one level more when it is hot. Also lists likely tests. Ignore `docs_affected`, which can name another repo's docs, and `routes_affected`, a placeholder. For the affected files and symbols use `blast-radius`. |
+| `blast --repo X --symbol <name>` | One risk level for changing a symbol, from the number of callers up to two steps away: `medium` from 5, `high` from 10, `critical` from 20, one level more when it is hot. Also lists likely tests and up to 10 indexed docs of the repo that mention the symbol (`docs_affected`). Ignore `routes_affected`, a placeholder. For the affected files and symbols use `blast-radius`. |
 | `stale-flags --repo X` | Likely leftover switches in the indexed `.js` and `.ts` files: `if (true)`, `if (false)`, checks such as `FEATURE_X === 'enabled'`, and `if (!x)` blocks that start with a comment and have an `else`. It matches text, so comments and strings show up too. |
 
 What `dupes`, `enrich-symbols` and `runtime-ingest` store is lost for every file that is indexed again, so run them again after a reindex. Claude Code reindexes changed files at session start.
@@ -362,11 +362,11 @@ The `memory-code` tool runs the same commands. Its modes have the command's name
 | ------- | ------- |
 | `import-graph --repo X [--file F] [--depth N] [--direction imports\|importers\|both]` | With `--file`: all import edges from and to that file. With `--depth` 2 to 5 (default 1): the files it imports (`downstream`) and the files that import it (`upstream`); `--direction` works only here. Without `--file`: the first 500 edges of the repo. |
 | `call-hierarchy --repo X --symbol S [--file F] [--direction callers\|callees] [--depth N]` | Who calls a symbol (default), or what it calls, 3 levels deep (at most 5). A callee's `confidence` goes from 1 (resolved through an import or scope) to 0.7 (only the name matched); 0.5 means not resolved, such as a library call. If several symbols share the name it takes the first by path and says so (`disambiguated`); `--file` picks one. |
-| `blast-radius --repo X --symbol S [--file F] [--depth N] [--top N]` | Files and symbols a change can reach through calls, imports, `extends`/`implements` and re-exports, highest `reachability` first. 3 levels deep (at most 5), 50 files and 50 symbols. If several symbols share the name it fails and lists them; `--file` picks one, unless both are in the same file. |
-| `dead-code --repo X [--min-confidence N] [--include-tests true]` | Files that no entry file imports, directly or indirectly, and the symbols in them that nothing calls. `--min-confidence 0.3` (default 0.5) adds uncalled symbols in all other files. See [how it decides](#how-dead-code-decides). |
+| `blast-radius --repo X --symbol S [--file F] [--depth N] [--top N]` | Files and symbols a change can reach through calls, imports, `extends`/`implements` and re-exports, highest `reachability` first. Files that often changed in the same commits as the symbol's file are listed too, as a hint: signal `cochange`, low `reachability`. 3 levels deep (at most 5), 50 files and 50 symbols. If several symbols share the name it fails and lists them; `--file` picks one, unless both are in the same file. |
+| `dead-code --repo X [--min-confidence N] [--include-tests]` | Files that no entry file imports, directly or indirectly, and the symbols in them that nothing calls. `--min-confidence 0.3` (default 0.5) adds uncalled symbols in all other files. See [how it decides](#how-dead-code-decides). |
 | `complexity --repo X [--symbol S]` | Cyclomatic complexity, nesting depth, parameters and lines of code of every function and method, highest first, or of one. Up to 4 is `low`, up to 10 `medium`, above that `high`. An unknown `--symbol` returns the whole list. |
 | `outline --repo X --file F` | The symbols of a file, grouped by class, with lines, signature and complexity. For a folder with two or more indexed files: its files, at most [`search.outline_files`](CONFIGURATION.md#index-quality-symbol_body_lines-search) (100). |
-| `churn --repo X [--file F] [--days N] [--refresh true]` | Commits per file from git in the last 90 days: the 50 most changed files, or one file. The counts are stored for each `--days` value and reused until `--refresh true` or a full reindex. |
+| `churn --repo X [--file F] [--days N] [--refresh]` | Commits per file from git in the last 90 days: the 50 most changed files, or one file. The counts are stored for each `--days` value and reused until `--refresh` or a full reindex. |
 
 What the results leave out:
 
@@ -386,7 +386,7 @@ It follows imports from these entry files:
 
 A symbol that nothing calls scores 0.33, plus 0.34 when its file is unreachable, so 0.67 is the maximum. Symbols of a re-exported file don't count as uncalled.
 
-Symbols in test files are left out unless you pass `--include-tests true`; `dead_files` lists test files either way. Here and in `untested`, a test file is one in a `test`, `tests`, `spec` or `__tests__` folder, or one named like `a.test.js`, `a_spec.rb` or `test_a.py`.
+Symbols in test files are left out unless you pass `--include-tests`; `dead_files` lists test files either way. Here and in `untested`, a test file is one in a `test`, `tests`, `spec` or `__tests__` folder, or one named like `a.test.js`, `a_spec.rb` or `test_a.py`.
 
 ## Code Analytics
 
@@ -394,24 +394,26 @@ Symbols in test files are left out unless you pass `--include-tests true`; `dead
 
 | Command | Purpose |
 | ------- | ------- |
-| `hotspots --repo X [--top N] [--days N]` | The 20 functions with the highest complexity × log10(1 + commits): `critical` from 20, `high` from 10, `medium` from 5. Run `churn` with the same `--days` (90) first: only files with stored churn are ranked, and `coding-context` and `churn --file` store just one file. |
+| `hotspots --repo X [--top N] [--days N]` | The 20 functions with the highest complexity × log10(1 + commits): `critical` from 20, `high` from 10, `medium` from 5. Run `churn` for the whole repo with the same `--days` (90) first; without it the list is empty and a note says so. |
 | `cycles --repo X` | Groups of files that import each other in a loop, largest first. |
-| `importance --repo X [--top N] [--scope DIR]` | The 20 symbols with the highest PageRank over calls, a score that is high for what many others depend on; `--scope src` keeps one folder. Calls matched only by name count too, so a symbol that shares its name with a builtin (`split`) can rank high. Pi and the MCP server keep their first ranking until they restart, even after a reindex. |
+| `importance --repo X [--top N] [--scope DIR]` | The 20 symbols with the highest PageRank over calls, a score that is high for what many others depend on; `--scope src` keeps one folder. Calls matched only by name count too, so a symbol that shares its name with a builtin (`split`) can rank high. |
 | `coupling --repo X [--file F] [--min-ca N] [--sort-by instability\|afferent\|efferent]` | For each file: how many files import it (`afferent`), how many it imports (`efferent`), and `instability`, the second as a share of both: `stable` up to 0.3, `unstable` from 0.7. `--min-ca` leaves out files with fewer importers. |
 | `extractable --repo X [--min-complexity N] [--min-callers N] [--top N]` | Refactoring candidates: up to 20 functions with a complexity of at least 5 that are called from at least 2 files. |
 | `hierarchy --repo X --symbol S [--direction both\|ancestors\|descendants]` | The class a method belongs to (`ancestors`) and the members of a class (`descendants`). It doesn't follow `extends`: `blast-radius` on a class lists its subclasses. |
-| `signal-chains --repo X [--kind http\|cli] [--symbol S] [--max-depth N]` | HTTP routes and, from each, the first resolved call at every step, 5 steps deep. `--symbol` keeps the chains that reach a symbol. It [misses most routes](#what-signal-chains-finds). |
+| `signal-chains --repo X [--kind http\|cli] [--symbol S] [--max-depth N]` | HTTP routes and, from each, the first resolved call at every step, 5 steps deep. `--symbol` keeps the chains that reach a symbol. See [which routes it finds](#what-signal-chains-finds). |
 | `layer-violations --repo X [--rules JSON]` | Imports that break your [layer rules](#layer-rules). Without rules the list is empty, with a note. |
-| `winnow --repo X [--kind K] [--file-glob G] [--name-regex R] [--min-complexity N] [--min-churn N] [--min-callers N] [--min-pagerank N] [--sort-by pagerank\|complexity\|churn\|callers] [--top N]` | The 20 symbols with the highest PageRank that pass every filter you give. `--kind` is a symbol kind, such as `function` or `class`. `--file-glob` is matched against absolute paths, so start it with `*` (`'*/src/db/*'`). `--min-churn` counts commits in the stored 90-day churn. |
+| `winnow --repo X [--kind K] [--file-glob G] [--name-regex R] [--min-complexity N] [--min-churn N] [--min-callers N] [--min-pagerank N] [--sort-by pagerank\|complexity\|churn\|callers] [--top N]` | The 20 symbols with the highest PageRank that pass every filter you give. `--kind` is a symbol kind, such as `function` or `class`. `--file-glob` is matched against absolute paths, so start it with `*` (`'*/src/db/*'`). `--min-churn` and `--sort-by churn` use the stored 90-day churn: run `churn` first, or the list is empty and a note says so. |
 | `ast-patterns --repo X [--category C] [--pattern P] [--limit N]` | [Code smells](#code-smells) in the indexed symbols, at most 200. |
 | `provenance --repo X --symbol S` | The commits and authors behind the symbol's current lines (`git blame`), newest first, at most 50. Each commit gets a label from its message, such as `feature`, `bugfix` or `refactor`. If several symbols share the name it takes one of them without saying so. |
-| `untested --repo X [--min-confidence N] [--include-private true]` | Symbols that no test file calls, judged from the call graph (for real coverage, see `runtime-ingest`). `untested_confidence` is 1 when no test imports the file either, 0.7 when one does, and 0.4 when a test reaches the symbol through one other function; the default minimum is 0.5. Leaves out names that start with `_` (unless `--include-private true`) and everything in `main.js`, `index.js`, `cli.js`, `app.js` and `server.js`. |
+| `untested --repo X [--min-confidence N] [--include-private]` | Symbols that no test file calls, judged from the call graph (for real coverage, see `runtime-ingest`). `untested_confidence` is 1 when no test imports the file either, 0.7 when one does, and 0.4 when a test reaches the symbol through one other function; the default minimum is 0.5. Leaves out names that start with `_` (unless `--include-private`) and everything in `main.js`, `index.js`, `cli.js`, `app.js` and `server.js`. |
 | `pr-risk --repo X [--base REF] [--branch REF]` | A [risk score](#how-pr-risk-scores) for what `--branch` (`HEAD`) committed since it left `--base` (`main`). Uncommitted edits don't count. |
 | `coding-context --repo X --symbol S \| --file F [--depth N] [--top N] [--days N]` | What to know before an edit, in one call: outline, callers, callees, blast radius, imports, complexity, churn, coupling, authors, likely tests, a risk level with its reasons, and the cards the repo's own map has for the file (see [Repo maps](COMMANDS.md#repo-maps)). 2 levels deep (at most 5), 25 rows per list (at most 200), 90 days of churn. `--symbol` also takes `Class.method`; if several match, it prefers the one in `--file`, then functions, methods and classes. |
 
 ### What `signal-chains` finds
 
-A route counts only when it is on the line that declares a symbol, as in `const users = app.get('/users', …)`. A plain `app.get('/users', …)` statement is not a symbol, so it is missed. Any other `.get('text')` call on such a line, for example `params.get('status')`, is taken for a route. `--kind cli` looks for Python decorators, which the index doesn't store, so it finds nothing.
+Routes that a JavaScript or TypeScript file registers on an app or a router, with the path written out: `app.get('/users', list)`, also behind middlewares, with an inline function, with a wrapper such as `asyncHandler(list)`, and as `router.route('/users').get(list)`. `app.use('/api', router)` is a `USE` entry of its own; `/api` is not added to the routes of that router.
+
+An app or router is one that the file creates (`express()`, `Router()`, `fastify()`, `new Hono()`, `new Koa()`, `polka()`), or one named `app`, `router`, `server`, `fastify` or ending in `App`, `Router` or `Server`. So `axios.get('/users', options)` doesn't count. `--kind cli` looks for Python decorators, which the index doesn't store, so it finds nothing.
 
 ### Layer rules
 
@@ -431,16 +433,16 @@ A file belongs to the first layer that has one of its `paths` anywhere in the fi
 
 ### Code smells
 
-`ast-patterns` measures nesting and length on the whole symbol. The other checks search its stored text: the first [50 lines](CONFIGURATION.md#index-quality-symbol_body_lines-search), without the line that declares it. The line numbers they report are therefore approximate.
+`ast-patterns` measures nesting, nested loops and length on the whole symbol. The other checks search its stored text: the first [50 lines](CONFIGURATION.md#index-quality-symbol_body_lines-search), without the line that declares it. The line numbers they report are therefore approximate.
 
 | Category | Reports |
 | -------- | ------- |
 | `error_handling` | Empty `catch (…)` blocks, but not `catch {}`. |
-| `quality` | Every function written on one line, empty or not (an empty one over two lines is missed), and reassigned parameters. |
+| `quality` | Every function written on one line, empty or not (an empty one over two lines is missed), except abstract methods, and reassigned parameters. |
 | `complexity` | Nesting of 5 or more, and functions of 100 lines or more. |
 | `security` | `eval` and `new Function`, and strings that contain `password`, `secret`, `token` or `api_key`. |
 | `maintenance` | `//` comments with `TODO`, `FIXME` or `HACK`, and unexplained numbers. |
-| `performance` | Three nested loops. It finds none, because the stored text has no indentation. |
+| `performance` | Functions with three or more loops inside each other. It goes by indentation, so it misses minified code. |
 
 `--pattern` adds your own checks, separated by commas: `call:NAME`, `string:REGEX` (which can't contain a comma), `nesting:N` and `lines:N`. A pattern it can't read is skipped without a message. `--category custom` runs only your patterns:
 
@@ -458,9 +460,9 @@ lapis ast-patterns --repo my-project --category custom --pattern 'call:fetch,lin
 | Untested symbols, as a share of the whole repo | 20% | all |
 | Lines added and deleted | 10% | 500 |
 
-`low` goes up to 0.3, `medium` up to 0.6, `high` up to 0.8, then comes `critical`. Every indexed symbol in a changed file counts as changed. Without test files, the weight of the fourth signal goes to the first three. The last signal is 0 for a diff that only adds or only deletes lines.
+`low` goes up to 0.3, `medium` up to 0.6, `high` up to 0.8, then comes `critical`. Every indexed symbol in a changed file counts as changed. Without test files, the weight of the fourth signal goes to the first three. Without a repo-wide `churn` run the third signal counts as 0 or too low, and a note says so.
 
-"No changed files detected" can also mean that a branch name has a character that the command doesn't accept, such as `#` or `@`.
+A branch or commit that git doesn't know is an error.
 
 ## Documentation
 

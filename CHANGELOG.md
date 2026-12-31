@@ -147,6 +147,22 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   write to the database for that long.
 - **The prompt hook is about 40% faster on large repos** (2.7s to 1.6s with 360,000
   symbols): preflight scanned all symbols for each code match.
+- **The code index finds more code:** Go types, Rust constants, TypeScript abstract
+  classes and functions assigned to `exports`. An index keeps its old symbols until you
+  run `reindex-repo --mode full` once.
+- **Complexity is right below umlauts, Chinese characters or emoji.** Positions were
+  counted in the wrong unit. Needs the same full reindex.
+- **`blast-radius` and `coding-context` list files that often change together.** That data
+  was never stored. Needs the same full reindex. It can raise the risk level.
+- **`pr-risk` takes every branch name** and reports an unknown one as an error. Names with
+  `#` or `@` were rated "low, no changes", and a diff that only adds lines had size 0.
+- **`importance` and `winnow` follow a reindex** without a restart of Pi or the MCP server.
+- **`hotspots` and `winnow` no longer rank a single file** after `coding-context` ran. They
+  ask for a repo-wide `churn` first.
+- **`signal-chains` finds normal Express routes,** and no longer takes `params.get('…')`
+  for one. `ast-patterns` finds nested loops again.
+- **`blast` lists the docs of the repo,** not those of another project.
+- `--include-tests`, `--refresh` and `--include-private` work without the word `true`.
 - **`memory-get` shortens old values in the edit history,** which could be 20 times
   the memory itself.
 - Pi showed `?` for every callee, and `index-docs` / `reindex-docs` as raw JSON.

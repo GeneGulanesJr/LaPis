@@ -59,7 +59,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 
 If you know the exact name, plain `grep` is fine. After a hit, read those lines instead of searching again.
 
-Indexed: JS/TS, Python, Go, Rust, HTML, SQL, CSS/SCSS, shell, JSON, YAML. Never listed as symbols, so use `grep`: TypeScript `abstract class`, functions assigned to a property (`exports.x = …`), Go `type`, Rust `const` and `static`. To leave files out, use `.gitignore`, or `.memorycodeignore` in the repo root.
+Indexed: JS/TS, Python, Go, Rust, HTML, SQL, CSS/SCSS, shell, JSON, YAML. Never listed as symbols, so use `grep`: functions assigned to a property other than one of `exports`, the names in `const { a, b } = …`, Rust enum variants. To leave files out, use `.gitignore`, or `.memorycodeignore` in the repo root.
 
 ### Code Analysis
 
@@ -84,13 +84,13 @@ Whole repo (`dead-code`, `untested` and `coupling` have no row limit):
 - `coupling [--file F]` — how many files import a file, and how many it imports
 - `importance [--top N] [--scope DIR]` — most depended-on symbols
 - `extractable` — complex functions called from several files
-- `churn [--file F] [--days 90] [--refresh true]` — commits per file from git, stored until `--refresh true`
-- `hotspots [--top N]` — complexity × churn; run `lapis churn --repo NAME` first, since it ranks only files with stored churn
+- `churn [--file F] [--days 90] [--refresh]` — commits per file from git, stored until `--refresh`
+- `hotspots [--top N]` — complexity × churn; run `lapis churn --repo NAME` first; without it the list is empty
 - `pr-risk [--base main] [--branch HEAD]` — risk score of a branch's committed changes
 - `layer-violations` — imports that break `.pimemory-layers.jsonc` in the repo root: `{"layers":[{"name":"db","paths":["src/db/"],"may_not_import":["ui"]},{"name":"ui","paths":["src/ui/"]}]}`
 - `winnow [--kind K] [--name-regex R] [--file-glob '*/src/*'] [--min-complexity N] [--min-callers N] [--sort-by pagerank|complexity|churn|callers]` — symbols that pass every filter
 - `ast-patterns [--category security]` — code smells: empty `catch`, `eval`, strings that look like secrets, TODOs, deep nesting
-- `signal-chains` — HTTP route → handler calls; misses routes written as plain `app.get(…)` statements
+- `signal-chains` — HTTP route → handler calls (Express, Fastify, Hono, Koa)
 
 **"No callers" is a hint, not proof.** Calls through variables or callbacks, JSX, and methods named `get`, `set` or `delete` leave no trace. Imports are read from JS/TS, HTML and CSS only: in other languages `dead-code` calls every file unreachable, and `cycles` and `coupling` are empty. Search for the name before you delete code.
 
