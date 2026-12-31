@@ -27,7 +27,6 @@ echo "| 18 | layer-violations | — | NONE |"
 echo
 echo "Crosshash unique capabilities (not in JS path):"
 echo "  - Cross-repository impact analysis"
-echo "  - AI-gated edge discovery with cost tracking"
 echo "  - BLAKE3 content hashing for entity identity"
 echo "  - Impact classification with SARIF output"
 echo "  - MCP stdio server and HTTP API"

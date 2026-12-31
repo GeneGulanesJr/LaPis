@@ -1,7 +1,7 @@
 //! Concurrency boundaries for CrossHash.
 //!
 //! - Use Rayon for CPU-bound work: Tree-sitter parsing, hash computation, and graph traversal.
-//! - Use Tokio for I/O-bound work: HTTP/MCP, filesystem watching, and future LLM calls.
+//! - Use Tokio for I/O-bound work: HTTP/MCP and filesystem watching.
 //! - Bridge async callers into CPU work with `tokio::task::spawn_blocking`, then use Rayon inside.
 
 pub fn rayon_pool_size() -> usize {

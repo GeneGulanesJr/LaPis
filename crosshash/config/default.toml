@@ -1,14 +1,3 @@
-[ai]
-enabled = true
-auto_gate = true
-provider = "openai-compatible"
-model = "glm-5.1"
-api_key_env = "ZAI_API_KEY"
-temperature = 0.0
-max_tokens = 2048
-confidence_auto_accept = 0.95
-max_daily_cost_usd = 10.0
-
 [indexing]
 parallelism = 0
 file_limit = 100000

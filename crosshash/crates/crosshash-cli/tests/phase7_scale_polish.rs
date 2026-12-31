@@ -13,7 +13,7 @@ fn add_repo(cmd_db: &str, name: &str, path: &str) {
 fn index_repo(cmd_db: &str, name: &str) {
     Command::cargo_bin("crosshash")
         .unwrap()
-        .args(["--db", cmd_db, "index", "--repo", name, "--no-ai"])
+        .args(["--db", cmd_db, "index", "--repo", name])
         .assert()
         .success();
 }
@@ -261,7 +261,6 @@ mod subphase_72_performance_optimization {
                 "--repo",
                 "inc-svc",
                 "--incremental",
-                "--no-ai",
             ])
             .assert()
             .success()
@@ -294,7 +293,6 @@ mod subphase_72_performance_optimization {
                 "--repo",
                 "mod-svc",
                 "--incremental",
-                "--no-ai",
             ])
             .assert()
             .success()
@@ -578,9 +576,7 @@ mod subphase_76_release_hardening {
             .stdout(contains("entity"))
             .stdout(contains("graph"))
             .stdout(contains("impact"))
-            .stdout(contains("discover-edges"))
-            .stdout(contains("feedback"))
-            .stdout(contains("ai-stats"));
+            .stdout(contains("discover-edges"));
     }
 
     #[test]
@@ -611,7 +607,7 @@ mod subphase_76_release_hardening {
 
         Command::cargo_bin("crosshash")
             .unwrap()
-            .args(["--db", db.to_str().unwrap(), "index", "--no-ai"])
+            .args(["--db", db.to_str().unwrap(), "index"])
             .assert()
             .success()
             .stdout(contains("indexed 2 repos"));
@@ -768,14 +764,7 @@ mod subphase_76_release_hardening {
 
         Command::cargo_bin("crosshash")
             .unwrap()
-            .args([
-                "--db",
-                db.to_str().unwrap(),
-                "index",
-                "--repo",
-                "hash-svc",
-                "--no-ai",
-            ])
+            .args(["--db", db.to_str().unwrap(), "index", "--repo", "hash-svc"])
             .assert()
             .success();
 
@@ -802,25 +791,5 @@ mod subphase_76_release_hardening {
         .unwrap();
 
         assert_eq!(first_output, second_output);
-    }
-
-    #[test]
-    fn ai_stats_zero_cost_without_ai_calls() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("zero-ai");
-        fs::create_dir_all(repo.join("src")).unwrap();
-        fs::write(repo.join("src/lib.rs"), "pub fn no_ai() -> u32 { 1 }\n").unwrap();
-        let db = dir.path().join("test.db");
-
-        add_repo(db.to_str().unwrap(), "zero-ai", repo.to_str().unwrap());
-        index_repo(db.to_str().unwrap(), "zero-ai");
-
-        Command::cargo_bin("crosshash")
-            .unwrap()
-            .args(["--db", db.to_str().unwrap(), "ai-stats"])
-            .assert()
-            .success()
-            .stdout(contains("AI invocations: 0"))
-            .stdout(contains("0.0000"));
     }
 }

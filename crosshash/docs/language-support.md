@@ -37,7 +37,7 @@ Known gaps:
 
 ## Exported entities
 
-Only an exported entity can have an edge from another repository, and only exported entities are sent by the [AI step](../README.md#ai-step).
+Only an exported entity can have an edge from another repository.
 
 - **Rust:** `pub` items, not `pub(crate)`.
 - **JavaScript and TypeScript:** `export` directly in front of a function, class, interface or type. `export const`, `export { name }` and `module.exports` do not count.

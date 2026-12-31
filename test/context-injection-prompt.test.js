@@ -5,6 +5,16 @@ import {
   isSourceAuthoritativePrompt,
   registerBeforeAgentStart,
 } from '../extensions/memory-layer/hooks/context-injection.ts';
+import { getContextBudget } from '../src/hooks-engine/context-builder.js';
+
+// More matches than any prompt gets, each with a file path.
+const manyMatches = () =>
+  Array.from({ length: 12 }, (_, i) => ({
+    type: 'decision',
+    title: `Matched decision ${i + 1}.`,
+    trust_score: 0.95,
+    content: `**What**: Choice ${i + 1}\n**Why**: Reason ${i + 1}\n**Where**: src/file${i + 1}.js`,
+  }));
 
 describe('context injection prompt extraction', () => {
   test('uses the latest user message content parts', () => {
@@ -79,19 +89,16 @@ describe('context injection prompt extraction', () => {
     );
 
     expect(deps.mem).not.toHaveBeenCalled();
-    expect(deps.state.injected).toEqual({});
-    expect(result.message.content).toContain('## Code Lookup Guidance');
-    expect(result.message.content).toContain('targeted current-source lookup');
+    // Only the guidance counts as sent, no memory.
+    expect(Object.keys(deps.state.injected)).toEqual(['s:code-guidance']);
+    expect(result.message.content).toContain('## Code Lookup Guidance (repo `PiMemoryExtension`)');
+    expect(result.message.content).toContain('read the file when you know it');
     expect(result.message.content).toContain('rg -n "<symbol>" <narrow-path>');
-    expect(result.message.content).toContain('memory-domain context');
-    expect(result.message.content).toContain('src/memory-domain/context.js');
-    expect(result.message.content).toContain('memory-code search --repo PiMemoryExtension');
-    expect(result.message.content).toContain('small targeted `read`');
-    expect(result.message.content).toContain('skip `memory-code outline`');
+    expect(result.message.content).toContain('`memory-code search` only when the file/symbol is unknown');
     expect(result.message.content).not.toContain('Prompt-Matched Memory');
   });
 
-  test('promptless startup injects project summary without memory titles', async () => {
+  test('promptless startup injects project summary with saved memories, not with auto-captured ones', async () => {
     let handler;
     const pi = {
         on: vi.fn((_eventName, callback) => {
@@ -101,7 +108,15 @@ describe('context injection prompt extraction', () => {
       deps = {
         state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
-          observations: [{ type: 'decision', title: 'Noisy prior decision', trust_score: 0.95 }],
+          observations: [
+            { type: 'decision', title: 'Prior decision', trust_score: 0.95 },
+            {
+              type: 'decision',
+              title: 'Noisy guess',
+              trust_score: 0.95,
+              content: '**What**: Auto-detected architecture choice (confidence: high)',
+            },
+          ],
           personal: [{ title: 'Personal preference' }],
           stats: { total_memories: 42, total_personal: 1, active_workflows: 0 },
           topic: null,
@@ -130,11 +145,12 @@ describe('context injection prompt extraction', () => {
     expect(content).toContain('## Memory Context (auto-loaded)');
     expect(content).toContain('### Project Context');
     expect(content).toContain('Code index: `PiMemoryExtension`');
-    expect(content).not.toContain('Noisy prior decision');
+    expect(content).toContain('Prior decision');
+    expect(content).not.toContain('Noisy guess');
     expect(content).toContain('Personal preference');
   });
 
-  test('policy prompt caps injected memories to one and omits Related paths', async () => {
+  test('policy prompt injects memories up to the prompt limit and omits Related paths', async () => {
     let handler;
     const pi = {
         on: vi.fn((_eventName, callback) => {
@@ -144,26 +160,7 @@ describe('context injection prompt extraction', () => {
       deps = {
         state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
-          observations: [
-            {
-              type: 'decision',
-              title: 'Matched decision 1',
-              trust_score: 0.95,
-              content: '**What**: Use SQLite FTS5\n**Why**: Avoid external search services\n**Where**: src/search.js',
-            },
-            {
-              type: 'bugfix',
-              title: 'Matched bugfix 2',
-              trust_score: 0.95,
-              content: '**What**: Fixed config leak',
-            },
-            {
-              type: 'pattern',
-              title: 'Matched pattern 3',
-              trust_score: 0.95,
-              content: '**What**: Should not be injected',
-            },
-          ],
+          observations: manyMatches(),
           personal: [],
           stats: { total_memories: 42, total_personal: 0, active_workflows: 0 },
           topic: 'benchmark',
@@ -174,24 +171,21 @@ describe('context injection prompt extraction', () => {
 
     registerBeforeAgentStart(pi, deps);
     const prompt = 'what should the agent do before relying on stale code-memory results?',
-      result = await handler({ prompt }, { cwd: process.cwd() }),
-      content = result.message.content;
+      limit = getContextBudget().prompt_inject_limit,
+      content = (await handler({ prompt }, { cwd: process.cwd() })).message.content;
 
     expect(deps.mem).toHaveBeenCalledWith(
       'context',
-      expect.objectContaining({ project: 'PiMemoryExtension', limit: '3', query: prompt }),
+      expect.objectContaining({ project: 'PiMemoryExtension', limit: String(limit), query: prompt }),
     );
-    // Policy/advice prompts should stay compact: inject only the best memory and no Related file paths.
     expect(content).toContain('### Prompt-Matched Memory');
-    expect(content).toContain('Matched decision 1');
-    expect(content).toContain('What: Use SQLite FTS5 Why: Avoid external search services Where: src/search.js');
+    expect(content).toContain('What: Choice 1 Why: Reason 1 Where: src/file1.js');
+    expect(content).toContain(`Matched decision ${limit}.`);
+    expect(content).not.toContain(`Matched decision ${limit + 1}.`);
     expect(content).not.toContain('Related:');
-    expect(content).not.toContain('Matched bugfix 2');
-    expect(content).not.toContain('Matched pattern 3');
-    expect(content).not.toContain('Should not be injected');
   });
 
-  test('navigation prompt injects up to two memories and includes Related paths', async () => {
+  test('navigation prompt injects more memories and includes Related paths', async () => {
     let handler;
     const pi = {
         on: vi.fn((_eventName, callback) => {
@@ -201,26 +195,7 @@ describe('context injection prompt extraction', () => {
       deps = {
         state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
-          observations: [
-            {
-              type: 'decision',
-              title: 'Matched decision 1',
-              trust_score: 0.95,
-              content: '**What**: Use SQLite FTS5\n**Why**: Avoid external search services\n**Where**: src/search.js',
-            },
-            {
-              type: 'bugfix',
-              title: 'Matched bugfix 2',
-              trust_score: 0.95,
-              content: '**What**: Fixed config leak\n**Where**: src/config.js',
-            },
-            {
-              type: 'pattern',
-              title: 'Matched pattern 3',
-              trust_score: 0.95,
-              content: '**What**: Third complementary memory\n**Where**: src/pattern.js',
-            },
-          ],
+          observations: manyMatches(),
           personal: [],
           stats: { total_memories: 42, total_personal: 0, active_workflows: 0 },
           topic: 'benchmark',
@@ -231,15 +206,13 @@ describe('context injection prompt extraction', () => {
 
     registerBeforeAgentStart(pi, deps);
     const prompt = 'identify the current search module path',
-      result = await handler({ prompt }, { cwd: process.cwd() }),
-      content = result.message.content;
+      limit = getContextBudget().navigation_inject_limit,
+      content = (await handler({ prompt }, { cwd: process.cwd() })).message.content;
 
-    expect(content).toContain('Matched decision 1');
-    expect(content).toContain('Matched bugfix 2');
-    expect(content).not.toContain('Matched pattern 3');
-    expect(content).toContain('Related: `src/search.js`');
-    expect(content).toContain('Related: `src/config.js`');
-    expect(content).not.toContain('Related: `src/pattern.js`');
+    expect(limit).toBeGreaterThan(getContextBudget().prompt_inject_limit);
+    expect(content).toContain(`Matched decision ${limit}.`);
+    expect(content).toContain(`Related: \`src/file${limit}.js\``);
+    expect(content).not.toContain(`Matched decision ${limit + 1}.`);
   });
 
   test('historical prompt suppresses stale code verification warning', async () => {
@@ -345,9 +318,11 @@ describe('context injection prompt extraction', () => {
       'preflight',
       expect.objectContaining({ repo: 'PiMemoryExtension', task: prompt }),
     );
+    // The file picks the right one of several symbols with the same name.
     expect(deps.mem).toHaveBeenCalledWith('coding-context', {
       repo: 'PiMemoryExtension',
       symbol: 'saveUser',
+      file: 'src/users.js',
       depth: '2',
       top: '25',
     });

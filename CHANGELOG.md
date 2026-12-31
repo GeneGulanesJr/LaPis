@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   off by default. When on, it replaced Pi's own compaction summary with one that only
   counted messages. The settings are ignored now. The check after a compaction
   (`DECISION_ENABLED`) stays.
+- **The AI step of CrossHash,** the experimental Rust engine. It asked a language
+  model to guess links between repositories, was on by default, and sent names and
+  signatures of exported code to z.ai, even without an API key. Gone with it are
+  `--no-ai`, `--force-ai`, `--validate`, `feedback`, `ai-stats`, `/v1/feedback`,
+  `/v1/ai-stats`, `crosshash_feedback` and the `[ai]` settings. Existing databases
+  still open and keep the links it added.
 
 ### Changed
 
@@ -305,6 +311,15 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   marked, line-aligned excerpt with a `truncated: true` marker.
 - `enrich-symbols` truncates a long docstring intent instead of discarding it,
   and `memory-search` clamps a non-numeric `--limit` (NaN reached SQL).
+- **CrossHash keeps the links from other repositories when you index a library
+  again.** They were dropped every time. After this update, index repositories that
+  use methods of a Rust library once more.
+- **CrossHash's MCP server works with standard MCP clients.** It waited for a header
+  that MCP does not send.
+- **CrossHash rates callers of a changed function as high risk.** Every real
+  dependency was rated low.
+- The install command on the website is readable; it was dark text on dark blue.
+- `package.json` names the MIT license, like `LICENSE`. It said ISC.
 
 ### Removed
 

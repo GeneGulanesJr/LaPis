@@ -167,10 +167,13 @@ fn entity_from_node(source: &str, node: Node) -> Option<(EntityKind, String, Str
         "const_item" => EntityKind::Constant,
         _ => return None,
     };
+    let signature = signature_text(source, node);
+    // An impl block has no name. Its header, unlike its position, stays the same
+    // when code above it changes, and so do the ids of its methods.
     let name = node
         .child_by_field_name("name")
         .map(|n| node_text(source, n).to_string())
-        .unwrap_or_else(|| format!("anonymous_{}", node.start_byte()));
+        .unwrap_or_else(|| signature.split_whitespace().collect::<Vec<_>>().join(" "));
     let text = node_text(source, node).trim_start();
     let visibility = if text.starts_with("pub(crate)") {
         Visibility::Crate
@@ -179,7 +182,7 @@ fn entity_from_node(source: &str, node: Node) -> Option<(EntityKind, String, Str
     } else {
         Visibility::Private
     };
-    Some((kind, name, signature_text(source, node), visibility))
+    Some((kind, name, signature, visibility))
 }
 
 fn signature_text(source: &str, node: Node) -> String {
@@ -231,5 +234,31 @@ mod tests {
             .iter()
             .any(|e| e.name == "helper" && e.kind == EntityKind::Function));
         assert!(entities.iter().all(|e| e.content_hash != [0; 32]));
+    }
+
+    #[test]
+    fn methods_keep_their_id_when_code_above_them_changes() {
+        let repo = Uuid::now_v7();
+        let method_id = |source: &str| {
+            let tree = parse_source(source, Language::Rust).unwrap();
+            extract_rust_entities(
+                repo,
+                Path::new("."),
+                Path::new("src/lib.rs"),
+                source,
+                &tree,
+                "abc",
+            )
+            .into_iter()
+            .find(|e| e.name == "new")
+            .unwrap()
+            .id
+        };
+        let source = "impl User { pub fn new() -> Self { Self } }";
+        assert_eq!(method_id(source), method_id(&format!("// moved\n{source}")));
+        assert_ne!(
+            method_id(source),
+            method_id("impl Account { pub fn new() -> Self { Self } }")
+        );
     }
 }

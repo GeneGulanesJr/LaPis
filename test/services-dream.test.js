@@ -88,19 +88,11 @@ describe('services/dream: dream', () => {
         },
       ],
       deps = {
-        sqlJson: vi.fn(() => []),
+        sqlJson: vi.fn((sql) => (sql.includes('r.relation, r.confidence') ? supersededRows : [])),
         sqlRun: vi.fn(),
         softDeleteObservation: vi.fn(),
-      };
-    let callCount = 0;
-    deps.sqlJson = vi.fn(() => {
-      callCount++;
-      if (callCount === 1) {
-        return supersededRows;
-      }
-      return [];
-    });
-    const result = dream(deps);
+      },
+      result = dream(deps);
     expect(deps.softDeleteObservation).toHaveBeenCalledWith(10);
     expect(result.phases.superseded.count).toBe(1);
   });

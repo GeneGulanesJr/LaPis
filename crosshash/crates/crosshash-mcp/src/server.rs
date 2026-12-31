@@ -3,7 +3,7 @@ use crosshash_core::Repo;
 use crosshash_graph::{GraphBuilder, GraphStorage, GraphTraversal};
 use crosshash_impact::{ChangeKind, ImpactAnalyzer, ImpactClassifier};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -67,7 +67,7 @@ impl McpServer {
             },
             McpTool {
                 name: "crosshash_impact",
-                description: "run zero-AI impact analysis",
+                description: "run impact analysis",
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -117,7 +117,7 @@ impl McpServer {
             },
             McpTool {
                 name: "crosshash_discover_edges",
-                description: "trigger gated edge discovery",
+                description: "count exported entities and stored edges",
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -138,18 +138,6 @@ impl McpServer {
                     "required": ["repo"]
                 }),
             },
-            McpTool {
-                name: "crosshash_feedback",
-                description: "accept or reject AI suggestions",
-                input_schema: serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "edge_id": {"type": "string"},
-                        "decision": {"type": "string", "enum": ["accept", "reject"]}
-                    },
-                    "required": ["edge_id", "decision"]
-                }),
-            },
         ]
     }
 
@@ -158,43 +146,39 @@ impl McpServer {
         if max == 0 || value.len() <= max {
             value.to_string()
         } else {
-            format!("{}…", &value[..max])
+            format!("{}…", &value[..value.floor_char_boundary(max)])
         }
     }
 
     pub fn run(&self) -> Result<()> {
-        let stdin = std::io::stdin();
-        let mut stdout = std::io::stdout();
-        let mut lock = stdin.lock();
-
-        loop {
-            let mut header = String::new();
-            loop {
-                header.clear();
-                if lock.read_line(&mut header)? == 0 {
-                    return Ok(());
-                }
-                let trimmed = header.trim();
-                if trimmed.is_empty() {
-                    break;
-                }
-                if let Some(len_str) = trimmed.strip_prefix("Content-Length:") {
-                    let len: usize = len_str.trim().parse()?;
-                    let mut buf = vec![0u8; len];
-                    lock.read_exact(&mut buf)?;
-                    let request: serde_json::Value = serde_json::from_slice(&buf)?;
-                    let response = self.handle_request(request);
-                    let response_bytes = serde_json::to_vec(&response)?;
-                    write!(stdout, "Content-Length: {}\r\n\r\n", response_bytes.len())?;
-                    stdout.write_all(&response_bytes)?;
-                    stdout.flush()?;
-                    break;
-                }
-            }
-        }
+        self.serve(std::io::stdin().lock(), std::io::stdout())
     }
 
-    fn handle_request(&self, request: serde_json::Value) -> serde_json::Value {
+    /// MCP over stdio: one JSON message per line, in both directions.
+    fn serve(&self, input: impl BufRead, mut output: impl Write) -> Result<()> {
+        for line in input.split(b'\n') {
+            let line = line?;
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            let response = match serde_json::from_slice(&line) {
+                Ok(request) => self.handle_request(request),
+                Err(e) => Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": {"code": -32700, "message": format!("parse error: {e}")}
+                })),
+            };
+            if let Some(response) = response {
+                writeln!(output, "{response}")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The answer to one message, or None for a notification.
+    fn handle_request(&self, request: serde_json::Value) -> Option<serde_json::Value> {
         let id = request.get("id").cloned();
         let method = request.get("method").and_then(|v| v.as_str()).unwrap_or("");
         let params = request
@@ -203,7 +187,7 @@ impl McpServer {
             .unwrap_or(serde_json::json!({}));
 
         if request.get("method").is_some() && request.get("id").is_none() {
-            return serde_json::json!({});
+            return None;
         }
 
         let result = match method {
@@ -212,15 +196,15 @@ impl McpServer {
             "tools/list" => self.handle_tools_list(),
             "tools/call" => self.handle_tools_call(params),
             _ => {
-                return serde_json::json!({
+                return Some(serde_json::json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "error": {"code": -32601, "message": format!("method not found: {method}")}
-                });
+                }));
             }
         };
 
-        match result {
+        Some(match result {
             Ok(r) => serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -231,7 +215,7 @@ impl McpServer {
                 "id": id,
                 "error": {"code": -32603, "message": e.to_string()}
             }),
-        }
+        })
     }
 
     fn handle_initialize(&self, _params: serde_json::Value) -> Result<serde_json::Value> {
@@ -268,7 +252,6 @@ impl McpServer {
             "crosshash_impact" => self.tool_impact(&arguments)?,
             "crosshash_discover_edges" => self.tool_discover_edges(&arguments)?,
             "crosshash_diff" => self.tool_diff(&arguments)?,
-            "crosshash_feedback" => self.tool_feedback(&arguments)?,
             "crosshash_index" => {
                 let repo = arguments["repo"].as_str().unwrap_or("");
                 format!(
@@ -544,56 +527,6 @@ impl McpServer {
             .collect();
         Ok(lines.join("\n"))
     }
-
-    fn tool_feedback(&self, args: &serde_json::Value) -> Result<String> {
-        let edge_id_str = args["edge_id"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing 'edge_id'"))?;
-        let decision = args["decision"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing 'decision'"))?;
-        let id = Uuid::parse_str(edge_id_str)
-            .map_err(|_| anyhow::anyhow!("invalid UUID: {edge_id_str}"))?;
-        let storage = self.lock()?;
-        let suggestion = storage
-            .get_suggestion_by_id(&id)?
-            .ok_or_else(|| anyhow::anyhow!("suggestion not found: {edge_id_str}"))?;
-        let status = match decision {
-            "accept" => "accepted",
-            "reject" => "rejected",
-            _ => return Err(anyhow::anyhow!("decision must be 'accept' or 'reject'")),
-        };
-        storage.update_suggestion_status(&id, status)?;
-        let fb_id = Uuid::now_v7();
-        storage.insert_feedback(&fb_id, &id, decision, None)?;
-        if decision == "accept" {
-            if let (Some(exporter), Some(consumer)) = (
-                suggestion["exporter_entity_id"]
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok()),
-                suggestion["consumer_entity_id"]
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok()),
-            ) {
-                let edge = crosshash_core::Edge {
-                    id: Uuid::now_v7(),
-                    source_entity_id: consumer,
-                    target_entity_id: exporter,
-                    kind: crosshash_core::EdgeKind::PackageDep,
-                    confidence: suggestion["confidence"].as_f64().unwrap_or(0.5),
-                    source: crosshash_core::EdgeSource::AiInferred,
-                    metadata: Some(serde_json::json!({
-                        "edge_type": suggestion["edge_type"],
-                        "reasoning": suggestion["reasoning"],
-                    })),
-                    created_at: chrono::Utc::now(),
-                    validated_at: Some(chrono::Utc::now()),
-                };
-                storage.insert_edge(&edge)?;
-            }
-        }
-        Ok(format!("{status} suggestion {edge_id_str}"))
-    }
 }
 
 #[cfg(test)]
@@ -609,9 +542,9 @@ mod tests {
     }
 
     #[test]
-    fn exposes_all_nine_tools() {
+    fn exposes_all_eight_tools() {
         let names = tool_names();
-        assert_eq!(names.len(), 9);
+        assert_eq!(names.len(), 8);
     }
 
     #[test]
@@ -626,7 +559,6 @@ mod tests {
             "crosshash_graph_traverse",
             "crosshash_discover_edges",
             "crosshash_diff",
-            "crosshash_feedback",
         ] {
             assert!(names.contains(&expected), "missing tool: {expected}");
         }
@@ -707,6 +639,18 @@ mod tests {
     }
 
     #[test]
+    fn trim_to_budget_never_cuts_inside_a_character() {
+        let server = McpServer {
+            max_tokens: 1,
+            ..Default::default()
+        };
+        // Byte 4 is inside a character of two, three and four bytes.
+        for (input, expected) in [("abcé!", "abc…"), ("ab€!", "ab…"), ("a😀!", "a…")] {
+            assert_eq!(server.trim_to_budget(input), expected);
+        }
+    }
+
+    #[test]
     fn mcp_tool_serialization() {
         let tool = McpTool {
             name: "crosshash_test",
@@ -739,7 +683,7 @@ mod tests {
         let server = McpServer::default();
         let result = server.handle_tools_list().unwrap();
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 8);
     }
 
     #[test]
@@ -751,7 +695,7 @@ mod tests {
             "method": "initialize",
             "params": {}
         });
-        let response = server.handle_request(request);
+        let response = server.handle_request(request).unwrap();
         assert_eq!(response["jsonrpc"], "2.0");
         assert_eq!(response["id"], 1);
         assert!(response["result"]["capabilities"].is_object());
@@ -765,9 +709,9 @@ mod tests {
             "id": 2,
             "method": "tools/list"
         });
-        let response = server.handle_request(request);
+        let response = server.handle_request(request).unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 8);
     }
 
     #[test]
@@ -778,20 +722,45 @@ mod tests {
             "id": 99,
             "method": "nonexistent"
         });
-        let response = server.handle_request(request);
+        let response = server.handle_request(request).unwrap();
         assert_eq!(response["error"]["code"], -32601);
     }
 
     #[test]
-    fn handle_request_notification_returns_empty() {
+    fn handle_request_notification_gets_no_answer() {
         let server = McpServer::default();
         let request = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "notifications/initialized"
         });
-        let response = server.handle_request(request);
-        assert!(response.is_object());
-        assert!(response.as_object().unwrap().is_empty());
+        assert!(server.handle_request(request).is_none());
+    }
+
+    #[test]
+    fn serve_reads_and_writes_one_json_message_per_line() {
+        let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n\
+            {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+            \r\n\
+            not json\n\
+            \xff\n\
+            {\"jsonrpc\":\"2.0\",\"id\":\"a\\nb\",\"method\":\"ping\"}\r\n";
+        let mut output = Vec::new();
+        McpServer::default().serve(&input[..], &mut output).unwrap();
+
+        let answers: Vec<serde_json::Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(answers.len(), 4);
+        assert_eq!(answers[0]["id"], 1);
+        assert!(answers[0]["result"]["tools"].is_array());
+        for invalid in &answers[1..3] {
+            assert_eq!(invalid["error"]["code"], -32700);
+            assert!(invalid["id"].is_null());
+        }
+        assert_eq!(answers[3]["id"], "a\nb");
+        assert!(answers[3]["result"].is_object());
     }
 
     #[test]

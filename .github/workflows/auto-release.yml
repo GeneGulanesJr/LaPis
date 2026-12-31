@@ -50,10 +50,16 @@ jobs:
       - run: npm ci
         if: steps.version.outputs.should_release == 'true'
 
-      - run: npm run lint
+      - run: npm run check
+        if: steps.version.outputs.should_release == 'true'
+
+      - run: npx tsc --noEmit -p tsconfig.json
         if: steps.version.outputs.should_release == 'true'
 
       - run: npm test
+        if: steps.version.outputs.should_release == 'true'
+
+      - run: node test/smoke-cli.js
         if: steps.version.outputs.should_release == 'true'
 
   # ── Gate: validate the packed tarball before any tag exists, so a packaging

@@ -23,8 +23,8 @@ impl ImpactClassifier {
         let (class, score) = match (change_kind, edge_kind) {
             (ChangeKind::Deleted, _) => ("Breaking", 1.0),
             (ChangeKind::SignatureChanged, "Imports" | "PackageDep") => ("Breaking", 0.9),
-            (ChangeKind::BodyOnly, "PackageDep") => ("NeedsUpdate", 0.7),
-            (ChangeKind::BodyOnly, "Calls") => ("NeedsUpdate", 0.6),
+            (ChangeKind::BodyOnly | ChangeKind::Modified, "PackageDep") => ("NeedsUpdate", 0.7),
+            (ChangeKind::BodyOnly | ChangeKind::Modified, "Calls") => ("NeedsUpdate", 0.6),
             (ChangeKind::Moved | ChangeKind::Renamed, _) => ("Investigate", 0.4),
             _ if affected.min_confidence < 0.65 => ("Investigate", 0.5),
             _ => ("Safe", 0.1),
@@ -130,8 +130,19 @@ mod tests {
     }
 
     #[test]
+    fn modified_is_rated_like_body_only() {
+        for (edge_kind, score) in [("PackageDep", 0.7), ("Calls", 0.6)] {
+            let result =
+                ImpactClassifier::classify(ChangeKind::Modified, &affected(edge_kind, 1.0));
+            assert_eq!(result.classification, "NeedsUpdate");
+            assert!((result.risk_score - score).abs() < f64::EPSILON);
+            assert_eq!(result.risk_level, RiskLevel::High);
+        }
+    }
+
+    #[test]
     fn low_confidence_is_investigate() {
-        let result = ImpactClassifier::classify(ChangeKind::Modified, &affected("Calls", 0.5));
+        let result = ImpactClassifier::classify(ChangeKind::Modified, &affected("Imports", 0.5));
         assert_eq!(result.classification, "Investigate");
         assert!((result.risk_score - 0.5).abs() < f64::EPSILON);
     }

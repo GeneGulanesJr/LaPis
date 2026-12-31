@@ -24,7 +24,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/pack-verify.yml
 
-  # ── Gate: lint + test must pass before publish ──
+  # ── Gate: the checks of test.yml must pass before publish ──
   test:
     runs-on: ubuntu-latest
     permissions:
@@ -35,8 +35,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm run lint
+      - run: npm run check
+      - run: npx tsc --noEmit -p tsconfig.json
       - run: npm test
+      - run: node test/smoke-cli.js
 
   publish:
     needs: [pack-verify, test]

@@ -13,7 +13,7 @@ fn add_repo(cmd_db: &str, name: &str, path: &str) {
 fn index_all(cmd_db: &str) {
     Command::cargo_bin("crosshash")
         .unwrap()
-        .args(["--db", cmd_db, "index", "--no-ai"])
+        .args(["--db", cmd_db, "index"])
         .assert()
         .success();
 }
@@ -21,7 +21,7 @@ fn index_all(cmd_db: &str) {
 fn index_repo(cmd_db: &str, name: &str) {
     Command::cargo_bin("crosshash")
         .unwrap()
-        .args(["--db", cmd_db, "index", "--repo", name, "--no-ai"])
+        .args(["--db", cmd_db, "index", "--repo", name])
         .assert()
         .success();
 }
@@ -734,6 +734,52 @@ mod subphase_37_cross_repo_graph_queries {
     }
 
     #[test]
+    fn reindexing_a_library_keeps_edges_from_other_repos() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        let app = dir.path().join("app");
+        fs::create_dir_all(library.join("src")).unwrap();
+        fs::create_dir_all(app.join("src")).unwrap();
+        let kept = "pub fn shared_api() -> u32 { 1 }\npub struct User;\nimpl User {\n    pub fn display_name() -> u32 { 2 }\n}\n";
+        fs::write(
+            library.join("src/lib.rs"),
+            format!("{kept}pub fn going_away() -> u32 {{ 3 }}\n"),
+        )
+        .unwrap();
+        fs::write(
+            app.join("src/lib.rs"),
+            "pub fn use_api() -> u32 { shared_api() }\npub fn use_method() -> u32 { User::display_name() }\npub fn use_gone() -> u32 { going_away() }\n",
+        )
+        .unwrap();
+        let db = dir.path().join("test.db");
+        let db = db.to_str().unwrap();
+        add_repo(db, "library", library.to_str().unwrap());
+        add_repo(db, "app", app.to_str().unwrap());
+        index_repo(db, "library");
+        index_repo(db, "app");
+
+        // Everything in the file moves, and one function is gone.
+        fs::write(library.join("src/lib.rs"), format!("// new line\n{kept}")).unwrap();
+        index_repo(db, "library");
+
+        for (name, caller) in [("shared_api", "use_api"), ("display_name", "use_method")] {
+            Command::cargo_bin("crosshash")
+                .unwrap()
+                .args(["--db", db, "graph", "callers", name])
+                .args(["--repo", "library", "--cross-repo"])
+                .assert()
+                .success()
+                .stdout(contains(caller));
+        }
+        Command::cargo_bin("crosshash")
+            .unwrap()
+            .args(["--db", db, "graph", "validate-edges", "--repo", "library"])
+            .assert()
+            .success()
+            .stdout(contains("stale edges: 1"));
+    }
+
+    #[test]
     fn callers_without_cross_repo_stays_within_repo() {
         let dir = tempfile::tempdir().unwrap();
         let (core, _mid, _app) = setup_three_repos(dir.path());
@@ -778,7 +824,7 @@ mod subphase_38_indexing_pipeline {
 
         Command::cargo_bin("crosshash")
             .unwrap()
-            .args(["--db", db.to_str().unwrap(), "index", "--no-ai"])
+            .args(["--db", db.to_str().unwrap(), "index"])
             .assert()
             .success()
             .stdout(contains("indexed 3 repos"));
@@ -796,14 +842,7 @@ mod subphase_38_indexing_pipeline {
 
         Command::cargo_bin("crosshash")
             .unwrap()
-            .args([
-                "--db",
-                db.to_str().unwrap(),
-                "index",
-                "--repo",
-                "aaa-core",
-                "--no-ai",
-            ])
+            .args(["--db", db.to_str().unwrap(), "index", "--repo", "aaa-core"])
             .assert()
             .success()
             .stdout(contains("entities extracted"));
@@ -843,7 +882,6 @@ mod subphase_38_indexing_pipeline {
                 "--repo",
                 "svc",
                 "--incremental",
-                "--no-ai",
             ])
             .assert()
             .success()

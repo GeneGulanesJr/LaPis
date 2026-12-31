@@ -209,6 +209,7 @@ function runCompact(deps) {
     vacuum = runVacuum(deps, { force: true });
   return {
     startedAt: cheap.startedAt,
+    completedAt: vacuum.completedAt,
     ok: cheap.ok && vacuum.ok,
     steps: { ...cheap.steps, ...vacuum.steps },
     cheap,
