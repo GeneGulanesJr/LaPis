@@ -271,7 +271,10 @@ describe('memory-code and the indexed repo', () => {
     { execFileSync } = require('node:child_process');
   let folder, db, calls, answer, client;
   const git = (...args) =>
-      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder, encoding: 'utf8' }),
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+        cwd: folder,
+        encoding: 'utf8',
+      }),
     index = (name) => {
       const head = git('rev-parse', 'HEAD').trim();
       db.sqlRun('DELETE FROM code_repos WHERE name = ?', [name]);

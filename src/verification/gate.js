@@ -163,7 +163,7 @@ function evaluateGate(state, baseline, editedFiles, options = {}) {
     }
   }
   lines.push(
-    'Fix them and re-run the checks, not through a pipe: LaPis has to see that a clean run succeeded.',
+    'Fix them and re-run the checks, in the foreground and not through a pipe: LaPis has to see that a clean run succeeded.',
     'If a failure is unrelated to your change or cannot be fixed, say so to the user explicitly.',
   );
   return { block: true, reason: lines.join('\n'), fresh, unchecked };
