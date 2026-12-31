@@ -53,7 +53,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `get-code-source --repo NAME --symbol A,B [--file PATH]` — Source of several symbols in one call. `stale: true` means the code changed since: read the file.
 - `ranked-code-context --query TEXT --repo NAME [--token-budget N]` — Search with the source of each hit, not checked against the files.
 - `reindex-repo --repo NAME [--mode full]` — Bring the index up to date after edits, a pull or a branch switch. The tool can't do `--mode full`: use `index-repo`.
-- `index-repo --path ABS_PATH [--name NAME]` — Index a git repo from scratch, by default under the folder's name: memories are filed under it. If another folder uses that name, the command refuses and suggests a free one: ask the user before you take it, because the new memories of the folder are then filed under it. With 500 or more code files it returns a job ID: wait until `index-status --job N` says `completed`.
+- `index-repo --path ABS_PATH [--name NAME]` — Index a git repo from scratch, by default under the folder's name, or `<parent>-<folder>` if another folder has that; the answer says which. With 500 or more code files it returns a job ID: wait until `index-status --job N` says `completed`.
 - `health-code-repo --repo NAME` — `stale: true` means another commit is checked out than was indexed. Uncommitted edits don't count.
 - `list-code-repos` / `remove-code-repo --repo NAME` — List or delete indexes.
 
@@ -155,7 +155,7 @@ These read the code index: reindex after editing, or they miss the change.
 Memories are filed under a project, named after the working directory. The first match wins:
 
 1. `LAPIS_PROJECT_KEY`, in lower case
-2. The innermost indexed code repo that contains the directory. Index a repo under its project's name, or its earlier memories are no longer found
+2. The innermost indexed code repo that contains the directory. Index a repo under its project's name, or its earlier memories are no longer found. A name that LaPis chose, `<parent>-<folder>`, doesn't count: folders with the same name share their memories
 3. The nearest folder, from the directory upwards, that is named like a project with memories
 4. The directory's own name
 

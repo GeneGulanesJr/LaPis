@@ -153,8 +153,8 @@ Each session start and each compaction also runs two jobs in the background, at 
 Good to know:
 
 - **Only git repos.** Your home folder, the filesystem root and the system's temp folder never count as a repo.
-- **Two repos with the same folder name.** Only the first is indexed by itself. In the second, Claude learns a free name for its index, such as `work-api`, and that it has to ask you first: with an index of its own, the new memories of that folder are filed under its name, and the older ones stay under the shared one.
-- **A git work tree with the same folder name** as its indexed main checkout gets no index of its own: it would lose the memories that the two share.
+- **Two repos with the same folder name.** The index of the second one gets the parent folder in front, as in `work-api`. Both [share their memories](code-indexing.md#names).
+- **A git work tree with the same folder name** as its indexed main checkout shares that index.
 - **A repo that you moved** keeps its name and index if its folder is still called the same.
 - **A doc index you made by hand** for the repo is left alone.
 - **When the first index fails**, LaPis waits 10 minutes before it tries again. Until then, a session start tells Claude the command to run by hand.

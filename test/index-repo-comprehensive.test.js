@@ -374,15 +374,8 @@ describe('index-repo (comprehensive)', () => {
     });
 
     it('two folders called api can both be searched, and indexing again keeps the names', () => {
-      const both = { api: at('work', 'api'), 'home-api': at('home', 'api') },
-        // LaPis suggests the other name, but does not take it by itself: the memories move with it.
-        { error } = runFail(`index-repo --path "${both['home-api']}"`);
-      expect(error).toContain(`"api" belongs to ${both.api}`);
-      expect(error).toContain('"home-api"');
-      expect(error).toContain('ask the user first');
-      expect(paths('list-code-repos')).toEqual({ api: both.api });
-
-      run(`index-repo --path "${both['home-api']}" --name home-api`);
+      const both = { api: at('work', 'api'), 'home-api': at('home', 'api') };
+      expect(run(`index-repo --path "${both['home-api']}"`).repo).toBe('home-api');
       const out = execFileSync(process.execPath, [STORE, 'index-repo', '--path', '.'], {
         encoding: 'utf8',
         cwd: both['home-api'],
@@ -391,6 +384,16 @@ describe('index-repo (comprehensive)', () => {
       expect(paths('list-code-repos')).toEqual(both);
       expect(find('fromWork', 'api')).toEqual([path.join(both.api, 'a.js')]);
       expect(find('fromHome', 'home-api')).toEqual([path.join(both['home-api'], 'b.js')]);
+    });
+
+    it('preflight finds the memories that both folders share, or those of the project it is given', () => {
+      run(`index-repo --path "${at('home', 'api')}"`);
+      run('save --title "Wombat rule for fromHome" --content "Never call fromHome twice" --project api');
+      run('save --title "Quokka rule for fromHome" --content "Always log fromHome" --project user:alice');
+      const titles = (flags) =>
+        run(`preflight --repo home-api --task "change fromHome" ${flags}`).similar_past_tasks.map((m) => m.title);
+      expect(titles('')).toEqual(['Wombat rule for fromHome']);
+      expect(titles('--project user:alice')).toEqual(['Quokka rule for fromHome']);
     });
 
     it('refuses a name that belongs to another existing folder, and changes nothing', () => {

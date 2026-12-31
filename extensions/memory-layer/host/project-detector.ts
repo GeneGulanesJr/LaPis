@@ -1,5 +1,6 @@
 import { type DocRepoInfo, REPO_CACHE_TTL, type RepoInfo, state } from '../state';
 import { mem, memCmd } from './memory-client';
+import { memoryProject } from '../../../src/platform/repo-names.js';
 import { git } from '../../../src/verification/git.js';
 import path from 'node:path';
 
@@ -90,7 +91,7 @@ export async function detectProject(cwd: string): Promise<string> {
         candidateDir = path.dirname(candidateDir);
       }
       if (bestRepo) {
-        return bestRepo.repo.name;
+        return memoryProject(bestRepo.repo, knownProjects);
       }
     }
   } catch {

@@ -15,11 +15,11 @@ lapis search-code --repo my-project --query "database is locked"
 
 ## Names
 
-Every repo has one name, by default the name of its folder.
+Every index has one name, by default the name of the repo's folder.
 
-- Your agents file the memories of the folder under this name too. If it differs from the folder's name, memories saved before are no longer found.
-- A name belongs to a repo as long as its folder exists. If another folder uses the name already, `index-repo` refuses, says which folder that is and suggests a free name, such as `work-api`. It never takes that name by itself, because the memories would move with it: you decide, with `--name`.
-- Until then, two folders with the same name share their memories.
+- Your agents file the memories of the folder under this name too. If you choose another one with `--name`, memories saved before are no longer found.
+- If another folder uses the name already, `index-repo` puts the parent folder in front, as in `work-api`, and the result says so. The memories stay under the folder's name, so folders with the same name share them. [`LAPIS_PROJECT_KEY`](CONFIGURATION.md#environment-variables) keeps them apart. A folder with memories under `work-api` already, for example from LaPis 1.5.0, keeps using those.
+- A name belongs to a repo as long as its folder exists. `--name` with a name that another folder uses is refused, with a free one as a suggestion.
 - Indexing the same folder under a new name renames its index. Without `--name` the index keeps the name it has.
 - After moving a repo, run `index-repo` with the new path. If the folder has a new name too, pass the old one with `--name`: it works even when the new folder has an index already, which then goes by the old name. Claude Code does this by itself if the folder is still called the same.
 - LaPis 1.4.0 and older gave the name to the folder that was indexed last. To give it back, index that folder under another name, then the first one under its own.

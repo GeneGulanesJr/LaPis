@@ -5,6 +5,8 @@
 
 const codeSearch = require('../code-index/source-retrieval'),
   memorySearch = require('../memory-domain/search'),
+  { listProjects } = require('../memory-domain/workspaces'),
+  { resolveProjectKey } = require('../hooks-engine/project'),
   path = require('path'),
   docIndex = require('../doc-index'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
@@ -196,10 +198,10 @@ function getLikelyTests(db, repoId, relatedFiles, limit) {
   return uniq(scored.map((row) => row.path)).slice(0, limit);
 }
 
-function getMemoryMatches(deps, task, repoName, limit) {
+function getMemoryMatches(deps, task, project, limit) {
   const result = memorySearch.search(deps, {
     query: task,
-    project: repoName,
+    project,
     limit: String(limit),
   });
   return (result.results || []).map((memory) => ({
@@ -318,7 +320,15 @@ function preflight(deps, args) {
     symbolRows = findSymbolRows(db, repo.id, codeItems),
     relatedFiles = getRelatedFiles(db, repo.id, symbolRows, codeItems, DEFAULT_LIMITS.relatedFiles),
     likelyTests = getLikelyTests(db, repo.id, relatedFiles, DEFAULT_LIMITS.relatedFiles),
-    memories = memoryLimit > 0 ? getMemoryMatches(deps, task, repoName, memoryLimit) : [],
+    // The host knows the project; else it is the one that agents file the memories of this repo under.
+    project =
+      args.project ||
+      resolveProjectKey(
+        repo.path,
+        [repo],
+        listProjects(deps).projects.map((p) => p.project),
+      ),
+    memories = memoryLimit > 0 ? getMemoryMatches(deps, task, project, memoryLimit) : [],
     docs = docLimit > 0 ? getDocMatches(db, task, repo, docLimit) : [],
     warnings = duplicateWarnings(task, codeItems),
     risk = riskLevel({ codeItems, memories, warnings, relatedFiles });

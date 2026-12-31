@@ -11,5 +11,6 @@ module.exports = {
   recall: require('./recall'),
   dedupe: require('./dedupe'),
   compaction: require('./compaction'),
+  copyMemories: require('./copy-memories'),
   workspaces: require('./workspaces'),
 };

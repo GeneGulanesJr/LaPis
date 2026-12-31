@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`lapis hermes install --copy-memories`** copies the memories that Hermes' tools saved
+  in a database of their own up to 1.4.0. The installer says so when it finds some. The
+  old file stays as it is.
+
+### Changed
+
+- **Folders with the same name share their memories,** also when each has its own code
+  index. With an index of its own, the second folder used to file its memories apart.
+- **The second repo with the same folder name is indexed by itself,** as
+  `<parent>-<folder>`. `index-repo` refused it and asked for a name. A `--name` that
+  another folder uses is still refused.
+
+### Fixed
+
+- `preflight` finds the memories of a session with `LAPIS_PROJECT_KEY`. It searched under
+  the name of the repo.
+
 ## [1.5.0] - 2027-01-01
 
 **Updating from 1.4.0:**

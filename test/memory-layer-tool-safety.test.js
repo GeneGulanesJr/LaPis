@@ -643,16 +643,16 @@ describe('memory tool renderer safety', () => {
     expect(memStreaming).not.toHaveBeenCalled();
   });
 
-  it('indexes an unindexed repo under its folder name, and stands down when another folder has that name', async () => {
+  it('indexes an unindexed repo under its folder name, or a free one when another folder has that name', async () => {
     const root = process.cwd(),
       name = path.basename(root),
       calls = [
         { toolName: 'bash', input: { command: "grep -rn 'Pre =>' src/" } },
         { toolName: 'read', input: { path: 'parse-code.js' } },
       ];
-    for (const [repos, indexed] of [
-      [[], [['index-repo', { path: root, name }]]],
-      [[{ name, path: os.tmpdir() }], []],
+    for (const [repos, free] of [
+      [[], name],
+      [[{ name, path: os.tmpdir() }], `${path.basename(path.dirname(root))}-${name}`],
     ]) {
       for (const call of calls) {
         const memStreaming = vi.fn().mockResolvedValue({ summary: 'done' }),
@@ -669,8 +669,8 @@ describe('memory tool renderer safety', () => {
             'tool_call',
           ),
           result = await toolCall(call, { ui: { notify: vi.fn() } });
-        expect(memStreaming.mock.calls).toEqual(indexed);
-        expect(result?.block).toBe(indexed.length > 0 ? true : undefined);
+        expect(memStreaming.mock.calls).toEqual([['index-repo', { path: root, name: free }]]);
+        expect(result).toMatchObject({ block: true, reason: expect.stringContaining(`--repo ${free} `) });
       }
     }
   });
