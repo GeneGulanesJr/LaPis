@@ -559,7 +559,8 @@ function buildCallGraph(db, repoId, opts = {}) {
           if (sym.end_byte <= sym.start_byte) {
             return;
           }
-          const body = Buffer.from(fileContent, 'utf-8').toString('utf-8', sym.start_byte, sym.end_byte),
+          // Positions are UTF-16 string indices, not bytes (#387).
+          const body = fileContent.slice(sym.start_byte, sym.end_byte),
             seen = !(!body || body.length < 2) ? new Set() : undefined,
             callPatterns = !(!body || body.length < 2)
               ? [

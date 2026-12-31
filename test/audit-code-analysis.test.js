@@ -174,6 +174,57 @@ describe('complexity scoring is shared by full and incremental builds (#19)', ()
   });
 });
 
+describe('symbol positions count UTF-16 units, not bytes', () => {
+  it('scores and traces a function below umlauts, Chinese and emoji by its own text', async () => {
+    const codeParser = require('../parse-code'),
+      { buildComplexity, computeComplexity } = require('../src/code-analysis/complexity-impl'),
+      { buildComplexityForFiles } = require('../src/code-analysis/incremental-builders'),
+      { buildCallGraph } = require('../src/code-analysis/call-graph-impl'),
+      fn = 'function pick(a) {\n  if (a) {\n    return first(a);\n  }\n  return a && last(a);\n}',
+      content = `// Größe und Maß 与形状有关 📏📐\nconst label = '日本語のラベル 🎉🎉🎉';\n${fn}\n`,
+      db = new Database(':memory:');
+    await codeParser.init();
+    db.exec(fs.readFileSync(path.resolve(__dirname, '..', 'schema.sql'), 'utf8'));
+    const repoId = db.prepare("INSERT INTO code_repos (name, path) VALUES ('u', '/u')").run().lastInsertRowid,
+      fileId = db
+        .prepare(
+          "INSERT INTO code_files (repo_id, path, language, content, content_hash) VALUES (?, '/u/a.js', 'javascript', ?, 'h')",
+        )
+        .run(repoId, content).lastInsertRowid;
+    for (const s of codeParser.parseContent('/u/a.js', content)) {
+      db.prepare(
+        `INSERT INTO code_symbols (repo_id, file_id, name, kind, file_path, start_line, end_line, start_byte, end_byte, language, qualified_name, signature)
+         VALUES (?, ?, ?, ?, '/u/a.js', ?, ?, ?, ?, 'javascript', ?, ?)`,
+      ).run(repoId, fileId, s.name, s.kind, s.start_line, s.end_line, s.start_byte, s.end_byte, s.name, s.signature);
+    }
+    const scores = () =>
+        db
+          .prepare('SELECT cyclomatic, nesting_depth, param_count, lines_of_code, assessment FROM symbol_complexity')
+          .all(),
+      expected = [computeComplexity(fn, 'function pick(a) {')];
+    buildComplexity(db, repoId);
+    expect(scores()).toEqual(expected);
+    buildComplexityForFiles(db, repoId, [fileId], []);
+    expect(scores()).toEqual(expected);
+
+    // Without a parser the call graph reads the symbol's text with patterns.
+    const noParser = vi.spyOn(codeParser, 'extractCalleesFromContent').mockImplementation(() => {
+      throw new Error('no parser');
+    });
+    buildCallGraph(db, repoId);
+    noParser.mockRestore();
+    const callees = db
+      .prepare(
+        `SELECT cc.callee_name FROM code_calls cc JOIN code_symbols s ON s.id = cc.caller_symbol_id
+         WHERE s.name = 'pick' ORDER BY cc.line_number`,
+      )
+      .all()
+      .map((r) => r.callee_name);
+    expect(callees).toEqual(['pick', 'first', 'last']);
+    db.close();
+  });
+});
+
 describe('dependency cycles', () => {
   const { getDependencyCycles } = require('../src/code-analysis/import-graph-impl');
 
