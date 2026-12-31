@@ -50,6 +50,13 @@ function briefBudget(style, window) {
   return tokens < BRIEF_MIN_TOKENS ? { style: 'off', tokens: 0 } : { style, tokens };
 }
 
+/** After compaction a session gets its own handoff back; the brief, when it is on, already opens with it. */
+function briefAfterCompaction(budget) {
+  return budget.brief.style === 'off'
+    ? { style: 'handoff', tokens: Math.round(budget.token_budget / 4) }
+    : budget.brief;
+}
+
 function positiveInt(value, fallback) {
   const n = typeof value === 'number' ? value : parseInt(value, 10);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
@@ -451,6 +458,7 @@ module.exports = {
   summarizeMemoryContent,
   extractFilePaths,
   getContextBudget,
+  briefAfterCompaction,
   CONTEXT_BUDGET_FLOOR,
   truncateText,
   getProjectSummary,

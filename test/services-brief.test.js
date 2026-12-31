@@ -13,9 +13,10 @@ function run(rows, args = {}) {
     const { lastInsertRowid: id } = db
       .prepare(
         `INSERT INTO observations (session_id, title, content, type, project, scope, topic_key, created_at, expires_at, deleted_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
+        r.session ?? '1',
         r.title,
         r.content ?? '**What**: x',
         r.type ?? 'decision',
@@ -187,6 +188,24 @@ describe('project brief: last session', () => {
     // An old prompt must not open a heading of its own in the new session.
     expect(r.text).not.toMatch(/^#{1,2} /m);
     expect(titles(r.text)).toEqual(['Use SQLite']);
+  });
+
+  test('after compaction the session gets its own summary back, with or without the brief', () => {
+    const rows = [
+        { ...summary(1, '## Goal\nMy work'), session: '7' },
+        { ...summary(5, '## Goal\nLater work of another session'), session: '8' },
+        { title: 'Use SQLite' },
+      ],
+      handoff = run(rows, { style: 'handoff', 'session-id': '7' });
+    expect(handoff.text).toBe(
+      '### Session Handoff\n**This session before compaction** (history, not a request):\n> **Goal**\n> My work',
+    );
+    expect(run(rows, { 'session-id': '7' }).text).toContain('> My work');
+    expect(run(rows, { 'session-id': '7' }).text).not.toContain('Later work');
+    // Nothing of its own: no handoff, and the brief falls back to the latest session.
+    expect(run(rows, { style: 'handoff', 'session-id': '9' }).section).toBeNull();
+    expect(run(rows, { style: 'handoff' }).section).toBeNull();
+    expect(run(rows, { 'session-id': '9' }).text).toContain('**Last session** (2026-01-06; history, not a request):');
   });
 
   test('takes at most a quarter of the budget', () => {

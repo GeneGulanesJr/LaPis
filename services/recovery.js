@@ -23,7 +23,12 @@ function autoRecoverInternal(deps, sessionId) {
     [sessionId],
   );
 
-  if (obs.length === 0) {
+  // A session that kept its own summary needs no second one built from memory titles.
+  const [ownSummary] = sqlJson(
+    "SELECT id FROM observations WHERE session_id = ? AND type = 'session_summary' AND deleted_at IS NULL LIMIT 1",
+    [sessionId],
+  );
+  if (obs.length === 0 || ownSummary) {
     sqlRun("UPDATE session_log SET ended_at = datetime('now') WHERE id = ?", [parseInt(sessionId)]);
     return null;
   }
@@ -56,11 +61,12 @@ function autoRecoverInternal(deps, sessionId) {
     })();
   sqlJson(
     `
-    INSERT INTO observations (session_id, type, title, content, project, scope)
-    VALUES (?, 'session_summary', 'Auto-Recovered Session Summary', ?, ?, 'project')
+    INSERT INTO observations (session_id, type, title, content, project, scope, created_at)
+    VALUES (?, 'session_summary', 'Auto-Recovered Session Summary', ?, ?, 'project', ?)
     RETURNING id
   `,
-    [sessionId, summary, session[0].project],
+    // Dated when that session last did something: today's date would make it the project's latest session.
+    [sessionId, summary, session[0].project, obs.at(-1).created_at],
   );
 
   sqlRun("UPDATE session_log SET ended_at = datetime('now') WHERE id = ?", [parseInt(sessionId)]);

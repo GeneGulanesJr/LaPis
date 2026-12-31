@@ -134,15 +134,27 @@ function sessionSummary(deps, args) {
     return deps.jsonErrNoExit('Missing --content');
   }
 
-  const rows = deps.sqlJson(
-    `
-    INSERT INTO observations (session_id, type, title, content, project, scope)
-    VALUES (?, ?, ?, ?, ?, ?)
-    RETURNING id, created_at
-  `,
-    [String(sessionId), 'session_summary', 'Session Summary', content, project, 'project'],
-  );
-  return { id: rows[0].id, title: 'Session Summary', created_at: rows[0].created_at };
+  const [row] = (deps.withTransaction || withTransaction)(() => {
+    // A running session names itself and keeps one row up to date; its date is that of the latest work.
+    const updated = args['session-id']
+      ? deps.sqlJson(
+          `UPDATE observations SET content = ?, created_at = datetime('now'), updated_at = datetime('now')
+           WHERE session_id = ? AND type = 'session_summary' AND title = 'Session Summary'
+             AND project IS ? AND deleted_at IS NULL
+           RETURNING id, created_at`,
+          [content, String(sessionId), project],
+        )
+      : [];
+    return updated.length > 0
+      ? updated
+      : deps.sqlJson(
+          `INSERT INTO observations (session_id, type, title, content, project, scope)
+           VALUES (?, ?, ?, ?, ?, ?)
+           RETURNING id, created_at`,
+          [String(sessionId), 'session_summary', 'Session Summary', content, project, 'project'],
+        );
+  });
+  return { id: row.id, title: 'Session Summary', created_at: row.created_at };
 }
 
 module.exports = { findLatestSession, sessionStart, sessionEnd, sessionSummary };
