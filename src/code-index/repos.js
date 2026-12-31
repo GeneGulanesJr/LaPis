@@ -1,4 +1,5 @@
-const { assertIndexableRepoPath } = require('./repo-guard');
+const { assertIndexableRepoPath } = require('./repo-guard'),
+  { nameConflict } = require('../platform/repo-names');
 
 function first(rows) {
   return rows && rows.length > 0 ? rows[0] : null;
@@ -78,19 +79,27 @@ function createCodeIndexRepository(deps) {
       sqlRun("UPDATE code_repos SET name = ?, updated_at = datetime('now') WHERE id = ?", [name, repoId]);
     },
     upsertRepo({ name, path }) {
-      const byName = this.findRepoByName(name);
+      const byName = this.findRepoByName(name),
+        byPath = this.findRepoByPath(path);
       if (byName) {
+        if (byName.id !== byPath?.id) {
+          const conflict = nameConflict(name, path, this.listRepos());
+          if (conflict) {
+            throw new Error(conflict);
+          }
+          if (byPath) {
+            // The repo moved, and its new folder has an index by now: this run rebuilds that one under the old name.
+            this.removeRepoByName(byPath.name);
+          }
+        }
         this.updateRepoPath(byName.id, path);
         return byName.id;
       }
-      {
-        const byPath = this.findRepoByPath(path);
-        if (byPath) {
-          this.updateRepoName(byPath.id, name);
-          return byPath.id;
-        }
-        return this.createRepo({ name, path });
+      if (byPath) {
+        this.updateRepoName(byPath.id, name);
+        return byPath.id;
       }
+      return this.createRepo({ name, path });
     },
     clearRepoIndexCore(repoId, options = {}) {
       const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null,
@@ -323,7 +332,7 @@ function createCodeIndexRepository(deps) {
     },
     listRepos() {
       return sqlJson(
-        'SELECT name, path, file_count, symbol_count, indexed_at, updated_at FROM code_repos ORDER BY updated_at DESC',
+        'SELECT name, path, file_count, symbol_count, indexed_at, updated_at, head_commit FROM code_repos ORDER BY updated_at DESC',
       );
     },
     removeRepoByName(name) {

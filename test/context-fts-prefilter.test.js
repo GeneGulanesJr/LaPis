@@ -5,7 +5,7 @@ const fs = require('node:fs'),
   { context } = require('../src/memory-domain/context');
 
 // Seeds [title, content, project?] rows into a schema.sql DB, runs context() and records every SQL it ran.
-function run(rows, query) {
+function run(rows, query, args = {}) {
   const db = new Database(':memory:'),
     queries = [];
   db.exec(fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8'));
@@ -24,7 +24,7 @@ function run(rows, query) {
       },
       jsonErrNoExit: (message) => ({ error: message }),
     },
-    out = context(deps, { project: 'p', query });
+    out = context(deps, { project: 'p', query, ...args });
   return {
     titles: out.observations.map((o) => o.title),
     cross: out.cross_project_suggestions.map((o) => o.title),
@@ -58,6 +58,24 @@ describe('context topic FTS prefilter', () => {
     expect(r.topicScans[1]).not.toContain('observations_fts MATCH');
   });
 
+  test.each([
+    ['Bitte die Änderung der Größe prüfen', 'Änderung am Upload'],
+    ['für die größe', 'Größe im Kopf'],
+    ['исправить путь', 'Исправить поиск'],
+    ['fix 数据库配置 please', '我的数据库配置'],
+  ])('matches words outside a to z: %s', (query, title) => {
+    // "sum" and "fung" are what is left of résumé and Prüfung without their other letters.
+    const r = run(
+      [
+        [title, '**What**: x'],
+        ['Summary of a fungus', '**What**: assume the rest'],
+      ],
+      `${query} résumé Prüfung`,
+    );
+
+    expect(r.titles).toEqual([title]);
+  });
+
   test('skips the cross-project full scan when FTS hits exist only in the current project', () => {
     const r = run(
       [
@@ -84,5 +102,25 @@ describe('context topic FTS prefilter', () => {
     expect(r.titles).toEqual(['Hello world near foo']);
     expect(r.topicScans).toHaveLength(1);
     expect(r.topicScans[0]).toContain('observations_fts MATCH');
+  });
+});
+
+describe('context deep', () => {
+  const rows = Array.from({ length: 80 }, (_, i) => [`Auth note ${i}`, '**What**: short']),
+    count = (args) => run(rows, args.query, args).titles.length;
+
+  test('reads twice as many memories as the normal call', () => {
+    for (const scope of [{ query: 'auth' }, { 'topic-key': 'auth' }, { 'all-projects': true }, {}]) {
+      expect(count({ ...scope, limit: '3' })).toBe(3);
+      expect(count({ ...scope, limit: '3', deep: 'true' })).toBe(6);
+      expect(count({ ...scope, limit: '35', deep: true })).toBe(70);
+    }
+  });
+
+  test('gives no less than the normal call of memory-load-context, within the token budget', () => {
+    const args = { query: 'auth', limit: '200', 'token-budget': '8000' };
+    expect(count(args)).toBe(80);
+    expect(count({ ...args, deep: 'true' })).toBe(80);
+    expect(count({ ...args, deep: 'true', 'token-budget': '500' })).toBeLessThan(80);
   });
 });

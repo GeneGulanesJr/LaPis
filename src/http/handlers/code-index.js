@@ -1,5 +1,6 @@
 const { indexRepository, reindexRepository, getCodeRepoHealth } = require('../../code-index/incremental-indexer'),
   { getDependencyCycles } = require('../../code-analysis/graph'),
+  { chooseRepoName } = require('../../../services/code-indexing'),
   { getDb } = require('../../../db');
 
 // Indexer failures used to be written out with HTTP 200, so automation
@@ -31,9 +32,12 @@ function indexRepo(_deps) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'path is required' }));
     }
-    const path = require('path'),
-      repoName = name || path.basename(repoPath),
-      result = await indexRepository({ db: getDb(), args: {} }, repoPath, repoName);
+    const { error, repoName } = chooseRepoName(repoPath, name);
+    if (error) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error }));
+    }
+    const result = await indexRepository({ db: getDb(), args: {} }, repoPath, repoName);
     return sendIndexResult(res, result);
   };
 }

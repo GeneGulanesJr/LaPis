@@ -17,6 +17,16 @@ describe('lapis run', () => {
     expect(r.status).toBe(0);
   });
 
+  // Windows has no signals: a killed command reports its own exit code there.
+  test.skipIf(process.platform === 'win32').each([
+    ['KILL', 137],
+    ['TERM', 143],
+  ])('a command killed by SIG%s exits like in a shell, not with 0', (signal, code) => {
+    const r = lapis(['run', 'sh', '-c', `kill -${signal} $$`]);
+    expect(r.status).toBe(code);
+    expect(JSON.parse(r.stdout)).toMatchObject({ exitCode: code, timedOut: false });
+  });
+
   test('--remember saves under the short project key, not the folder path', () => {
     const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-run-')), 'RunProj');
     fs.mkdirSync(dir);

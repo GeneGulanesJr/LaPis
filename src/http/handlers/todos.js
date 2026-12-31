@@ -1,13 +1,24 @@
 const { jsonOk, jsonCreated, jsonError } = require('../errors'),
   { mapSearchRows } = require('./memory');
 
+/** A value that the repository refused is a 400. A database error goes on to the server, which leaves out its SQL. */
+function refuse(res, code, e) {
+  if (e.cause) {
+    throw e;
+  }
+  jsonError(res, 400, code, e.message);
+}
+
 function createMissionLedger(repo) {
   return async (req, res, ctx) => {
+    if (!ctx.body.missionId) {
+      return jsonError(res, 400, 'invalid_todo_ledger', 'missionId is required');
+    }
     try {
       const rows = repo.createMissionLedger(ctx.body);
       jsonCreated(res, rows[0] || null);
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo_ledger', e.message);
+      refuse(res, 'invalid_todo_ledger', e);
     }
   };
 }
@@ -28,7 +39,7 @@ function listMissionLedgers(repo) {
     try {
       jsonOk(res, repo.listMissionLedgers({ status: ctx.query.get('status') || undefined }));
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo_ledger_filter', e.message);
+      refuse(res, 'invalid_todo_ledger_filter', e);
     }
   };
 }
@@ -43,7 +54,7 @@ function updateMissionLedger(repo) {
       }
       jsonOk(res, rows[0]);
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo_ledger', e.message);
+      refuse(res, 'invalid_todo_ledger', e);
     }
   };
 }
@@ -58,7 +69,7 @@ function setMissionLedgerStatus(repo) {
       }
       jsonOk(res, rows[0]);
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo_ledger_status', e.message);
+      refuse(res, 'invalid_todo_ledger_status', e);
     }
   };
 }
@@ -69,7 +80,7 @@ function createTodo(repo) {
       const rows = repo.createTodo(ctx.params.missionId, ctx.body);
       jsonCreated(res, rows[0] || null);
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo', e.message);
+      refuse(res, 'invalid_todo', e);
     }
   };
 }
@@ -78,9 +89,12 @@ function createTodos(repo) {
   return async (req, res, ctx) => {
     try {
       const todos = Array.isArray(ctx.body.todos) ? ctx.body.todos : ctx.body;
+      if (!Array.isArray(todos)) {
+        return jsonError(res, 400, 'invalid_todos', 'todos must be a list');
+      }
       jsonCreated(res, repo.createTodos(ctx.params.missionId, todos));
     } catch (e) {
-      jsonError(res, 400, 'invalid_todos', e.message);
+      refuse(res, 'invalid_todos', e);
     }
   };
 }
@@ -108,7 +122,7 @@ function listTodos(repo) {
         }),
       );
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo_filter', e.message);
+      refuse(res, 'invalid_todo_filter', e);
     }
   };
 }
@@ -135,7 +149,7 @@ function updateTodo(repo) {
       }
       jsonOk(res, rows[0]);
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo', e.message);
+      refuse(res, 'invalid_todo', e);
     }
   };
 }
@@ -150,7 +164,7 @@ function setTodoStatus(repo) {
       }
       jsonOk(res, rows[0]);
     } catch (e) {
-      jsonError(res, 400, 'invalid_todo_status', e.message);
+      refuse(res, 'invalid_todo_status', e);
     }
   };
 }

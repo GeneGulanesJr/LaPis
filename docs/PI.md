@@ -61,7 +61,7 @@ Nothing is added before your first prompt. With each prompt the agent gets a hid
 - the latest check results;
 - up to 5 saved memories that match the prompt, or 8 when you ask where something is;
 - the titles of your 3 newest personal memories and, if a memory of this project matches too, of up to 3 matching memories from other projects;
-- for [many coding tasks](COMMANDS.md#preflight-results) in an indexed repository: code and docs that may already cover it, and the most likely target with its risk, related files, tests and map cards.
+- for [coding tasks](COMMANDS.md#preflight-results) in an indexed repository: code and docs that may already cover it, and the most likely target with its risk, related files, tests and map cards.
 
 Each part is sent once per session, and again only when it changed. If nothing is new, nothing is added. Resuming, forking or reloading a session starts over.
 
@@ -86,10 +86,10 @@ These saves are hints. They are never injected; `memory-search` and `memory-load
 | `memory-search` | Finds memories of this project, or of all projects when this one has no match |
 | `memory-get`, `memory-related`, `memory-load-context` | Reads memories in full, finds memories about the same code, loads everything on a topic or an overview of the project |
 | `memory-save`, `memory-update`, `memory-delete` | Saves (and warns about near duplicates), corrects, removes |
-| `memory-save-classified` | Saves after a check by a separate DecisionMCP service, for example for prompt injection. Without that service, use `memory-save` |
+| `memory-save-classified` | Saves after a check by a separate DecisionMCP service, for example for prompt injection. Without that service it saves unchecked, with a warning |
 | `memory-sync-code-trust` | Updates trust scores after git changes made outside Pi |
 | `memory-code`, `memory-doc` | Answers questions about indexed code and docs: search, callers, what a change breaks, broken links |
-| `index-status`, `cancel-index` | Shows the progress of a background indexing job. `cancel-index` has no effect in Pi |
+| `index-status`, `cancel-index` | Shows the progress of an indexing job that a terminal or an MCP server started. `cancel-index` has no effect in Pi |
 
 ## Commands
 
@@ -107,11 +107,11 @@ Off by default. With `"tool_guardrails": { "enabled": true }` in `~/.pi/memory/c
 - `read` of a whole code file. Still allowed: a part of it (`offset` or `limit`), project files such as `package.json`, files outside the folder Pi runs in, and a file the agent already passed to `memory-code`.
 - a broad `grep`, `rg`, `ag`, `ack` or `find` in `bash`. Still allowed: one quoted name of 4 or more characters, a quoted pattern in one text, JavaScript or TypeScript file, and `grep` on the output of another command.
 
-Without an index, the first such call builds one and is refused. Where that fails, for example in a folder without git, every such call is refused: start Pi with `LAPIS_GUARDRAILS=0` there.
+Without an index, the first such call builds one and is refused. Where that fails, for example in a folder without git, every such call is refused: start Pi with `LAPIS_GUARDRAILS=0` there. If another indexed repository has [the same name](code-indexing.md#names), nothing is refused until you index this one.
 
 ## How it runs
 
-LaPis answers inside Pi's own process. Saving, cleaning up and indexing run in a separate Node process, so that Pi doesn't freeze. That process is stopped after 15 seconds. Indexing docs gets 2 minutes, and indexing code may go on as long as it reports progress. A repository with 500 or more code files is indexed by a job that reports none, so it has 2 minutes too. If that is not enough, run `lapis index-repo` in a terminal, or set [`async_index_file_threshold`](CONFIGURATION.md#setting-reference) above the number of files.
+LaPis answers inside Pi's own process. Saving, cleaning up and indexing run in a separate Node process, so that Pi doesn't freeze. That process is stopped after 15 seconds. Indexing docs gets 2 minutes, and indexing code may go on as long as it reports progress. If you quit Pi meanwhile, the run stops; reindex later.
 
 ## Troubleshooting
 
@@ -120,11 +120,10 @@ LaPis answers inside Pi's own process. Saving, cleaning up and indexing run in a
 | `Memory: failed to start session`, then `Memory context failed to load` | LaPis can't open its database, and Pi goes on without it. To see why, run `node memory-store.js stats` in the LaPis folder, `~/.pi/agent/git/github.com/GeneGulanesJr/LaPis`. Mostly `better-sqlite3` is missing there, and LaPis never installs packages by itself: run `npm install`. After a Node upgrade run `npm rebuild better-sqlite3`. Then restart Pi |
 | `file is not a database` | The database file is damaged. Close Pi, move the `memory.db*` files in `~/.pi/memory/` aside and keep them. LaPis then starts a new, empty database |
 | `Memory layer partially loaded: …` | The parts it names failed to load. The others work |
-| `Repo "undefined" indexed: 0 files, 0 symbols` | The repository has 500 or more code files and was indexed by a background job, which has ended. `lapis health-code-repo --repo NAME` shows the result. If the repository is missing there, the job was cut off: see [How it runs](#how-it-runs) |
-| `Stale code index` right after indexing | Often a false alarm: Pi says it about every repository with more than 50 source files. Reindexing is quick when nothing changed |
-| `memory-code` mode `hotspots` finds nothing | It ranks only files with stored commit counts, and in Pi the mode `churn` counts one file at a time. Run `lapis churn --repo NAME` in a terminal first |
+| `Stale code index` | Another commit is checked out than the one indexed; uncommitted edits don't count. Ask the agent to reindex, which is quick when little changed. After a reindex outside Pi the note can stay for up to 5 minutes |
+| `memory-code` mode `hotspots` finds nothing | It needs stored commit counts, and in Pi the mode `churn` counts one file at a time. Run `lapis churn --repo NAME` in a terminal first |
 | `Failed to save memory.` | The reason is on stderr. If another process kept the database busy, try again |
-| Memories land in the wrong project | The project is the indexed repository around the current folder, or else the nearest folder with the name of a known project, or else the current folder's name. Index the repository under the name you want. `LAPIS_PROJECT_KEY` sets the name only in folders without a code index |
+| Memories land in the wrong project | The project is the indexed repository around the current folder, or else the nearest folder with the name of a known project, or else the current folder's name. Index the repository under the name you want. `LAPIS_PROJECT_KEY` sets one name for every folder, so people who share a repository can keep their memories apart |
 | `pinned-policies: …` after the first compaction | Harmless. It belongs to the optional check in [JUDGMENT.md](JUDGMENT.md) and appears even when that check is off |
 
 ## See also

@@ -148,6 +148,26 @@ describe('daemon lockfile resolution', () => {
     expect(await daemon.resolveDaemonUrl({ lockfilePath })).toBe('http://127.0.0.1:9200');
   });
 
+  test('LAPIS_DAEMON_URL needs https for another machine, and never falls back to the local database', async () => {
+    const directDispatch = vi.fn();
+    for (const url of [
+      'http://192.168.1.5:9100',
+      'http://lapis.example.com',
+      'http://localhost.example.com',
+      'ftp://localhost',
+      'localhost:9100',
+      'nonsense',
+    ]) {
+      process.env.LAPIS_DAEMON_URL = url;
+      await expect(dispatchClient.dispatch('search', { query: 'x' }, { directDispatch })).rejects.toThrow(/https/);
+    }
+    expect(directDispatch).not.toHaveBeenCalled();
+    for (const url of ['https://lapis.example.com', 'http://localhost:9100', 'http://[::1]:9100']) {
+      process.env.LAPIS_DAEMON_URL = url;
+      expect(await daemon.resolveDaemonUrl({ lockfilePath })).toBe(url);
+    }
+  });
+
   test('resolveDaemonUrl reads a lockfile whose pid is the server answering /health', async () => {
     const server = await listenHealthServer();
     try {
@@ -331,5 +351,34 @@ describe('daemon pid safety', () => {
         ]);
     ['decision', 'bugfix', 'progress', 'session_summary'].forEach(add);
     expect(dispatchClient.countSessionMemories('count-1')).toBe(2);
+  });
+
+  test('a session that saved one memory ends with memories_saved = 1', async () => {
+    const db = require('../../db'),
+      { dispatch } = require('../../src/cli/gateway'),
+      { handleSessionEnd } = require('../../src/claude-code/handlers/session-end'),
+      project = 'count-at-end',
+      { sessionId } = await dispatch('session-start', { project });
+    await dispatch('save', {
+      title: 'One memory',
+      content: 'c',
+      type: 'decision',
+      project,
+      'session-id': `${sessionId}`,
+    });
+
+    await handleSessionEnd({
+      payload: { session_id: 'claude-count-at-end', cwd: process.cwd() },
+      dispatch,
+      dispatchClient,
+      // The state file holds the id as the number that session-start returned.
+      stateStore: { loadState: () => ({ sessionId }), mutateState: async () => {}, defaultState: () => ({}) },
+      getKnownRepos: () => [],
+      getKnownProjects: () => [],
+    });
+
+    expect(db.sqlJson('SELECT memories_saved FROM session_log WHERE id = ?', [sessionId])).toEqual([
+      { memories_saved: 1 },
+    ]);
   });
 });

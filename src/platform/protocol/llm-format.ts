@@ -582,6 +582,9 @@ function formatCodeResult(mode: string, result: any): string {
       if (result.error) {
         return `Error: ${result.error}`;
       }
+      if (result.jobId) {
+        return `⏳ Indexing started as job ${result.jobId} (${result.filesTotal ?? '?'} files). index-status shows how far it is.`;
+      }
       return `✅ Repo "${result.name || result.repo}" indexed: ${result.file_count || 0} files, ${result.symbol_count || 0} symbols`;
     }
     case 'reindex-repo': {
@@ -590,13 +593,16 @@ function formatCodeResult(mode: string, result: any): string {
       }
       const reindexSymbols = result.symbol_count || 0,
         reindexExtracted = result.symbols_extracted ?? null,
-        reindexUnchanged = result.files_unchanged === result.file_count;
+        reindexUnchanged = result.files_unchanged === result.file_count && !result.files_removed;
       if (reindexUnchanged) {
-        return `✅ Repo "${result.name || result.repo}" already up-to-date: ${result.file_count || 0} files, ${reindexSymbols} symbols (no changes since last index)`;
+        // From a git diff, file_count is only the number of files checked, mostly 0.
+        const files = result.strategy === 'git-diff' ? '' : `${result.file_count || 0} files, `;
+        return `✅ Repo "${result.name || result.repo}" already up-to-date: ${files}${reindexSymbols} symbols (no changes since last index)`;
       }
       {
-        const extractedNote = reindexExtracted !== null ? ` (${reindexExtracted} new)` : '';
-        return `✅ Repo "${result.name || result.repo}" reindexed: ${result.file_count || 0} files, ${reindexSymbols} symbols${extractedNote} (${result.mode || 'incremental'})`;
+        const extractedNote = reindexExtracted !== null ? ` (${reindexExtracted} new)` : '',
+          removedNote = result.files_removed ? `, ${result.files_removed} removed` : '';
+        return `✅ Repo "${result.name || result.repo}" reindexed: ${result.file_count || 0} files${removedNote}, ${reindexSymbols} symbols${extractedNote} (${result.mode || 'incremental'})`;
       }
     }
     case 'health': {

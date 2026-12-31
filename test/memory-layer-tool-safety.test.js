@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   normalizeToolResult,
@@ -9,6 +11,7 @@ import { registerCodeTools } from '../extensions/memory-layer/tools/code-tools.t
 import { registerDocTools } from '../extensions/memory-layer/tools/doc-tools.ts';
 import { registerMemoryTools } from '../extensions/memory-layer/tools/memory-tools.ts';
 import { registerToolGuardrails } from '../extensions/memory-layer/hooks/tool-guardrails.ts';
+import { registerTrustSync } from '../extensions/memory-layer/hooks/trust-sync.ts';
 import { renderCompactToolResult } from '../extensions/memory-layer/tools/render.ts';
 
 function captureTool(register, deps) {
@@ -154,6 +157,30 @@ describe('memory tool renderer safety', () => {
     expect(content[0].text).toContain('Memory #9: Observation not found');
     expect([...state.pendingRecallFeedback.keys()]).toEqual([5]);
     expect((await tool.execute('id', {}, undefined, vi.fn(), {})).isError).toBe(true);
+  });
+
+  it.each(['memory-save', 'memory-save-classified'])('%s counts and lists only what was saved', async (name) => {
+    const state = { currentProject: 'app', memoriesSavedThisSession: 0, savedMemoryNotes: [] },
+      mem = vi.fn(),
+      tool = captureNamedTool(registerMemoryTools, { state, mem, memCmd: vi.fn(), trustIcon: vi.fn() }, name),
+      save = (answer, title) => {
+        mem.mockResolvedValueOnce(answer);
+        return tool.execute('id', { title, content: '**What**: x' }, undefined, vi.fn(), {});
+      };
+    await save({ status: 'potential_duplicate', matches: [{ id: 1, title: 'Use WAL', similarity: 90 }] }, 'Use WAL');
+    await save(null, 'No answer');
+    if (name === 'memory-save-classified') {
+      await save({ error: 'Refusing to save: prompt injection detected' }, 'Injection');
+      await save({ refused: true, message: 'no' }, 'Refused');
+    }
+    expect(state).toMatchObject({ memoriesSavedThisSession: 0, savedMemoryNotes: [] });
+
+    await save({ id: 7, title: 'Use FTS5' }, 'Use FTS5');
+    expect(state.memoriesSavedThisSession).toBe(1);
+    // A classified text can be a stored attack: the session summary counts it, but never repeats it.
+    expect(state.savedMemoryNotes).toEqual(
+      name === 'memory-save' ? [{ title: 'Use FTS5', content: '**What**: x' }] : [],
+    );
   });
 
   it('memory-load-context prints the memories, not only their titles', async () => {
@@ -614,6 +641,64 @@ describe('memory tool renderer safety', () => {
     // Matched the indexed repo and the file was already outlined: allowed, no re-index.
     expect(result).toBeUndefined();
     expect(memStreaming).not.toHaveBeenCalled();
+  });
+
+  it('indexes an unindexed repo under its folder name, and stands down when another folder has that name', async () => {
+    const root = process.cwd(),
+      name = path.basename(root),
+      calls = [
+        { toolName: 'bash', input: { command: "grep -rn 'Pre =>' src/" } },
+        { toolName: 'read', input: { path: 'parse-code.js' } },
+      ];
+    for (const [repos, indexed] of [
+      [[], [['index-repo', { path: root, name }]]],
+      [[{ name, path: os.tmpdir() }], []],
+    ]) {
+      for (const call of calls) {
+        const memStreaming = vi.fn().mockResolvedValue({ summary: 'done' }),
+          toolCall = captureHook(
+            registerToolGuardrails,
+            {
+              // LAPIS_PROJECT_KEY names a person, not the repo.
+              state: { currentProject: 'user:alice', exploredFiles: new Set() },
+              getKnownRepos: vi.fn().mockResolvedValue(repos),
+              isCodeFile: vi.fn(() => true),
+              memStreaming,
+              invalidateRepoCache: vi.fn(),
+            },
+            'tool_call',
+          ),
+          result = await toolCall(call, { ui: { notify: vi.fn() } });
+        expect(memStreaming.mock.calls).toEqual(indexed);
+        expect(result?.block).toBe(indexed.length > 0 ? true : undefined);
+      }
+    }
+  });
+
+  it('a wrong repo name is not suggested as the name of a new index', async () => {
+    const tool = captureTool(registerCodeTools, {
+        mem: vi.fn(),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'other', path: os.tmpdir() }]),
+      }),
+      result = await tool.execute('id', { mode: 'search', repo: 'tpyo', query: 'x' }, undefined, vi.fn(), {});
+    expect(result.content[0].text).toContain('Repo "tpyo" is not indexed');
+    expect(result.content[0].text).toContain(`--path ${process.cwd()} --name ${path.basename(process.cwd())}\``);
+  });
+
+  it('syncs trust for the repo of the folder, whatever the project is called', async () => {
+    const mem = vi.fn().mockResolvedValue({ ok: true }),
+      hook = captureHook(
+        registerTrustSync,
+        // LAPIS_PROJECT_KEY names the project, not the index.
+        {
+          state: { currentProject: 'user:alice' },
+          mem,
+          getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: process.cwd() }]),
+        },
+        'tool_result',
+      );
+    await hook({ toolName: 'bash', input: { command: 'git pull' } }, { cwd: process.cwd(), ui: { notify: vi.fn() } });
+    expect(mem).toHaveBeenCalledWith('sync-code-trust', expect.objectContaining({ repo: 'app' }));
   });
 
   it('allows grep when it only filters another command output', async () => {

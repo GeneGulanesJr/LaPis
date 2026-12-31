@@ -302,8 +302,9 @@ function getAffectedGraph(db, repoId, opts = {}) {
           }
         }
 
-        // 4. file_cochange: what files co-change with this file?
-        if (fileId) {
+        // 4. file_cochange: what files change together with the seed file? A hint about that file, not a dependency:
+        // The walk does not go on from it, or every importer of a co-changed file would count as affected.
+        if (fileId && current.depth === 0) {
           try {
             const cochanges = db
               .prepare(
@@ -313,19 +314,11 @@ function getAffectedGraph(db, repoId, opts = {}) {
 
             for (const cc of cochanges) {
               const otherId = cc.file_a_id === fileId ? cc.file_b_id : cc.file_a_id,
-                score = (cc.strength || 0.3) * EDGE_DECAY.cochange * DISTANCE_DECAY ** (current.depth + 1),
-                key = `file:${otherId}`,
-                existing = visited.get(key),
-                shouldVisit = score >= minReachability && (!existing || existing.reachability < score);
+                score = (cc.strength || 0.3) * EDGE_DECAY.cochange * DISTANCE_DECAY,
+                filePath = score >= minReachability ? stmtFilePath.get(otherId) : null;
 
-              if (shouldVisit) {
-                visited.set(key, { reachability: score, depth: current.depth + 1, signals: ['cochange'] });
-                queue.push({ type: 'file', id: otherId, reachability: score, depth: current.depth + 1 });
-
-                const filePath = stmtFilePath.get(otherId);
-                if (filePath) {
-                  updateFileEntry(affectedFiles, otherId, filePath.path, score, 'cochange', current.depth + 1);
-                }
+              if (filePath) {
+                updateFileEntry(affectedFiles, otherId, filePath.path, score, 'cochange', 1);
               }
             }
           } catch {}

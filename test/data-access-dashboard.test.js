@@ -49,7 +49,7 @@ describe('data-access/dashboard', () => {
                 file_count: 359,
                 symbol_count: 8874,
                 indexed_at: '2026-06-01',
-                base_head: 'abc123',
+                head_commit: 'abc123',
               },
             ]);
 
@@ -148,7 +148,7 @@ describe('data-access/dashboard', () => {
       expect(result.dream.runCount).toBeNull();
     });
 
-    it('should return codeIndex entries with path and base_head', () => {
+    it('should return codeIndex entries with path and head_commit', () => {
       const deps = mockDeps(),
         result = (() => {
           deps.sqlJson
@@ -172,7 +172,7 @@ describe('data-access/dashboard', () => {
                 file_count: 10,
                 symbol_count: 50,
                 indexed_at: '2026-06-01',
-                base_head: 'abc123',
+                head_commit: 'abc123',
               },
             ]);
 
@@ -181,7 +181,7 @@ describe('data-access/dashboard', () => {
       expect(result.codeIndex).toHaveLength(1);
       expect(result.codeIndex[0].name).toBe('test-repo');
       expect(result.codeIndex[0].path).toBe('/tmp/test');
-      expect(result.codeIndex[0].base_head).toBe('abc123');
+      expect(result.codeIndex[0].head_commit).toBe('abc123');
       expect(result.codeIndex[0].isStale).toBeUndefined();
     });
 

@@ -99,7 +99,7 @@ npx vitest run test/config.test.js
 - Test a router only for how it reads arguments and what it calls.
 - When a feature can fail, test that it returns an error and leaves the other features working.
 - A failing test is retried twice, so look for `retry` in the output of a test that you suspect.
-- `npm test` lists every test, which is about 400 KB of text. `npx vitest run --reporter=dot --silent` prints little more than failures and totals. Use it in Claude Code: with longer output, the check gate never sees the result.
+- `npm test` lists every test, which is about 400 KB of text. `npx vitest run --reporter=dot --silent` prints little more than failures and totals, which saves an agent's context.
 - The smoke test counts a command that answers with an `error` as passed. It finds crashes, not wrong answers.
 
 ### Mutation tests

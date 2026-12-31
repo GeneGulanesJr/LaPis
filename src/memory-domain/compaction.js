@@ -4,7 +4,9 @@ const { TRUST_DELTA, DEDUP, TIME_WINDOWS } = require('../../constants'),
   fs = require('fs'),
   { getConfig } = require('../../config');
 
-const TRUST_DECAY_INTERVAL_HOURS = 24;
+const TRUST_DECAY_INTERVAL_HOURS = 24,
+  MEMORY_FTS = ['observations_fts', 'prompts_fts'],
+  INDEX_FTS = ['code_symbols_fts', 'doc_sections_fts'];
 
 // History retention (config.retention.*), with the old constants as the floor.
 function retentionOf(config = getConfig()) {
@@ -142,15 +144,16 @@ function checkpointWal(deps, opts = {}) {
     sqlRaw(`PRAGMA busy_timeout = ${opts.busyTimeoutMs ?? WAL_CHECKPOINT_BUSY_TIMEOUT_MS}`);
     try {
       sqlRaw('PRAGMA wal_checkpoint(TRUNCATE)');
-      report.truncated = true;
     } finally {
       sqlRaw(`PRAGMA busy_timeout = ${getConfig().busy_timeout_ms || 30000}`);
     }
     try {
       report.walBytesAfter = fs.statSync(`${dbPath}-wal`).size;
     } catch {
-      // WAL file removed entirely by the truncate — fine.
+      report.walBytesAfter = 0; // WAL file removed entirely by the truncate — fine.
     }
+    // SQLite raises no error when another connection's open read keeps the WAL: only its size tells.
+    report.truncated = report.walBytesAfter === 0;
   } catch (e) {
     report.error = e.message;
   }
@@ -169,8 +172,16 @@ function runVacuum(deps, { force = false } = {}) {
     report = { startedAt, steps: {} };
   try {
     const pages = !force && sqlJson ? sqlJson('PRAGMA page_count')[0]?.page_count : 0,
-      free = pages ? sqlJson('PRAGMA freelist_count')[0]?.freelist_count : 0;
-    if (pages && free / pages < minFreeRatio) {
+      free = pages ? sqlJson('PRAGMA freelist_count')[0]?.freelist_count : 0,
+      skipVacuum = pages && free / pages < minFreeRatio;
+    // Deleted words leave a search index only with 'optimize', and the file only with a VACUUM after it.
+    // Without the VACUUM the big indexes can wait: 860,000 symbols take 2 seconds.
+    for (const fts of skipVacuum ? MEMORY_FTS : [...MEMORY_FTS, ...INDEX_FTS]) {
+      sqlRaw(`INSERT INTO ${fts}(${fts}) VALUES('optimize')`);
+    }
+    report.steps.ftsOptimized = true;
+
+    if (skipVacuum) {
       report.steps.vacuumed = false;
       report.steps.vacuumSkipped = `free pages ${free}/${pages} below ${minFreeRatio * 100}%`;
     } else {
@@ -178,12 +189,9 @@ function runVacuum(deps, { force = false } = {}) {
       report.steps.vacuumed = true;
     }
 
-    sqlRaw("INSERT INTO observations_fts(observations_fts) VALUES('optimize')");
-    sqlRaw("INSERT INTO prompts_fts(prompts_fts) VALUES('optimize')");
-    report.steps.ftsOptimized = true;
-
-    // VACUUM just copied the whole database through the WAL — reclaim it now.
-    report.steps.wal = checkpointWal(deps);
+    // VACUUM just copied the whole database through the WAL — reclaim it now. When forced, whatever its
+    // Size: until then the old pages in it still hold the deleted text.
+    report.steps.wal = checkpointWal(deps, force ? { thresholdBytes: 0 } : {});
 
     report.completedAt = new Date().toISOString();
     report.ok = true;
@@ -395,20 +403,21 @@ function dream(deps, args = {}) {
         report.phases.replacedConfigs = { count: obsoleteConfigs.length };
         totalCleaned += obsoleteConfigs.length;
 
-        // Phase 6: Low-value titled decisions (noise cleanup)
+        // Phase 6: Low-value titles of auto-detected decisions (noise cleanup)
         {
           const noiseTitlePatterns = [
               /^Architecture choice:\s*(Done!|OK|Now I|Here's what|All \d+ |The complex|The symlink|Good concern|You're right|Approved)/i,
               /^Constraint identified:\s*(Here's my review|Two issues|All errors)/i,
             ],
-            allDecisions = deps.sqlJson(`
+            autoDecisions = deps.sqlJson(`
     SELECT id, title, type, project, content, created_at
     FROM observations
     WHERE type = 'decision' AND deleted_at IS NULL
+      AND content LIKE '**What**: Auto-detected%'
     ORDER BY created_at DESC
   `);
 
-          for (const row of allDecisions) {
+          for (const row of autoDecisions) {
             if (noiseTitlePatterns.some((p) => p.test(row.title))) {
               deps.softDeleteObservation(row.id);
               cleanedIds.push({
@@ -425,14 +434,14 @@ function dream(deps, args = {}) {
           // Phase 7: Consolidate related memories on the same topic
           {
             const topicGroups = deps.sqlJson(`
-    SELECT topic_key, project, COUNT(*) as cnt, MIN(id) as keep_id,
+    SELECT topic_key, project, scope, COUNT(*) as cnt, MIN(id) as keep_id,
            GROUP_CONCAT(id) as ids, GROUP_CONCAT(title, '\n') as titles
     FROM observations
     WHERE topic_key IS NOT NULL AND topic_key != ''
       AND deleted_at IS NULL
       AND expires_at IS NULL
       AND type NOT IN ('skill', 'session_summary')
-    GROUP BY topic_key, project
+    GROUP BY topic_key, project, scope
     HAVING COUNT(*) >= 3
   `);
 

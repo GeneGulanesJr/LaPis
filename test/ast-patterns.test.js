@@ -1,5 +1,9 @@
 // Tests for ast-patterns.js — anti-pattern detection
-const astPatterns = require('../ast-patterns');
+const fs = require('fs'),
+  path = require('path'),
+  Database = require('better-sqlite3'),
+  astPatterns = require('../ast-patterns'),
+  codeParser = require('../parse-code');
 
 describe('ast-patterns.js', () => {
   describe('PRESET_DETECTORS', () => {
@@ -86,6 +90,13 @@ describe('ast-patterns.js', () => {
     it('should not flag non-function symbols', () => {
       const result = detector.detect({ kind: 'class', body_preview: '' }, null);
       expect(result).toBeNull();
+    });
+
+    it('should not flag abstract methods, which have no body to fill in', () => {
+      const detect = (signature) => detector.detect({ kind: 'method', signature, body_preview: '' }, null);
+      expect(detect('abstract area(): number')).toBeNull();
+      expect(detect('protected abstract get size(): number')).toBeNull();
+      expect(detect('abstract() {}')).not.toBeNull();
     });
   });
 
@@ -193,7 +204,7 @@ describe('ast-patterns.js', () => {
           '  }',
           '}',
         ].join('\n'),
-        result = detector.detect({ body_preview: body, start_line: 1 }, null);
+        result = detector.detect({ kind: 'function', body_preview: body, start_line: 1 }, null);
       expect(result).not.toBeNull();
       expect(result.loop_nesting_depth).toBe(3);
     });
@@ -206,7 +217,7 @@ describe('ast-patterns.js', () => {
           '  }',
           '}',
         ].join('\n'),
-        result = detector.detect({ body_preview: body }, null);
+        result = detector.detect({ kind: 'function', body_preview: body }, null);
       expect(result).toBeNull();
     });
 
@@ -375,6 +386,126 @@ describe('ast-patterns.js', () => {
       const result = astPatterns.scanAstPatterns(null, 1, { category: 'all' });
       // Should return empty or error
       expect(result).toBeDefined();
+    });
+
+    it('finds nested loops in the indexed files, although the stored preview has no indentation', async () => {
+      const files = {
+          'a.js': `function throughCallback(rows) {
+  for (const row of rows) {
+// a comment at the margin
+    row.cols.forEach((col) => {
+      while (row.length) {
+        do {
+          row.pop();
+        } while (row.length > col);
+      }
+    });
+  }
+}
+function longHeaders(rows) {
+  for (
+    let i = 0;
+    i < 3;
+    i++
+  ) {
+    for (const x of rows.filter((row) => {
+      return row;
+    })) {
+      for (;;) {}
+    }
+  }
+}
+function oneAfterAnother(list) {
+  for (const a of list) {
+    a.x();
+  }
+  {
+    for (const b of list) {
+      while (b.y()) {}
+    }
+  }
+  // for (each) while (reading) do
+  for (const c of list) c.z('for (;;) while (1)');
+}
+class Holder {
+  method(n) {
+    for (;;) {
+      for (;;) {
+        for (;;) {}
+      }
+    }
+  }
+}
+`,
+          'b.py': `def cube(n):
+    for x in range(n):
+        for y in range(
+            n
+        ):
+            while y:
+                y -= 1
+
+def flat(n):
+    """for each of them
+        while waiting for it, do nothing"""
+    for x in range(n):
+        pass
+    else:
+        for y in range(n):
+            while y:
+                y -= 1
+`,
+          'c.go': `package c
+
+func Cube(xs []int) {
+	for i := 0; i < 3; i++ {
+		for {
+			for range xs {
+			}
+		}
+	}
+}
+`,
+          'd.rs': `fn cube() {
+    'outer: for a in 0..3 {
+        loop {
+            while let Some(x) = next(a) {
+                break 'outer;
+            }
+        }
+    }
+}
+`,
+        },
+        db = new Database(':memory:');
+      await codeParser.init();
+      db.exec(fs.readFileSync(path.resolve(__dirname, '..', 'schema.sql'), 'utf8'));
+      db.prepare("INSERT INTO code_repos (id, name, path) VALUES (1, 'loops', '/loops')").run();
+      for (const [name, content] of Object.entries(files)) {
+        const fileId = db
+          .prepare("INSERT INTO code_files (repo_id, path, language, content, content_hash) VALUES (1, ?, '', ?, 'h')")
+          .run(`/loops/${name}`, content).lastInsertRowid;
+        for (const s of codeParser.parseContent(`/loops/${name}`, content)) {
+          db.prepare(
+            `INSERT INTO code_symbols (repo_id, file_id, name, kind, language, file_path, start_line, end_line, start_byte, end_byte, body_preview, qualified_name)
+             VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            ...[fileId, s.name, s.kind, s.language, s.file, s.start_line, s.end_line, s.start_byte, s.end_byte],
+            ...[s.body_preview, s.qualified_name],
+          );
+        }
+      }
+
+      const { matches } = astPatterns.scanAstPatterns(db, 1, { category: 'performance' });
+      expect(matches.map((m) => `${path.basename(m.file)} ${m.symbol} ${m.details.loop_nesting_depth}`)).toEqual([
+        'a.js throughCallback 3',
+        'a.js longHeaders 3',
+        'a.js method 3',
+        'b.py cube 3',
+        'c.go Cube 3',
+        'd.rs cube 3',
+      ]);
+      db.close();
     });
   });
 });

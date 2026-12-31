@@ -9,13 +9,15 @@
 // Gets the tool surface only, which is the natural protocol boundary.
 
 const path = require('node:path'),
+  { execFile } = require('node:child_process'),
+  { promisify } = require('node:util'),
   { Server } = require('@modelcontextprotocol/sdk/server/index.js'),
   { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js'),
   { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js'),
   { tools } = require('./tools'),
   { toCallToolResult } = require('./translate-result'),
-  { resolveCwd, projectFromCwd, resolveProjectKey } = require('../hooks-engine/project'),
-  { getKnownRepos, getKnownProjects } = require('../platform/project-db'),
+  { resolveCwd, projectFromCwd, resolveProjectKey, findMatchingRepo } = require('../hooks-engine/project'),
+  { getKnownRepos, getKnownProjects, clearProjectDbCache } = require('../platform/project-db'),
   { relativePaths } = require('../platform/relative-paths'),
   SERVER_NAME = 'lapis',
   SERVER_VERSION = require('../../package.json').version || '0.0.0';
@@ -31,6 +33,36 @@ function detectMcpProject(cwd) {
     return resolveProjectKey(resolved, getKnownRepos(), getKnownProjects());
   } catch {
     return projectFromCwd(resolved);
+  }
+}
+
+/** The indexed repo a memory-code call is about: the one it names, else the one that contains the folder. */
+function codeRepoFor(args) {
+  // With a path or a name, index-repo and reindex-repo are about another folder.
+  if (args.repo || args.path || args.name) {
+    return args.repo;
+  }
+  const folder = path.resolve(resolveCwd());
+  if (!findMatchingRepo(folder, getKnownRepos())) {
+    clearProjectDbCache(); // the list is kept for minutes, and the repo may be new
+  }
+  return findMatchingRepo(folder, getKnownRepos())?.name;
+}
+
+/** The commit a folder is at; null outside git. */
+const headOf = (cwd) =>
+  promisify(execFile)('git', ['rev-parse', 'HEAD'], { cwd, timeout: 1000, windowsHide: true }).then(
+    ({ stdout }) => stdout.trim(),
+    () => null,
+  );
+
+/** The commit a repo was last indexed at; null when that can't be read. */
+function indexedHead(repo) {
+  try {
+    const { createCodeIndexRepository } = require('../platform/storage/repositories');
+    return createCodeIndexRepository(require('../../db')).findRepoByName(repo)?.head_commit;
+  } catch {
+    return null;
   }
 }
 
@@ -99,6 +131,14 @@ function createServer(opts = {}) {
         };
       }
 
+      const repo = name === 'memory-code' && cmd !== 'proof-state' ? codeRepoFor(args) : undefined,
+        repoPath = repo && getKnownRepos().find((r) => r.name === repo)?.path,
+        // Git runs beside the command, so that the check costs next to nothing.
+        head = repoPath ? headOf(repoPath) : null;
+      if (repo) {
+        args.repo = repo;
+      }
+
       let result;
       try {
         result = await dispatch(cmd, args);
@@ -111,7 +151,10 @@ function createServer(opts = {}) {
         };
       }
 
-      return toCallToolResult(name === 'memory-code' ? withRelativePaths(result, args.repo) : result);
+      // Uncommitted edits say nothing about the index: only commits it has not seen count.
+      const indexed = (await head) && indexedHead(repo),
+        freshness = indexed && indexed !== (await head) ? 'stale_index' : undefined;
+      return toCallToolResult(name === 'memory-code' ? withRelativePaths(result, args.repo) : result, { freshness });
     }
   });
 

@@ -86,17 +86,16 @@ function buildSaveClassified(deps, commands) {
   function handleDecisionFailure({ err, args, title, content, classification, onInjection }) {
     const message = err instanceof DecisionError ? err.message : `Decision service error: ${err.message}`;
 
-    // Disabled decision service — fall through to the legacy save with a
-    // Warning so the user isn't silently locked out when their classifier
-    // Daemon is down or intentionally turned off.
-    if (err && err.code === 'disabled') {
+    // No service got to see the text: it is switched off or cannot be reached. Save with a warning, so nobody is
+    // Locked out. Later failures go on below: a text that breaks or stalls a classifier must not get past it.
+    if (err && (err.code === 'disabled' || err.code === 'unreachable')) {
       return runSave({
         args,
         title,
         content,
         classification: null,
         confidence: null,
-        warning: message,
+        warning: `Not classified: ${message}`,
       });
     }
 

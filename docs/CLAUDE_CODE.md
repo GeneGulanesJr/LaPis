@@ -38,7 +38,7 @@ The rest of this page writes `lapis …`, which needs a global install (`npm ins
 | When | What LaPis does |
 | --- | --- |
 | A session starts | Shows Claude the project's most used memories, the titles of your three newest personal ones, the latest check results and the state of the code index. |
-| You send a prompt | Adds memories that match it. For [many coding tasks](COMMANDS.md#preflight-results) in an indexed repo, also related code, docs and tests. |
+| You send a prompt | Adds memories that match it. For [coding tasks](COMMANDS.md#preflight-results) in an indexed repo, also related code, docs and tests. |
 | The conversation is compacted | Gives Claude the [summary](#session-summary) of its own session back. |
 | Claude runs `tsc`, ESLint, Vitest, Jest or pytest | Records the result. If Claude stops with unchecked edits, or with failures that the check did not report before the session, the [check gate](COMMANDS.md#check-results-everyday-projects) sends it back, at most three times per session. |
 | Claude pulls, merges or checks out with git | Lowers the trust in memories whose code changed. |
@@ -56,10 +56,10 @@ Run `lapis claude-code doctor` in the project. It runs five checks and exits wit
 | `better-sqlite3 native module` | SQLite does not load in this Node version. Reinstall LaPis with the Node you use now; in a checkout, run `npm install`. |
 | `database` | The database can't be opened or written. Check the permissions of `~/.pi/memory/`, and `db_path` if you set it. |
 | `MCP server config` | There is no LaPis server for this project, or its command no longer exists. Run `install` again. If you installed with `--mcp-name`, give `doctor` the same flag. |
-| `hooks config` | No settings file has LaPis hooks. Run `install` again. |
+| `hooks config` | No settings file has LaPis hooks, or two files have different ones, so that every hook runs twice. Run the `install` you want again. |
 | `session state store` | `~/.pi/memory/claude-sessions/` is not writable. |
 
-If `hooks config` lists two files, LaPis is installed twice. Remove one with `uninstall` or `uninstall --global`. `doctor` does not see whether you approved the server in Claude Code, and it does not check the [daemon](#daemon).
+If `hooks config` lists two files and passes, both hold the same hooks, and Claude Code runs them once. `doctor` does not see whether you approved the server in Claude Code, and it does not check the [daemon](#daemon).
 
 To see what Claude would get for a prompt:
 
@@ -83,6 +83,8 @@ All flags are in [`COMMANDS.md`](COMMANDS.md#claude-code-bridge). These are the 
 
 The files of the default install hold no paths from your machine, so you can commit them for your team. Keep `.claude/settings.local.json` out of git.
 
+A new install of another kind replaces the earlier one in this project. Two places it leaves alone, with a warning that every hook runs twice: a settings file that is in git, because your team may use it, and the install for all projects.
+
 **How LaPis is started.** By default through `npx`. On every hook, `npx` asks the npm registry for the newest LaPis and installs a new release by itself; your prompts are not part of that request. To choose the time of an update yourself, or if the registry is slow or blocked, install LaPis globally and use `--bin lapis`, which starts it directly. `--bin ./memory-store.js` runs a checkout.
 
 **Approval.** Claude Code does not start a server from `.mcp.json` before you approve it. Until then the LaPis tools are missing, but the hooks work. `--auto-allow` is something else: it lets Claude call the LaPis tools without asking you each time.
@@ -99,7 +101,7 @@ The files of the default install hold no paths from your machine, so you can com
 | --- | --- | --- | --- |
 | `SessionStart` | start, resume, `/clear`, fork | 30 | Opens a LaPis session and [injects](#injected-context) the project context. Also starts the [index jobs](#auto-indexing) and deletes old [state files](#session-state-files). |
 | `SessionStart` | after a compaction | 30 | Updates the session summary and injects it with the project context. The LaPis session goes on. |
-| `UserPromptSubmit` | every prompt | 30 | Injects memories that match, and related code for [many coding tasks](COMMANDS.md#preflight-results). |
+| `UserPromptSubmit` | every prompt | 30 | Injects memories that match, and related code for [coding tasks](COMMANDS.md#preflight-results). |
 | `PreToolUse` | `Read`, `Grep`, `Glob`, `Bash` | 15 | Applies the [guardrails](#guardrails) if you turned them on. Starts the index of an unindexed repo. |
 | `PreToolUse` | LaPis tools | 15 | Notes the file a `memory-code` call asks about, so that the guardrails let Claude read it. |
 | `PostToolUse` | `Write`, `Edit`, `MultiEdit`, LaPis tools | 15 | Records edited files, saved memories, files seen through `memory-code`, and which search results Claude opened. |
@@ -127,7 +129,7 @@ LaPis knows its own entries by `claude-code`, `hook` and the event name in `args
 
 ## Session summary
 
-Each session has one `session_summary` memory. LaPis rewrites it at the end of every turn, after a compaction and at the end of the session, so a session that is killed still leaves the summary of its last finished turn. One exception: after the check gate has sent Claude back, LaPis updates it only at the next prompt or at the end of the session. It holds:
+Each session has one `session_summary` memory. LaPis rewrites it at the end of every turn, after a compaction and at the end of the session, so a session that is killed still leaves the summary of its last finished turn. It holds:
 
 - the goal (your first prompt) and Claude's last reply;
 - the latest prompts, edited files and saved memories, newest first;
@@ -151,7 +153,9 @@ Each session start and each compaction also runs two jobs in the background, at 
 Good to know:
 
 - **Only git repos.** Your home folder, the filesystem root and the system's temp folder never count as a repo.
-- **Two repos with the same folder name.** Only the first is indexed, and both share their memories. Index the second one yourself under another name, which also gives it its own memories: `lapis index-repo --path . --name <other name>`. The session start tells Claude to use the name that is taken; that would replace the index of the first repo.
+- **Two repos with the same folder name.** Only the first is indexed by itself. In the second, Claude learns a free name for its index, such as `work-api`, and that it has to ask you first: with an index of its own, the new memories of that folder are filed under its name, and the older ones stay under the shared one.
+- **A git work tree with the same folder name** as its indexed main checkout gets no index of its own: it would lose the memories that the two share.
+- **A repo that you moved** keeps its name and index if its folder is still called the same.
 - **A doc index you made by hand** for the repo is left alone.
 - **When the first index fails**, LaPis waits 10 minutes before it tries again. Until then, a session start tells Claude the command to run by hand.
 - **Logs** are in `~/.pi/memory/auto-index/`: `<repo>.log`, `<repo>-refresh.log` and `<repo>-docs.log`.
@@ -191,7 +195,7 @@ lapis claude-code stop
 
 One daemon serves all your projects. Restart it after you update LaPis, and to change its port. `uninstall` stops it, also when you run it in only one of those projects.
 
-- **How hooks find it.** `~/.pi/memory/claude-daemon.json` holds its process id, host, port and start time. Hooks use it only when that same process answers on that port. `LAPIS_DAEMON_URL` names a server directly.
+- **How hooks find it.** `~/.pi/memory/claude-daemon.json` holds its process id, host, port and start time. Hooks use it only when that same process answers on that port. `LAPIS_DAEMON_URL` names a server directly; on another machine it needs `https`.
 - **When it does not answer**, hooks do the work themselves. One exception: a request that may write and gets no answer within 5 seconds is not repeated, because the daemon may still finish it.
 - **Start it from the hooks.** With `LAPIS_HOOK_AUTODAEMON=1`, a hook that finds no daemon starts one on port 9100 and waits at most 2.5 seconds for it.
 - **API key.** If you set one ([HTTP Server Configuration](CONFIGURATION.md#http-server-configuration)), the daemon requires it and the hooks send it.
@@ -208,7 +212,7 @@ It holds what the hooks must remember between two calls: the LaPis session id, t
 
 A session start deletes files that were not written for 24 hours; `lapis claude-code gc` does it right away. A session that sat idle for longer loses its state and gets no more summaries until you resume it. If you keep sessions open for days, raise [`LAPIS_SESSION_TTL_HOURS`](CONFIGURATION.md#claude-code-bridge-configuration).
 
-These files and `claude-daemon.json` stay under your home folder even when `LAPIS_HOME` is set. That variable moves only the database, the config file and the logs.
+`LAPIS_HOME` moves these files and `claude-daemon.json` too, like everything else that LaPis keeps.
 
 ## Differences from Pi
 
@@ -216,7 +220,7 @@ These files and `claude-daemon.json` stay under your home folder even when `LAPI
 | --- | --- | --- |
 | A turn, for checkpoints and cleanup | One reply of the model | One prompt, so both come much later |
 | A repo without an index | Indexed only with guardrails on, while the blocked call waits | Indexed in the background |
-| An outdated code index | Reported to the model | Updated at session start |
+| An outdated code index | Reported to the model | Updated at session start, and reported with `memory-code` results |
 | Injected text | Up to `context.max_injected_chars` (12,000) | Never more than 9,500 characters |
 | Long command output | Compressed | Not compressed |
 
@@ -228,7 +232,7 @@ These files and `claude-daemon.json` stay under your home folder even when `LAPI
 | Nothing is injected | Normal when nothing is new for this session. If it never happens, run `doctor` and [try the hook by hand](#check-the-install). |
 | Hooks seem to do nothing | They never stop Claude, so a problem shows only on stderr: `claude-code <event> handler error: …`. Try the hook by hand to see it. |
 | Claude gets memories of another project | Both folders have the same name. [Index one under another name](#auto-indexing). |
-| The code index never appears | The folder is not a git repo, another indexed repo has the same folder name, or the job failed: read the logs in `~/.pi/memory/auto-index/`. |
+| The code index never appears | The folder is not a git repo, or the job failed: read the logs in `~/.pi/memory/auto-index/`. |
 | No new summaries in a session that was idle for days | Its [state file](#session-state-files) was deleted. Resume the session. |
 | Hooks do not use the daemon | Run `lapis claude-code start --detached`. It fails when another program holds the port: pick one with `--port`. |
 

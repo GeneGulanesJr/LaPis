@@ -9,6 +9,8 @@
  */
 
 const fs = require('node:fs'),
+  path = require('node:path'),
+  { HOME } = require('../../config'),
   { readText, topBlockRange } = require('./config-editor'),
   { parseFlags, resolveHermesHome, hermesPaths, hookCommand, hookCommandYaml, HOOK_EVENTS } = require('./install');
 
@@ -46,11 +48,21 @@ function checkMcpConfig(paths, mcpName) {
     };
   }
   {
-    const envOk = /LAPIS_HOME\s*:/.test(block);
+    // Only this server's lines: another one can have a LAPIS_HOME of its own.
+    const [entry] = block.slice(block.search(subRe)).split(/\n(?= {0,2}\S)/),
+      [, quote, value] = /LAPIS_HOME\s*:\s*(["']?)(.*?)\1(?:\s+#.*)?\s*$/m.exec(entry) || [],
+      home = quote === '"' ? value.replace(/\\(.)/g, '$1') : value;
+    if (home !== undefined && path.resolve(home) !== path.resolve(HOME)) {
+      return {
+        ok: false,
+        name: `MCP server "${mcpName}"`,
+        detail: `LAPIS_HOME is ${home}, but lapis uses ${HOME}: Hermes' tools keep a database of their own — run \`lapis hermes install\` again`,
+      };
+    }
     return {
       ok: true,
       name: `MCP server "${mcpName}"`,
-      detail: `configured${envOk ? ' with LAPIS_HOME pinned' : ' (no LAPIS_HOME env — DB may split across homes)'}`,
+      detail: `configured${home ? ' with LAPIS_HOME pinned' : ' (no LAPIS_HOME env — DB may split across homes)'}`,
     };
   }
 }

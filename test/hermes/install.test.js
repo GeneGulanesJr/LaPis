@@ -3,6 +3,7 @@ const fs = require('node:fs'),
   os = require('node:os'),
   install = require('../../src/hermes/install'),
   { runInstall, hookCommand, hookCommandYaml } = install,
+  { yamlScalar } = require('../../src/hermes/config-editor'),
   { runUninstall } = require('../../src/hermes/uninstall'),
   doctor = require('../../src/hermes/doctor');
 
@@ -44,7 +45,8 @@ describe('hermes install: default install', () => {
     expect(text).toContain('memory-store.js');
     expect(text).toContain('- mcp');
     expect(text).toContain('enabled: true');
-    expect(text).toContain('LAPIS_HOME:');
+    // The user's home, not the Hermes home: one database for all hosts.
+    expect(text).toContain(`LAPIS_HOME: ${yamlScalar(process.env.LAPIS_HOME)}`);
   });
 
   test('wires all three hook events with the LaPis hook command', () => {
@@ -89,6 +91,80 @@ describe('hermes install: default install', () => {
   test('reports what was written', () => {
     expect(io.lines.some((l) => l.includes('Installed LaPis for Hermes Agent'))).toBe(true);
     expect(io.lines.some((l) => l.includes('lapis hermes doctor'))).toBe(true);
+  });
+});
+
+describe('hermes install: one database', () => {
+  const { spawnSync } = require('node:child_process'),
+    STORE = path.resolve(__dirname, '..', '..', 'memory-store.js'),
+    lapisHome = process.env.LAPIS_HOME,
+    mcpCheck = (io) => doctor.runDoctor([], io).checks.find((c) => c.name.includes('MCP server'));
+
+  test("a memory saved through Hermes' MCP tools is found by `lapis search`", async () => {
+    const io = makeIo();
+    await runInstall([], io);
+    // Start the server with exactly the environment that the config gives it, whatever Hermes was started with.
+    const pinned = JSON.parse(/LAPIS_HOME: (.+)/.exec(readConfig(io.home))[1].replace(/^([^"].*)$/, '"$1"')),
+      elsewhere = path.join(io.root, 'another-home'),
+      request = (id, method, params) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`,
+      server = spawnSync(process.execPath, [STORE, 'mcp'], {
+        encoding: 'utf8',
+        cwd: io.root,
+        env: { ...process.env, HOME: elsewhere, LAPIS_HOME: pinned },
+        input:
+          request(1, 'initialize', {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '1' },
+          }) +
+          request(2, 'tools/call', {
+            name: 'memory-save',
+            arguments: { title: 'Zephyrquux deploy window', content: 'Fridays', type: 'decision' },
+          }),
+      });
+    expect(server.stdout).toContain('"id":2');
+    const found = spawnSync(process.execPath, [STORE, 'search', '--query', 'Zephyrquux', '--all-projects', 'true'], {
+      encoding: 'utf8',
+      env: { ...process.env, LAPIS_HOME: lapisHome },
+    });
+    expect(found.stdout).toContain('Zephyrquux deploy window');
+    expect(fs.existsSync(elsewhere)).toBe(false);
+  });
+
+  test('names the database that older installs used, and leaves it alone', async () => {
+    const io = makeIo(),
+      oldDb = path.join(io.home, '.pi', 'memory', 'memory.db');
+    await runInstall([], io);
+    expect(io.lines.join('\n')).not.toContain(oldDb);
+    fs.mkdirSync(path.dirname(oldDb), { recursive: true });
+    fs.writeFileSync(oldDb, 'old memories');
+    await runInstall([], io);
+    expect(io.lines.join('\n')).toContain(oldDb);
+    expect(fs.readFileSync(oldDb, 'utf8')).toBe('old memories');
+  });
+
+  test("doctor fails when this server's LAPIS_HOME is not the home that lapis uses", async () => {
+    const io = makeIo(),
+      config = path.join(io.home, 'config.yaml'),
+      setHome = (value) =>
+        fs.writeFileSync(config, readConfig(io.home).replace(/LAPIS_HOME: .+/, `LAPIS_HOME: ${value}`));
+    await runInstall([], io);
+    expect(mcpCheck(io).ok).toBe(true);
+    for (const value of [`'${lapisHome}'`, JSON.stringify(`${lapisHome}/`), `${lapisHome} # shared`]) {
+      setHome(value);
+      expect(mcpCheck(io).ok).toBe(true);
+    }
+    setHome(io.home);
+    expect(mcpCheck(io)).toMatchObject({ ok: false, detail: expect.stringContaining(io.home) });
+    // Another server with the right home does not hide it.
+    fs.writeFileSync(
+      config,
+      readConfig(io.home).replace(
+        'mcp_servers:\n',
+        `mcp_servers:\n  other:\n    env:\n      LAPIS_HOME: ${lapisHome}\n`,
+      ),
+    );
+    expect(mcpCheck(io).ok).toBe(false);
   });
 });
 

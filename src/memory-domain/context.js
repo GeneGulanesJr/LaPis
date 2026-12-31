@@ -107,12 +107,18 @@ function topicQueryNeedles(query) {
   }
 
   const phrase = normalized.length <= 120 ? [normalized] : [];
-  const terms = (normalized.match(/[a-z0-9_.\/-]+/g) || [])
+  const terms = (normalized.match(/[\p{L}\p{N}\p{M}_.\/-]+/gu) || [])
     // Sentence punctuation is not part of the word: "list." must match "list".
     .map(trimTermPunctuation)
     .filter((term) => term.length >= 3 && !TOPIC_QUERY_STOP_WORDS.has(term));
 
-  const needles = [...new Set([...phrase, ...[...new Set(terms)].slice(0, TOPIC_QUERY_MAX_TERMS)])];
+  const needles = [
+    ...new Set(
+      [...phrase, ...[...new Set(terms)].slice(0, TOPIC_QUERY_MAX_TERMS)]
+        // SQLite lowers only a to z: "änderung" needs its capital form too, or it misses "Änderung".
+        .flatMap((needle) => [needle, needle.replace(/^\P{ASCII}/u, (letter) => letter.toUpperCase())]),
+    ),
+  ];
   return needles.length > 0 ? needles : [normalized.slice(0, 120)];
 }
 
@@ -143,7 +149,7 @@ function buildTopicQueryMatch(needles) {
 }
 
 // FTS candidate prefilter for the LIKE topic scan, so it no longer reads every row (#396).
-// _extractFtsTerms keeps only lowercase [a-z0-9] words without and/or/not, so no FTS operator reaches MATCH.
+// _extractFtsTerms keeps only lowercase words of letters and digits without and/or/not, so no FTS operator reaches MATCH.
 // Shortcut: mid-word substring hits (e.g. "index" in "reindex") are lost once FTS matches any row; add a trigram index if that matters.
 function topicFtsMatch(needles) {
   const terms = [...new Set(needles.flatMap((needle) => _extractFtsTerms(needle).split(' ')).filter(Boolean))];
@@ -183,10 +189,11 @@ function context(deps, args) {
     typeof args['truncate-chars'] === 'string' || typeof args['truncate-chars'] === 'number'
       ? parseInt(args['truncate-chars'], 10) || undefined
       : getContextBudget({ contextWindow: parseInt(args['context-window'], 10) || undefined }).truncate_content_chars;
-  const fetchCeiling = tokenBudget > 0 ? Math.max(limit, limit * 3) : limit;
+  const deep = args.deep === 'true' || args.deep === true;
+  const fetchCeiling =
+    (tokenBudget > 0 ? Math.max(limit, limit * 3) : limit) * (deep ? CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER : 1);
   const topicKey = args['topic-key'] || null;
   const topicQuery = args.query || null;
-  const deep = args.deep === 'true' || args.deep === true;
   const crossProject = !project || args['all-projects'] === 'true' || args['all-projects'] === true;
   if (!project && !crossProject) {
     return jsonErrNoExit('Missing --project');
@@ -216,9 +223,6 @@ function context(deps, args) {
 
   let obsQuery, obsParams, topicScan, topicFts;
   if (crossProject) {
-    const crossLimit = deep
-      ? Math.min(fetchCeiling * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER, CONTEXT.CROSS_PROJECT_DEEP_MAX)
-      : fetchCeiling;
     obsQuery = `
       SELECT o.id, o.title, o.content, o.type, o.scope, o.topic_key, o.project, o.created_at,
 ${TRUST_RECALL_COLUMNS}
@@ -229,11 +233,8 @@ ${TRUST_RECALL_COLUMNS}
       ORDER BY recall_count DESC, trust_score DESC, type_priority DESC, o.created_at DESC
       LIMIT ?
     `;
-    obsParams = [crossLimit];
+    obsParams = [fetchCeiling];
   } else if (topicKey || topicQuery) {
-    const topicLimit = deep
-      ? Math.min(fetchCeiling * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER, CONTEXT.CROSS_PROJECT_DEEP_MAX)
-      : fetchCeiling;
     if (topicQuery) {
       const needles = topicQueryNeedles(topicQuery),
         match = buildTopicQueryMatch(needles);
@@ -256,7 +257,7 @@ ${TRUST_RECALL_COLUMNS}
         JOIN topic_matches tm ON o.id = tm.id
         ORDER BY ${AUTO_CAPTURE_LAST}, tm.match_score DESC, recall_count DESC, trust_score DESC, type_priority DESC, o.created_at DESC
       `,
-        [...match.scoreParams, project, ...match.whereParams, ...prefilterParams, topicLimit],
+        [...match.scoreParams, project, ...match.whereParams, ...prefilterParams, fetchCeiling],
       ];
       topicFts = topicFtsMatch(needles);
     } else {
@@ -277,7 +278,7 @@ ${TRUST_RECALL_COLUMNS}
         ORDER BY recall_count DESC, CASE WHEN o.topic_key = ? THEN ${CONTEXT.TOPIC_MATCH_BOOST} ELSE type_priority END DESC, trust_score DESC, o.created_at DESC
         LIMIT ?
       `;
-      obsParams = [topicKey, project, topicKey, topicLimit];
+      obsParams = [topicKey, project, topicKey, fetchCeiling];
     }
   } else {
     obsQuery = `

@@ -2,8 +2,11 @@ const { jsonOk, jsonCreated, jsonError } = require('../errors');
 
 function writeFinding(repo) {
   return async (req, res, ctx) => {
-    const { agentId, ...finding } = ctx.body,
-      id = `f-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    const { agentId, ...finding } = ctx.body;
+    if (!finding.missionId || !agentId) {
+      return jsonError(res, 400, 'bad_request', 'missionId and agentId are required');
+    }
+    const id = `f-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       rows = repo.createFinding({
         id,
         missionId: finding.missionId,
@@ -29,8 +32,11 @@ function writeFinding(repo) {
 
 function transitionFinding(repo) {
   return async (req, res, ctx) => {
-    const { newStatus } = ctx.body,
-      rows = repo.transitionFinding(ctx.params.id, newStatus);
+    const { newStatus } = ctx.body;
+    if (typeof newStatus !== 'string' || newStatus.trim().length === 0) {
+      return jsonError(res, 400, 'invalid_status', 'newStatus is required and must be a non-empty string');
+    }
+    const rows = repo.transitionFinding(ctx.params.id, newStatus);
     if (!rows || rows.length === 0) {
       return jsonError(res, 404, 'not_found', 'Finding not found');
     }

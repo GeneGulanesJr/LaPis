@@ -5,7 +5,7 @@ description: LaPis reference for saved memories, the code index and the doc inde
 
 # Pi Memory Layer
 
-LaPis keeps memories, a code index and a doc index in one local SQLite database, `~/.pi/memory/memory.db`. All projects on this machine share it, and so do Claude Code and other MCP clients (Hermes only after an edit to its config). It needs no cloud service and no API key.
+LaPis keeps memories, a code index and a doc index in one local SQLite database, `~/.pi/memory/memory.db`. All projects on this machine share it, and so do Claude Code, Hermes and other MCP clients. It needs no cloud service and no API key.
 
 In Pi, use the tools in your tool list first: `memory-search`, `memory-save`, `memory-code`, `memory-doc` and the others. The commands below cover what the tools don't.
 
@@ -34,7 +34,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `save --title T --content C --type TYPE --project NAME [--scope personal] [--topic-key KEY] [--expires-in 7d] [--force]` — save a memory. Types: decision, architecture, bugfix, pattern, preference, config, discovery, learning. `personal` memories show up in every project.
   - Answer `potential_duplicate`: nothing was saved, because a memory of that type and project has a similar title. `update` the match, or save again with `--force`. LaPis never merges on save.
 - `update --id ID [--title T] [--content C] [--type TYPE] [--topic-key KEY] [--clear-expiry]` — correct a memory in place, instead of saving a correction.
-- `delete --id ID [--hard]` — hide a wrong or outdated memory. It is purged after 30 days; no command restores it. `--hard` deletes it now; for a password or key, run `compact` twice afterwards, because the first run leaves its words in the database file.
+- `delete --id ID [--hard]` — hide a wrong or outdated memory. It is purged after 30 days; no command restores it. `--hard` deletes it now; for a password or key, run `compact` afterwards, because until then the text stays in the database file.
 - `mark-dup --source KEEP --target DROP` — keep one of two duplicates and hide the other.
 - `search --query TEXT [--project NAME] [--type TYPE] [--limit N]` — find memories by whole words (`retry` does not find `retries`), 10 by default.
   - Full matches come first. A hit with `partial: true` has most of the words and only a snippet: open it with `get`. `degraded: "or"` means that no memory has every word.
@@ -42,7 +42,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `context --project NAME [--query TEXT]` — the project's most recalled memories, or those about the query, plus personal ones. Leaves out session logs.
 - `brief --project NAME [--style full]` — the last session's summary and a list of the project's memories.
 - `timeline --id ID` — what was saved just before and after a memory, in any project.
-- `save-classified --title T --content C --project NAME` — `save` after a check by a DecisionMCP service. If that service is not running, short texts are refused: use `save`.
+- `save-classified --title T --content C --project NAME` — `save` after a check by a DecisionMCP service. If that service is not running, it saves unchecked, with a `decision_warning`.
 - `create-workspace --name NAME`, `list-workspaces`, `archive-workspace --name NAME` — labels for projects. Saving, searching and context ignore them.
 
 ### Code Indexing
@@ -53,13 +53,13 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `get-code-source --repo NAME --symbol A,B [--file PATH]` — Source of several symbols in one call. `stale: true` means the code changed since: read the file.
 - `ranked-code-context --query TEXT --repo NAME [--token-budget N]` — Search with the source of each hit, not checked against the files.
 - `reindex-repo --repo NAME [--mode full]` — Bring the index up to date after edits, a pull or a branch switch. The tool can't do `--mode full`: use `index-repo`.
-- `index-repo --path ABS_PATH --name NAME` — Index a git repo from scratch. Use the folder's name: memories are filed under it. A name that another repo uses replaces that repo's index, or fails with `UNIQUE constraint failed` if this folder already has one. With 500 or more code files it returns a job ID: wait until `index-status --job N` says `completed`.
+- `index-repo --path ABS_PATH [--name NAME]` — Index a git repo from scratch, by default under the folder's name: memories are filed under it. If another folder uses that name, the command refuses and suggests a free one: ask the user before you take it, because the new memories of the folder are then filed under it. With 500 or more code files it returns a job ID: wait until `index-status --job N` says `completed`.
 - `health-code-repo --repo NAME` — `stale: true` means another commit is checked out than was indexed. Uncommitted edits don't count.
 - `list-code-repos` / `remove-code-repo --repo NAME` — List or delete indexes.
 
 If you know the exact name, plain `grep` is fine. After a hit, read those lines instead of searching again.
 
-Indexed: JS/TS, Python, Go, Rust, HTML, SQL, CSS/SCSS, shell, JSON, YAML. Never listed as symbols, so use `grep`: TypeScript `abstract class`, functions assigned to a property (`exports.x = …`), Go `type`, Rust `const` and `static`. To leave files out, use `.gitignore`, or `.memorycodeignore` in the repo root.
+Indexed: JS/TS, Python, Go, Rust, HTML, SQL, CSS/SCSS, shell, JSON, YAML. Never listed as symbols, so use `grep`: functions assigned to a property other than one of `exports`, the names in `const { a, b } = …`, Rust enum variants. To leave files out, use `.gitignore`, or `.memorycodeignore` in the repo root.
 
 ### Code Analysis
 
@@ -84,13 +84,13 @@ Whole repo (`dead-code`, `untested` and `coupling` have no row limit):
 - `coupling [--file F]` — how many files import a file, and how many it imports
 - `importance [--top N] [--scope DIR]` — most depended-on symbols
 - `extractable` — complex functions called from several files
-- `churn [--file F] [--days 90] [--refresh true]` — commits per file from git, stored until `--refresh true`
-- `hotspots [--top N]` — complexity × churn; run `lapis churn --repo NAME` first, since it ranks only files with stored churn
+- `churn [--file F] [--days 90] [--refresh]` — commits per file from git, stored until `--refresh`
+- `hotspots [--top N]` — complexity × churn; run `lapis churn --repo NAME` first; without it the list is empty
 - `pr-risk [--base main] [--branch HEAD]` — risk score of a branch's committed changes
 - `layer-violations` — imports that break `.pimemory-layers.jsonc` in the repo root: `{"layers":[{"name":"db","paths":["src/db/"],"may_not_import":["ui"]},{"name":"ui","paths":["src/ui/"]}]}`
 - `winnow [--kind K] [--name-regex R] [--file-glob '*/src/*'] [--min-complexity N] [--min-callers N] [--sort-by pagerank|complexity|churn|callers]` — symbols that pass every filter
 - `ast-patterns [--category security]` — code smells: empty `catch`, `eval`, strings that look like secrets, TODOs, deep nesting
-- `signal-chains` — HTTP route → handler calls; misses routes written as plain `app.get(…)` statements
+- `signal-chains` — HTTP route → handler calls (Express, Fastify, Hono, Koa)
 
 **"No callers" is a hint, not proof.** Calls through variables or callbacks, JSX, and methods named `get`, `set` or `delete` leave no trace. Imports are read from JS/TS, HTML and CSS only: in other languages `dead-code` calls every file unreachable, and `cycles` and `coupling` are empty. Search for the name before you delete code.
 
@@ -138,9 +138,9 @@ These read the code index: reindex after editing, or they miss the change.
 
 ### Maintenance
 
-- `dream` — clean up stale memories in all projects; prints each one with its reason. Pi and Claude Code run it by themselves; in Pi also `/memory-dream`. It hides memories marked as replaced, checkpoints and auto-detected memories older than 7 days that were never recalled, titles starting with `CORRECTION:` after 7 days (use `update` instead), decisions whose title sounds like a status message (`Architecture choice: Done!`) and all but the newest 10 session summaries per project. It merges three or more memories with the same `topic_key` into the first one. Age alone removes nothing. A hidden memory can be read with `get --id N` for 30 days.
+- `dream` — clean up stale memories in all projects; prints each one with its reason. Pi and Claude Code run it by themselves; in Pi also `/memory-dream`. It hides memories marked as replaced, checkpoints and auto-detected memories older than 7 days that were never recalled, titles starting with `CORRECTION:` after 7 days (use `update` instead), auto-detected decisions whose title sounds like a status message (`Architecture choice: Done!`) and all but the newest 10 session summaries per project. It merges three or more memories of one project with the same `topic_key` and scope into the first one. Age alone removes nothing. A hidden memory can be read with `get --id N` for 30 days.
 - `compact` — delete expired and old rows and shrink the database file; hosts do most of this at session end
-- `cleanup-sessions` — report session records per project; `--yes` deletes all but the newest 10 of each
+- `cleanup-sessions` — report session records per project; `--yes` deletes all but the newest 10 ended ones of each
 - `prune-orphan-rows` — report rows whose parent row is gone; `--yes` repairs them
 - `dashboard` — memory counts, trust, recalls, last Dream Cycle, code indexes; in Pi also `/dashboard`
 - `stats`, `list-projects` — totals; projects with their memory counts
@@ -154,7 +154,7 @@ These read the code index: reindex after editing, or they miss the change.
 
 Memories are filed under a project, named after the working directory. The first match wins:
 
-1. `LAPIS_PROJECT_KEY`, in lower case (Pi drops it at the first prompt inside an indexed repo)
+1. `LAPIS_PROJECT_KEY`, in lower case
 2. The innermost indexed code repo that contains the directory. Index a repo under its project's name, or its earlier memories are no longer found
 3. The nearest folder, from the directory upwards, that is named like a project with memories
 4. The directory's own name
@@ -186,8 +186,7 @@ A failing LaPis never stops Pi. Go on with the task and tell the user what is mi
 - `Failed to save memory.`: the tool doesn't say why. Check the format of `expires_in` (`7d`, `2w`, `1m`, `12h`). If that is fine, the database was busy: try once more, then see the next point.
 - `Search failed.` or `Memory context failed to load`: the database can't be opened. `stats` from the CLI prints the reason. Mostly `better-sqlite3` is missing: the fix is `npm install` in the LaPis folder (`../..` from here) and a restart of Pi. Ask the user first.
 - `file is not a database`: the database is damaged. Never delete it: `~/.pi/memory/memory.db` holds every saved memory. Tell the user, who can move the `memory.db*` files aside to start with an empty one.
-- `Repo "undefined" indexed: 0 files`: the repo has 500 or more code files and was indexed by a background job, which has ended. Check it with `health-code-repo --repo NAME`. If the job was cut off after about 2 minutes, ask the user to run `lapis index-repo` in a terminal.
-- `Stale code index`: often a false alarm, because Pi says it about every repo with more than 50 source files. Check exact facts in the source. Reindexing is quick when nothing changed.
+- `Stale code index`: another commit is checked out than the one indexed; uncommitted edits don't count. Run `memory-code` mode `reindex-repo`, which is quick when little changed.
 
 ## What Runs by Itself
 
@@ -201,7 +200,7 @@ In Pi, don't do these by hand:
 
 ### What Can Stop or Mislead You
 
-- **Check gate** (`LaPis check gate: not done yet`, at most 3 times per session): you edited files after the last `tsc`, ESLint, Vitest, Jest or pytest run, or left new failures. Run the check again, not through a pipe, and pytest without `-q`: LaPis can't read those. `memory-code` mode `proof-state` shows what it has on record. If a failure isn't yours, tell the user.
+- **Check gate** (`LaPis check gate: not done yet`, at most 3 times per session): you edited files after the last `tsc`, ESLint, Vitest, Jest or pytest run, or left new failures. Run the check again, in the foreground and not through a pipe. `memory-code` mode `proof-state` shows what it has on record. If a failure isn't yours, tell the user.
 - **Guardrails**, only if the user turned them on. A whole-file `read` is refused: call `memory-code` with `mode: outline` and that `file` first, or read a part with `offset` and `limit`. A broad `grep` or `find` is refused: use `memory-code` with `mode: search`, or grep for one quoted name.
 - **Compressed output** starts with `[Output compressed: …]` and names the file with the full text. Read that file if you miss something.
 - **Memories of another project**: `memory-search` looks in all projects when this one has no match, and doesn't say so. `memory-get` shows which project a memory belongs to.

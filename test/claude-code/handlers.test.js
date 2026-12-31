@@ -623,6 +623,38 @@ describe('claude-code handlers: Stop', () => {
     expect(calls).toHaveLength(0);
   });
 
+  test('when a stop hook sent Claude back, the new reply replaces the rejected one in the summary, and nothing else runs', async () => {
+    const { dispatch, calls } = makeFakeDispatch(),
+      stateStore = makeStateStore(),
+      stop = (reply, active) =>
+        handleStop({
+          payload: { session_id: 'claude-9b', stop_hook_active: active, last_assistant_message: reply, cwd: '/p' },
+          dispatch,
+          stateStore,
+        }),
+      replies = () =>
+        calls.filter((c) => c.cmd === 'session-summary').map((c) => /## Last Reply\n(.*)/.exec(c.args.content)[1]);
+    stateStore.saveState('claude-9b', {
+      ...realStateStore.defaultState(),
+      sessionId: 1,
+      turnCount: 23,
+      editedFiles: ['/p/a.js'],
+    });
+    await stop('Done.', false);
+    await waitFor(() => replies().length === 1, 1000);
+    calls.length = 0;
+    // The next turn would be the 25th: a checkpoint, and there are recalls to report.
+    await stateStore.mutateState('claude-9b', (s) => {
+      s.pendingRecallFeedback = [[5, { sessionId: 1, query: 'q' }]];
+    });
+
+    expect(await stop('Fixed the type error as well.', true)).toBeNull();
+    await waitFor(() => replies().length === 1, 1000);
+    expect(replies()).toEqual(['Fixed the type error as well.']);
+    expect(calls.map((c) => c.cmd)).toEqual(['session-summary']);
+    expect(stateStore._peek('claude-9b').turnCount).toBe(24);
+  });
+
   test('increments turn and persists; checkpoint fires on the shared interval (25)', async () => {
     const stateStore = makeStateStore(),
       { dispatch, calls } = (() => {

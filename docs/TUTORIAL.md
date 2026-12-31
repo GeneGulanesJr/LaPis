@@ -10,7 +10,7 @@ You need Node.js 20 or newer. Install LaPis for the agent you use:
 | --- | --- | --- |
 | [Pi](PI.md) | `pi install git:github.com/GeneGulanesJr/LaPis` | Restart Pi. |
 | [Claude Code](CLAUDE_CODE.md) | In your project folder: `npx -y @genegulanesjr/lapis claude-code install` | Start `claude` there and approve the LaPis server. |
-| [Hermes Agent](HERMES.md) | `npx -y @genegulanesjr/lapis hermes install` | Change [one line](HERMES.md#quick-start) in its config and restart Hermes. |
+| [Hermes Agent](HERMES.md) | `npx -y @genegulanesjr/lapis hermes install` | Restart Hermes. |
 | [Another MCP client](MCP.md) | Add the command `npx -y @genegulanesjr/lapis mcp` to its [MCP settings](MCP.md#quick-start). | Say in its rules file when to use the memory tools. |
 
 Now let the agent remember something:

@@ -97,11 +97,42 @@ describe('indexRepo auto-switch', () => {
     expect(result.filesTotal).toBeGreaterThanOrEqual(500);
   });
 
-  it('--async flag forces async regardless of file count', async () => {
-    const dbModule = require('../db');
+  // `--async` arrives as true, `--async true` as 'true'.
+  it.each([[true], ['true']])('--async %j forces async regardless of file count', async (flag) => {
+    const dbModule = require('../db'),
+      small = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-small-async-'));
+    fs.writeFileSync(path.join(small, 'a.js'), 'export const x = 1;\n');
     dbModule.createDb({ memoryPath: ':memory:' });
     const codeCmd = require('../commands/code-impl'),
-      result = await codeCmd.indexRepo({ path: '.', name: 'small', async: 'true' });
+      result = await codeCmd.indexRepo({ path: small, name: `small-${flag}`, async: flag });
     expect(result.jobId).toBeGreaterThan(0);
+  });
+
+  it.each([[true], ['true']])('list-index-jobs --running %j leaves out finished jobs', (flag) => {
+    const dbModule = require('../db'),
+      jobStore = require('../src/code-index/job-store'),
+      codeCmd = require('../commands/code-impl'),
+      finished = jobStore.createJob(dbModule, { repoName: 'finished' });
+    jobStore.completeJob(dbModule, finished);
+    expect(codeCmd.listIndexJobs({}).map((job) => job.id)).toContain(finished);
+    expect(codeCmd.listIndexJobs({ running: flag }).map((job) => job.id)).not.toContain(finished);
+  });
+});
+
+describe('the repo guard', () => {
+  it('refuses a folder before anything reads it', async () => {
+    const scanner = require('../src/code-index/scanner'),
+      codeCmd = require('../commands/code-impl'),
+      scan = vi.spyOn(scanner, 'scanRepository').mockReturnValue({ files: [] });
+    try {
+      for (const args of [{ path: '/' }, { path: '/', async: 'true' }, { path: os.homedir(), name: 'home' }]) {
+        for (const command of [codeCmd.indexRepo, codeCmd.indexRepoAsync]) {
+          expect((await command(args)).error).toMatch(/^repo guard: /);
+        }
+      }
+      expect(scan).not.toHaveBeenCalled();
+    } finally {
+      scan.mockRestore();
+    }
   });
 });

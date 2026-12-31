@@ -122,6 +122,23 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Cleanup deletes and hides only what it should.**
+  - `cleanup-sessions --dry-run --yes` deleted session records. `--dry-run` now wins.
+    `--yes` leaves open sessions alone, and `--keep-last abc` is refused.
+  - The Dream Cycle merged personal memories into project memories on the same topic,
+    so they vanished from other projects. It merges only memories of the same scope.
+  - The Dream Cycle hid decisions you had saved because of their title, such as
+    `Architecture choice: Approved vendors only`. Only auto-detected ones are hidden.
+  - Claude Code recorded 0 saved memories for every session, so the Dream Cycle
+    took them all for empty ones. Sessions that already ended keep their 0.
+  - `scripts/judgment-usability.js --apply` showed the model only the last of ten
+    memories and then hid memories on its answers for all ten.
+- **One `lapis compact` removes deleted text from the database file.** Words of deleted
+  memories survived the first run, words of removed repos every run. If another
+  program keeps the old text alive, `truncated` is `false` in the output.
+- The paired benchmark deletes its copy of Pi's login when the terminal is closed.
+- `--yes`, `--include-dream` and `--bypass-age-gates` also work as `--yes true`, and as
+  the string `"true"` over HTTP.
 - **The check gate no longer holds an agent back over errors that are already fixed.**
   - A check that passed, failed and passed again kept its failure: the last result
     was dropped as a duplicate of the first. The newest result now always counts.
@@ -135,12 +152,52 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 - **Prompts in a Claude Code summary are the ones a person typed.** Compaction
   summaries and "Tool loaded." counted as prompts, and a message typed while the
   agent was working was listed under its wrapper text.
+- **A clean `npm test` satisfies the check gate, however long its output.** Claude Code
+  cuts output after 30,000 characters, and the totals at its end never reached LaPis. It
+  reads them from the file that Claude Code saves now.
+- **Runs that failed no longer count as clean:** a Vitest run with an unhandled error, a
+  full Vitest, Jest or pytest-cov run with too little coverage, a pytest run in which no
+  test ran, and a check that has only started in the background.
+- `pytest -q` is recorded.
+- The check gate no longer asks about test files that you deleted, or about a checker that
+  `package.json` dropped.
+- The summary of a killed Claude Code session keeps the final reply after the check gate
+  sent Claude back. It kept the rejected one.
+- **Installing LaPis for Claude Code in another way no longer runs every hook twice.** The
+  new install replaces the earlier one in the project. A settings file in git and the
+  install for all projects stay; then `install` and `doctor` say that hooks run twice.
+- **`memory-code` over MCP uses the repo you work in when `repo` is left out,** as its
+  description says. Most modes failed with `Missing --repo`. A `search` without `repo` no
+  longer covers your other repos.
+- `memory-code` over MCP warns when the repo has commits that the index hasn't seen.
+- The read and search guards in Hermes name the tool as Hermes does. The `CLAUDE.md` text
+  no longer calls the code search semantic: run `lapis claude-code install` again.
 - **Pi starts every session from a clean state.** Memories saved, recall feedback,
   checkpoint and dream counters of the previous session leaked into the next one.
 - **Recovering a crashed session no longer hides the latest handoff.** The recovered
   summary got today's date, and a session that had its own got a second one.
 - **Raw outputs in `~/.pi/memory/spill/` are deleted after 7 days.** They piled up
   forever.
+- **A mistake in `config.jsonc` no longer switches to the default database.** Commands
+  stop with exit code 1 and name line and column; hooks skip LaPis until it is
+  repaired. Trailing commas are allowed.
+- **Hermes' tools use the same database as your other agents.** Run
+  `lapis hermes install` again. Memories saved before stay in the old file, and the
+  installer says where that is.
+- **Two repos with the same folder name no longer take each other's index.** A name
+  belongs to a repo as long as its folder exists: `index-repo` and `index-docs` refuse
+  a taken one and suggest a free one. A moved repo keeps its name, also if its new
+  folder was indexed already (`UNIQUE constraint failed`).
+- **Only your account can read LaPis' files.** The folder, database, session files, logs
+  and spilled output had default permissions; existing ones are changed too.
+- **Secrets stay out of the code index.** `credentials.json`, service accounts and
+  similar JSON and YAML files were stored with their text. Run
+  `reindex-repo --mode full` to remove old copies, then `compact`.
+- **`LAPIS_DAEMON_URL` needs `https` for another machine,** because the hooks send
+  prompts, memories and the API key there.
+- `LAPIS_HOME` also moves Claude Code's session files and the daemon's lockfile.
+- `index-repo` refuses a home folder or `/` before it reads it. `--async` and
+  `--running` work without the word `true`.
 - `pi --print` no longer waits 2 seconds after its work is done.
 - **Doc search accepts plain questions.** A `?`, quote, dot or hyphen was an FTS
   syntax error, so preflight never found a doc for a normal prompt.
@@ -148,14 +205,67 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   characters), and MCP no longer advertises `top: 20` for it, which means characters.
 - **Search snippets show the text around the match,** not the title. The HTTP API
   returned that snippet as `content`; it now returns the content.
+- **Prompts that ask for a code change get the existing code,** also when they name a
+  file, path, module or hook. "Add a function that loads the config file" counted as
+  a question. Plain questions such as "How do I add a route?" no longer get it.
+- **The duplicate check compares with every memory** of the same type and project, not
+  only the 20 newest, and names the most similar first.
+- **Search finds words with accents and in other alphabets,** in memories and docs.
+  `résumé parsing für Größe` was searched as `sum parsing`.
+- **`memory-load-context` with `deep` no longer returns fewer memories** than without.
+- **Trust sync recovers when the commit of its last sync is gone,** for example after a
+  rewritten history. It failed forever; now it starts over and says what it did not check.
+- **`save-classified` saves with a warning when no classifier can be reached.** It
+  refused every short text. A classifier that gets the text and finds an injection,
+  fails or stalls still leads to a refusal.
+- `lapis run` exits with 124 after its timeout, and with 128 plus the signal number when
+  its command was killed. It exited with 0.
+- `tutorial-path` returns the next pages of a tutorial; it always returned one section.
+  `doc-orphans --include-same-doc` works without the word `true`.
+- **HTTP API:** missing or taken fields are a 400 and unknown parents a 404, without SQL
+  in the message. A failed rescope no longer raises the count, and nothing is stored
+  without an id.
 - **Incremental reindexing no longer stalls.** One query compared every caller with
   every changed name: 79s for 360 files, now 0.1s. It also blocked every other
   write to the database for that long.
 - **The prompt hook is about 40% faster on large repos** (2.7s to 1.6s with 360,000
   symbols): preflight scanned all symbols for each code match.
+- **The code index finds more code:** Go types, Rust constants, TypeScript abstract
+  classes and functions assigned to `exports`. An index keeps its old symbols until you
+  run `reindex-repo --mode full` once.
+- **Complexity is right below umlauts, Chinese characters or emoji.** Positions were
+  counted in the wrong unit. Needs the same full reindex.
+- **`blast-radius` and `coding-context` list files that often change together.** That data
+  was never stored. Needs the same full reindex. It can raise the risk level.
+- **`pr-risk` takes every branch name** and reports an unknown one as an error. Names with
+  `#` or `@` were rated "low, no changes", and a diff that only adds lines had size 0.
+- **`importance` and `winnow` follow a reindex** without a restart of Pi or the MCP server.
+- **`hotspots` and `winnow` no longer rank a single file** after `coding-context` ran. They
+  ask for a repo-wide `churn` first.
+- **`signal-chains` finds normal Express routes,** and no longer takes `params.get('…')`
+  for one. `ast-patterns` finds nested loops again.
+- **`blast` lists the docs of the repo,** not those of another project.
+- `--include-tests`, `--refresh` and `--include-private` work without the word `true`.
 - **`memory-get` shortens old values in the edit history,** which could be 20 times
   the memory itself.
 - Pi showed `?` for every callee, and `index-docs` / `reindex-docs` as raw JSON.
+- **Pi keeps `LAPIS_PROJECT_KEY` for the whole session.** Inside an indexed repo it went
+  over to the repo's name at the first prompt, so people who share a repo mixed their
+  memories.
+- **Pi indexes large repos.** From 500 files on it gave up after two silent minutes and
+  answered `Repo "undefined" indexed: 0 files`. It shows the progress now, waits, and
+  gives the real counts or the reason of a failure.
+- **Pi calls an index stale only when another commit is checked out** than the one
+  indexed. It said so about every repo with more than 50 source files. `/dashboard`
+  compares the same commit.
+- Pi can save text that starts with `--`, such as Markdown front matter.
+- Pi counts and lists a memory only after it was saved, so refused duplicates no longer
+  show up.
+- **Two repos with the same folder name are kept apart in Pi too.** It took the second one
+  for indexed, and told the agent to index it under the first one's name.
+- `reindex-repo` takes the repo from `--name` too, and no longer says that nothing changed
+  when files were removed.
+- Pi syncs trust after a git command also when `LAPIS_PROJECT_KEY` is set.
 - **Doc indexing leaves out files that git ignores**, as the code index does.
   `index-docs` used to copy ignored exports and notes into the memory database.
   Naming an ignored folder still indexes it.

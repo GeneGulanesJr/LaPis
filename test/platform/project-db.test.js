@@ -196,6 +196,9 @@ describe('platform project-db: cross-process repos snapshot', () => {
     });
     try {
       expect(getKnownRepos()).toEqual([{ name: 'fresh', path: '/fresh', indexed_at: 'now' }]);
+      if (process.platform !== 'win32') {
+        expect(fs.statSync(snapshotFile()).mode & 0o777).toBe(0o600);
+      }
       const rewritten = JSON.parse(fs.readFileSync(snapshotFile(), 'utf8'));
       expect(rewritten.repos).toEqual([{ name: 'fresh', path: '/fresh', indexed_at: 'now' }]);
       expect(rewritten.projects).toEqual(['fresh-project']);

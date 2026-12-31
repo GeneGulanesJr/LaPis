@@ -2,8 +2,11 @@ const { jsonOk, jsonCreated, jsonError } = require('../errors');
 
 function writeBroadcast(repo) {
   return async (req, res, ctx) => {
-    const { agentId, ...broadcast } = ctx.body,
-      id = `b-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    const { agentId, ...broadcast } = ctx.body;
+    if (!broadcast.missionId || !agentId || !broadcast.authorType) {
+      return jsonError(res, 400, 'bad_request', 'missionId, agentId and authorType are required');
+    }
+    const id = `b-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       rows = repo.createBroadcast({
         id,
         missionId: broadcast.missionId,
@@ -31,8 +34,11 @@ function writeBroadcast(repo) {
 
 function transitionBroadcast(repo) {
   return async (req, res, ctx) => {
-    const { newStatus } = ctx.body,
-      rows = repo.transitionBroadcast(ctx.params.id, newStatus);
+    const { newStatus } = ctx.body;
+    if (typeof newStatus !== 'string' || newStatus.trim().length === 0) {
+      return jsonError(res, 400, 'invalid_status', 'newStatus is required and must be a non-empty string');
+    }
+    const rows = repo.transitionBroadcast(ctx.params.id, newStatus);
     if (!rows || rows.length === 0) {
       return jsonError(res, 404, 'not_found', 'Broadcast not found');
     }

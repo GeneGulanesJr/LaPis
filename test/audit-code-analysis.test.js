@@ -51,6 +51,8 @@ describe('code-analysis audit fixes', () => {
         'function f1() { return f2(); }\nfunction f2() { return f3(); }\nfunction f3() { return f4(); }\nfunction f4() { return 4; }\n' +
         'module.exports = { runB, f1 };\n',
       'lib/c.js': 'function useLater() {\n  return later();\n}\nmodule.exports = { useLater };\n',
+      'lib/hidden.js': 'function _hidden() {\n  return 1;\n}\nmodule.exports = { _hidden };\n',
+      'test/a.test.js': 'function checkA() {\n  return 1;\n}\nmodule.exports = { checkA };\n',
       'lib/d.js': 'function unrelated() {\n  return externalLib(2);\n}\nmodule.exports = { unrelated };\n',
       'package.json': JSON.stringify({ name: 'fx', bin: { fx: './tools/run.js' } }),
       'tools/run.js': 'function runTool() {\n  return 1;\n}\nrunTool();\n',
@@ -79,6 +81,20 @@ describe('code-analysis audit fixes', () => {
     expect(deadPaths.some((p) => p.endsWith('tools/run.js'))).toBe(false);
   });
 
+  it('hotspots and winnow ask for repo-wide churn when coding-context stored only one file', () => {
+    cli('coding-context', '--repo', name, '--file', 'lib/b.js');
+    cli('coding-context', '--repo', name, '--file', 'lib/b.js', '--days', '30');
+    const ask = (days) => expect.stringContaining(`churn --repo X --days ${days}`);
+    expect(cli('hotspots', '--repo', name).data).toEqual({ hotspots: [], note: ask(90) });
+    expect(cli('winnow', '--repo', name, '--min-churn', '1').data).toMatchObject({ results: [], note: ask(90) });
+    expect(cli('winnow', '--repo', name, '--sort-by', 'churn').data).toMatchObject({ results: [], note: ask(90) });
+
+    // The run that the note names is enough, for its own window.
+    cli('churn', '--repo', name, '--days', '30');
+    expect(cli('hotspots', '--repo', name, '--days', '30').data.hotspots.map((h) => h.name)).toContain('runA');
+    expect(cli('hotspots', '--repo', name).data.note).toEqual(ask(90));
+  });
+
   it('churn writes per-file rows so hotspots is not empty (#13)', () => {
     cli('churn', '--repo', name, '--refresh');
     const r = cli('hotspots', '--repo', name),
@@ -87,6 +103,28 @@ describe('code-analysis audit fixes', () => {
     expect(data.hotspots.some((h) => h.name === 'runB')).toBe(true);
     // Non-ASCII file names must not come back git-quoted ("lib/caf\303\251.js").
     expect(data.hotspots.some((h) => h.name === 'cafeFn')).toBe(true);
+  });
+
+  it.each([
+    ['on their own', []],
+    ['with the word true', ['true']],
+  ])('--include-tests, --include-private and --refresh work %s', (_form, value) => {
+    const run = (...args) => cli(args[0], '--repo', name, ...args.slice(1)).data,
+      dead = (...args) => run('dead-code', '--min-confidence', '0.1', ...args).dead_symbols.map((s) => s.name),
+      untested = (...args) => run('untested', ...args).untested.map((s) => s.name);
+    expect(dead()).not.toContain('checkA');
+    expect(dead('--include-tests', ...value)).toContain('checkA');
+    expect(untested()).not.toContain('_hidden');
+    expect(untested('--include-private', ...value)).toContain('_hidden');
+
+    // The count of a file is reused until a refresh.
+    const commits = (...args) => run('churn', '--file', 'lib/a.js', ...args).commits,
+      before = commits('--refresh', ...value);
+    fs.appendFileSync(path.join(dir, 'lib/a.js'), '// touched\n');
+    git(dir, 'commit', '-q', '-am', 'touch');
+    expect(commits()).toBe(before);
+    expect(commits('--refresh', 'false')).toBe(before);
+    expect(commits('--refresh', ...value)).toBe(before + 1);
   });
 
   it('blast-radius honours --depth (bonus)', () => {
@@ -140,6 +178,35 @@ describe('code-analysis audit fixes', () => {
   }, 120000);
 });
 
+describe('importance and winnow in a process that keeps running', () => {
+  it('rank the new index after another process reindexed, and reuse the ranking until then', () => {
+    const { buildPageRank, getSymbolImportance, winnow } = require('../src/code-analysis'),
+      name = `rank-${Date.now()}`,
+      // Four functions call `fn`, so it ranks first.
+      source = (fn) =>
+        `function one() {}\nfunction two() {}\n${[1, 2, 3, 4].map((n) => `function use${n}() { ${fn}(); }\n`).join('')}`,
+      dir = makeRepo({ 'a.js': source('one') });
+    cli('index-repo', '--path', dir, '--name', name);
+    const db = openDb();
+    try {
+      const { id } = db.prepare('SELECT id FROM code_repos WHERE name = ?').get(name),
+        first = () => [
+          getSymbolImportance(db, id, { top: 1 }).nodes[0].name,
+          winnow(db, id, { top: 1 }).results[0].name,
+        ];
+      expect(first()).toEqual(['one', 'one']);
+      expect(buildPageRank(db, id)).toBe(buildPageRank(db, id));
+
+      fs.writeFileSync(path.join(dir, 'a.js'), source('two'));
+      cli('reindex-repo', '--repo', name);
+      expect(first()).toEqual(['two', 'two']);
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('complexity scoring is shared by full and incremental builds (#19)', () => {
   it('produces identical rows for the same file', () => {
     const { buildComplexity } = require('../src/code-analysis/complexity-impl'),
@@ -171,6 +238,181 @@ describe('complexity scoring is shared by full and incremental builds (#19)', ()
     expect(full).toHaveLength(1);
     expect(rows()).toEqual(full);
     db.close();
+  });
+});
+
+describe('symbol positions count UTF-16 units, not bytes', () => {
+  it('scores and traces a function below umlauts, Chinese and emoji by its own text', async () => {
+    const codeParser = require('../parse-code'),
+      { buildComplexity, computeComplexity } = require('../src/code-analysis/complexity-impl'),
+      { buildComplexityForFiles } = require('../src/code-analysis/incremental-builders'),
+      { buildCallGraph } = require('../src/code-analysis/call-graph-impl'),
+      fn = 'function pick(a) {\n  if (a) {\n    return first(a);\n  }\n  return a && last(a);\n}',
+      content = `// Größe und Maß 与形状有关 📏📐\nconst label = '日本語のラベル 🎉🎉🎉';\n${fn}\n`,
+      db = new Database(':memory:');
+    await codeParser.init();
+    db.exec(fs.readFileSync(path.resolve(__dirname, '..', 'schema.sql'), 'utf8'));
+    const repoId = db.prepare("INSERT INTO code_repos (name, path) VALUES ('u', '/u')").run().lastInsertRowid,
+      fileId = db
+        .prepare(
+          "INSERT INTO code_files (repo_id, path, language, content, content_hash) VALUES (?, '/u/a.js', 'javascript', ?, 'h')",
+        )
+        .run(repoId, content).lastInsertRowid;
+    for (const s of codeParser.parseContent('/u/a.js', content)) {
+      db.prepare(
+        `INSERT INTO code_symbols (repo_id, file_id, name, kind, file_path, start_line, end_line, start_byte, end_byte, language, qualified_name, signature)
+         VALUES (?, ?, ?, ?, '/u/a.js', ?, ?, ?, ?, 'javascript', ?, ?)`,
+      ).run(repoId, fileId, s.name, s.kind, s.start_line, s.end_line, s.start_byte, s.end_byte, s.name, s.signature);
+    }
+    const scores = () =>
+        db
+          .prepare('SELECT cyclomatic, nesting_depth, param_count, lines_of_code, assessment FROM symbol_complexity')
+          .all(),
+      expected = [computeComplexity(fn, 'function pick(a) {')];
+    buildComplexity(db, repoId);
+    expect(scores()).toEqual(expected);
+    buildComplexityForFiles(db, repoId, [fileId], []);
+    expect(scores()).toEqual(expected);
+
+    // Without a parser the call graph reads the symbol's text with patterns.
+    const noParser = vi.spyOn(codeParser, 'extractCalleesFromContent').mockImplementation(() => {
+      throw new Error('no parser');
+    });
+    buildCallGraph(db, repoId);
+    noParser.mockRestore();
+    const callees = db
+      .prepare(
+        `SELECT cc.callee_name FROM code_calls cc JOIN code_symbols s ON s.id = cc.caller_symbol_id
+         WHERE s.name = 'pick' ORDER BY cc.line_number`,
+      )
+      .all()
+      .map((r) => r.callee_name);
+    expect(callees).toEqual(['pick', 'first', 'last']);
+    db.close();
+  });
+});
+
+describe('signal-chains on routes', () => {
+  const name = `routes-${Date.now()}`;
+  let dir;
+
+  // `GET /users list > findAll` for each chain
+  const chains = (...args) =>
+    cli('signal-chains', '--repo', name, ...args).data.chains.map((c) =>
+      c.chain.map((s) => (s.kind === 'http' ? `${s.method} ${s.path} ${s.name}` : s.name)).join(' > '),
+    );
+
+  beforeAll(() => {
+    dir = makeRepo({
+      'app.js': `const express = require('express');
+const users = require('./controllers/users'),
+  { check } = require('./auth');
+const { createOrder, cancelOrder: cancel } = require('./controllers/orders');
+const ordersRouter = require('./routes/orders');
+const web = express();
+const cache = new Map();
+// web.get('/commented', users.list);
+web.use('/orders', ordersRouter);
+web.get('/users', users.list);
+web.get('/users/:id', check, users.show);
+web.post('/orders', createOrder);
+web.delete(\`/orders/:id\`, wrap(cancel));
+web.patch('/cache', clearing(cache));
+web.get('/health', async (req, res) => {
+  res.json({ at: stamp(cache.get('/now', express)) });
+});
+web.get('*', function notFound(req, res) {});
+web.get('/title');
+web.get('title', wrap);
+cache.get('/key', wrap);
+function stamp(value) { return value; }
+function wrap(fn) { return (req, res, next) => fn(req, res).catch(next); }
+function clearing(store) { return () => store.clear(); }
+`,
+      'auth.js': `exports.check = (req, res, next) => { verify(req.token); next(); };
+function verify(token) { return token; }
+`,
+      'controllers/users.js': `const db = require('./db');
+exports.list = async (req, res) => { res.json(await db.findAll()); };
+exports.show = async (req, res) => { res.json(await db.findOne(req.id)); };
+`,
+      'controllers/orders.js': `async function createOrder(req, res) { res.end(); }
+const cancelOrder = async (req, res) => { res.end(); };
+module.exports = { createOrder, cancelOrder };
+`,
+      'controllers/db.js': `function findAll() { return []; }
+function findOne(id) { return id; }
+module.exports = { findAll, findOne };
+`,
+      'routes/orders.js': `const { createOrder } = require('../controllers/orders');
+module.exports = (router) => {
+  router
+    .route('/:id')
+    .get((req, res) => { res.json(render(req.order)); })
+    .post(createOrder);
+};
+function render(order) { return order; }
+`,
+      'server.ts': `import { UsersController } from './users.controller';
+export class Server {
+  constructor(private router: Router, private users: UsersController) {
+    this.router.get('/me', this.me.bind(this));
+    this.router.get('/everyone', this.users.findEveryone);
+  }
+  me(req: Request) { return req; }
+}
+`,
+      'users.controller.ts': 'export class UsersController { findEveryone() { return 1; } }\n',
+      'client.js': `import axios from 'axios';
+export function load(params, done) {
+  new URLSearchParams(location.search).get('status');
+  axios.get('/users', params);
+  $.get('/users', function (data) { done(data); });
+}
+`,
+      'app.test.js': "it('lists', async () => { await request(web).get('/users', done); });\n",
+    });
+    cli('index-repo', '--path', dir, '--name', name);
+  }, 120000);
+
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds the routes of an app or a router, but no other get()', () => {
+    expect(chains().sort()).toEqual(
+      [
+        'USE /orders ordersRouter',
+        'GET /users list > findAll',
+        'GET /users/:id show > findOne',
+        'POST /orders createOrder > end',
+        'DELETE /orders/:id cancelOrder > end',
+        'PATCH /cache clearing > clear',
+        'GET /health GET /health > stamp',
+        'GET * notFound',
+        'GET /:id GET /:id > render',
+        'POST /:id createOrder > end',
+        'GET /me me',
+        'GET /everyone findEveryone',
+      ].sort(),
+    );
+    const { gateway } = cli('signal-chains', '--repo', name).data.chains[1];
+    expect(gateway).toEqual({
+      symbol_id: expect.any(Number),
+      name: 'list',
+      kind: 'http',
+      method: 'GET',
+      path: '/users',
+      file_path: path.join(dir, 'app.js'),
+      line: 10,
+    });
+  });
+
+  it('--symbol keeps the routes that reach it, through a handler, a middleware or an inline handler', () => {
+    expect(chains('--symbol', 'findOne')).toEqual(['GET /users/:id show > findOne']);
+    expect(chains('--symbol', 'verify')).toEqual(['GET /users/:id show > check > verify']);
+    expect(chains('--symbol', 'stamp')).toEqual(['GET /health GET /health > stamp']);
+    expect(chains('--symbol', 'createOrder').sort()).toEqual(['POST /:id createOrder', 'POST /orders createOrder']);
   });
 });
 

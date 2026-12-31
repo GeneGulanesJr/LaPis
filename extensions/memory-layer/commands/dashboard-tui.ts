@@ -32,7 +32,7 @@ export interface DashboardData {
     fileCount: number;
     symbolCount: number;
     indexedAt: string;
-    base_head: string;
+    head_commit: string | null;
     isStale?: boolean;
   }>;
 }

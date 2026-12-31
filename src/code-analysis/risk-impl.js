@@ -1,35 +1,30 @@
 const { execFileSync } = require('child_process'),
-  { isTestFile } = require('./dead-code-impl');
+  { isTestFile } = require('./dead-code-impl'),
+  { missingChurnNote } = require('./import-graph-impl');
 // PR risk profiling and untested symbol detection.
 
 {
   const {
-      path,
-      _requireNativeDb,
-      PR_RISK,
-      UNDETECTED_CONFIDENCE,
-      COMPLEXITY /* oxlint-disable-line no-unused-vars */,
-      HOTSPOT_THRESHOLDS /* oxlint-disable-line no-unused-vars */,
-    } = require('./shared-deps'),
-    GIT_REF_RE = /^[A-Za-z0-9._^~/-]+$/;
+    path,
+    _requireNativeDb,
+    PR_RISK,
+    UNDETECTED_CONFIDENCE,
+    COMPLEXITY /* oxlint-disable-line no-unused-vars */,
+    HOTSPOT_THRESHOLDS /* oxlint-disable-line no-unused-vars */,
+  } = require('./shared-deps');
 
-  function isValidGitRef(ref) {
-    return typeof ref === 'string' && ref.length > 0 && GIT_REF_RE.test(ref);
-  }
-
-  function gitDiffOutput(repoPath, base, branch, stat = false) {
-    if (!isValidGitRef(base) || !isValidGitRef(branch)) {
-      return '';
+  // Git says which names are commits, and throws for the others. Only a leading `-` must not reach it: an option.
+  function gitDiffOutput(repoPath, base, branch, format) {
+    for (const ref of [base, branch]) {
+      if (typeof ref !== 'string' || !ref || ref.startsWith('-')) {
+        throw new Error(`not a branch or commit: ${JSON.stringify(ref)}`);
+      }
     }
-    const range = `${base}...${branch}`,
-      args = stat
-        ? ['-C', repoPath, 'diff', '--stat', range]
-        : ['-C', repoPath, 'diff', '--name-only', '--relative', range];
-    return execFileSync('git', args, {
-      encoding: 'utf-8',
-      timeout: 10000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
+    return execFileSync(
+      'git',
+      ['-C', repoPath, '-c', 'core.quotePath=false', 'diff', format, '--relative', `${base}...${branch}`, '--'],
+      { encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'pipe'] },
+    ).trim();
   }
 
   function getUntestedSymbols(db, repoId, opts = {}) {
@@ -194,7 +189,7 @@ const { execFileSync } = require('child_process'),
 
       let changedFiles;
       try {
-        const diffOutput = gitDiffOutput(repo.path, base, branch, false);
+        const diffOutput = gitDiffOutput(repo.path, base, branch, '--name-only');
         // Git prints repo-relative paths; the index stores absolute ones (#388).
         changedFiles = diffOutput
           ? diffOutput
@@ -312,14 +307,14 @@ const { execFileSync } = require('child_process'),
             wComplexity = weights.complexity,
             wChurn = weights.churn,
             riskLevel = 'critical';
+          const note = missingChurnNote(db, repoId, 90);
           try {
-            const diffStat = gitDiffOutput(repo.path, base, branch, true),
-              // Parse the last line which has the total: "X files changed, Y insertions(+), Z deletions(-)"
-              totalMatch = diffStat.match(/(\d+) insertions?.*?(\d+) deletions?/);
-            if (totalMatch) {
-              const totalLines = parseInt(totalMatch[1]) + (parseInt(totalMatch[2]) || 0);
-              changeVolumeScore = Math.min(1.0, totalLines / PR_RISK.CHANGE_VOLUME_NORMALIZER);
-            }
+            // "X files changed, Y insertions(+), Z deletions(-)"; git leaves out the part that is zero.
+            const counts = gitDiffOutput(repo.path, base, branch, '--shortstat').match(
+                /\d+(?= (?:insertion|deletion))/g,
+              ),
+              totalLines = (counts || []).reduce((sum, n) => sum + Number(n), 0);
+            changeVolumeScore = Math.min(1.0, totalLines / PR_RISK.CHANGE_VOLUME_NORMALIZER);
           } catch {}
 
           // Composite score with weights
@@ -365,6 +360,7 @@ const { execFileSync } = require('child_process'),
               risk_level: riskLevel,
               changed_files: changedFiles.length,
               changed_symbols: changedSymbolIds.size,
+              ...(note ? { note } : {}),
             };
           }
         }

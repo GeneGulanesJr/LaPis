@@ -20,7 +20,7 @@ LaPis keeps memories across sessions and an index of code and docs, on this mach
 - `mcp_lapis_memory_search` (`query`): before a decision, so settled questions stay settled. A hit with `partial: true` holds only a snippet.
 - `mcp_lapis_memory_get` (`id`, or `ids: [1, 2]`): the full text.
 - `mcp_lapis_memory_load_context` (`query`): everything on a topic. Without `query`: the last session and a list of the memories.
-- `mcp_lapis_memory_save` (`title`, `content`, `type`): decisions, bug fixes, constraints, patterns, discoveries. It compares the title with the 20 newest of the same type: `potential_duplicate` means nothing was saved, so update the match, or repeat with `force: true` if it is a different fact. Options: `scope: "personal"` for every project, `expires_in: "7d"`.
+- `mcp_lapis_memory_save` (`title`, `content`, `type`): decisions, bug fixes, constraints, patterns, discoveries. It compares the title with all of the same type in the project: `potential_duplicate` means nothing was saved, so update the match, or repeat with `force: true` if it is a different fact. Options: `scope: "personal"` for every project, `expires_in: "7d"`.
 - `mcp_lapis_memory_update`, `mcp_lapis_memory_delete` (`id`): only when the user says a memory is wrong or the code shows it. Correct it in place; don't save a correction entry.
 - `mcp_lapis_memory_related` (`id`): memories about the same code.
 
@@ -42,14 +42,16 @@ Use `read_file` and `search_files` for reading and exact names. Ask LaPis what t
 - `mcp_lapis_memory_code` (`mode`, `repo`): `search` and `ranked-context` (`query`); `source`, `callers`, `callees`, `blast-radius`, `hierarchy` (`symbol`); `outline` (`file`); `coding-context` (`symbol` or `file`); `preflight`, `agent-pack` (`task`); `audit-diff` (`files`); `deps`, `complexity`, `churn`, `hotspots`, `cycles`, `importance`, `coupling`, `extractable`, `dead-code`, `dupes`, `signal-chains`, `layer-violations`, `enrich-symbols`, `health`, `proof-state` (latest test and lint results).
 - `mcp_lapis_memory_doc` (`mode`, `repo`): `search`, `code-examples` (`query`); `section`, `tutorial-path` (`section`: the id of a search hit); `backlinks` (`doc_path`); `outline`, `glossary`, `broken-links`, `orphans`, `coverage`, `stale-pages`, `duplicates`.
 
-`repo` is the indexed name, nearly always required. Not indexed yet: mode `index-repo` with the full `path` and a `name`; for docs `index-docs`. A large repo returns a `jobId`: follow it with `mcp_lapis_index_status` (`job`), stop it with `mcp_lapis_cancel_index`.
+`repo` is the indexed name. `mcp_lapis_memory_code` takes the repo Hermes was started in when you leave it out; `mcp_lapis_memory_doc` needs it. Not indexed yet: mode `index-repo` with the full `path` and a `name`; for docs `index-docs`. A large repo returns a `jobId`: follow it with `mcp_lapis_index_status` (`job`), stop it with `mcp_lapis_cancel_index`.
 
 Nothing refreshes the index for you: run `reindex-repo` (docs: `reindex-docs`) after larger changes, and `mcp_lapis_memory_sync_code_trust` (`repo`) after git pull, checkout, merge or rebase.
+
+If `index-repo` refuses because another folder has the same name, it suggests a free `name`. Ask the user before you take it: the new memories of the folder are then filed under it.
 
 ## Pitfalls
 
 - Memories belong to the project folder Hermes was started in.
-- Memories from Pi or Claude Code are missing, or a repo indexed in a terminal is "not found": the tools use another database. Tell the user to set `LAPIS_HOME` under `mcp_servers.lapis.env` in Hermes' `config.yaml` to their home directory and restart Hermes.
+- Memories from Pi or Claude Code are missing, or a repo indexed in a terminal is "not found": the tools use another database. Tell the user to run `lapis hermes install` again and restart Hermes.
 - Error texts name CLI flags: `Missing --repo` means the argument `repo`.
 - LaPis refused a read or search: read with `offset` and `limit`, or use `outline` or `search`.
-- `mcp_lapis_memory_save_classified` needs a DecisionMCP service. Without one, use `mcp_lapis_memory_save`.
+- `mcp_lapis_memory_save_classified` lets a DecisionMCP service check the text first. Without one it saves unchecked and says so in `decision_warning`.

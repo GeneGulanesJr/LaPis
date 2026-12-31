@@ -140,7 +140,7 @@ function search(deps, args) {
     return jsonErrNoExit('Missing --query');
   }
 
-  // _extractFtsTerms keeps only lowercase [a-z0-9] words and drops and/or/not, so no FTS operator reaches MATCH (#380).
+  // _extractFtsTerms keeps only lowercase words of letters and digits and drops and/or/not, so no FTS operator reaches MATCH (#380).
   const ftsTerms = _extractFtsTerms(query);
   const needsFallback = !ftsTerms;
   let degraded = null;

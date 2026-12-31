@@ -28,7 +28,9 @@ const fs = require('node:fs'),
   os = require('node:os'),
   crypto = require('node:crypto'),
   { spawn } = require('node:child_process'),
-  { resolveIndexedRepo, findMatchingRepo, normalizeRepoPath } = require('../hooks-engine/project'),
+  { makePrivate } = require('../../config'),
+  { findMatchingRepo, findRepoRoot, normalizeRepoPath } = require('../hooks-engine/project'),
+  { nameOwner, repoAt } = require('../platform/repo-names'),
   // A live indexer younger than this is treated as still running.
   IN_PROGRESS_MS = 30 * 60 * 1000,
   // How long a bare claim (no pid yet) is trusted before it is considered crashed.
@@ -54,35 +56,6 @@ function lapisHome(env = process.env) {
 
 function defaultMarkerDir(env = process.env) {
   return path.join(lapisHome(env), '.pi', 'memory', 'auto-index');
-}
-
-/** Directories that must never be auto-indexed as a repo root. */
-function excludedRoots(env = process.env) {
-  const dirs = [os.homedir(), env.HOME, env.USERPROFILE, env.LAPIS_HOME, os.tmpdir()];
-  return new Set(dirs.filter(Boolean).map(normalizeRepoPath));
-}
-
-/**
- * Walk up from `start` to the nearest directory containing `.git` (dir or
- * worktree/submodule file). Returns null outside a git work tree, or when the
- * walk reaches an excluded directory first ($HOME, tmp, fs root).
- */
-function findRepoRoot(start, env = process.env) {
-  const excluded = excludedRoots(env);
-  let dir = path.resolve(start);
-  for (;;) {
-    if (excluded.has(normalizeRepoPath(dir)) || dir === path.parse(dir).root) {
-      return null;
-    }
-    if (fs.existsSync(path.join(dir, '.git'))) {
-      return dir;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      return null;
-    }
-    dir = parent;
-  }
 }
 
 function isEnabled(config) {
@@ -118,6 +91,7 @@ function isProcessAlive(pid) {
 function spawnDetachedIndex({ repoRoot, name, logFile, job = 'index' }) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const out = fs.openSync(logFile, 'a');
+  makePrivate(path.dirname(logFile), logFile);
   try {
     const child = spawn(
       process.execPath,
@@ -140,7 +114,6 @@ function spawnDetachedIndex({ repoRoot, name, logFile, job = 'index' }) {
  * @param {object} opts
  * @param {string} opts.cwd
  * @param {object[]} opts.repos          indexed repos (rows of code_repos)
- * @param {string|null} [opts.currentProject]
  * @param {object} [opts.config]         defaults to getConfig()
  * @param {object} [opts.env]
  * @param {number} [opts.now]
@@ -157,17 +130,18 @@ function maybeStartAutoIndex(opts) {
     if (!isEnabled(config)) {
       return { status: 'disabled' };
     }
-    if (resolveIndexedRepo(opts.cwd, opts.repos || [], opts.currentProject)) {
+    const repos = opts.repos || [];
+    if (findMatchingRepo(opts.cwd, repos)) {
       return { status: 'indexed' };
     }
     const repoRoot = findRepoRoot(opts.cwd, env);
     if (!repoRoot) {
       return { status: 'not-a-repo' };
     }
-    // A repo whose root (not just cwd) is already indexed, or whose name is taken
-    // by an indexed repo, is treated as indexed — same rule the guardrails use.
+    // Indexed under another spelling of its path, or another folder has its name. Then only the user can decide:
+    // The memories of this repo would be filed under the new name.
     const name = path.basename(repoRoot);
-    if (resolveIndexedRepo(repoRoot, opts.repos || [], name)) {
+    if (repoAt(repoRoot, repos) || nameOwner(name, repoRoot, repos)) {
       return { status: 'indexed' };
     }
 
@@ -222,23 +196,23 @@ function maybeRefreshDocIndex(opts) {
     if (!isEnabled(config)) {
       return { status: 'disabled' };
     }
-    // Same folder and name as the code index, so `--repo <name>` works for both.
-    const repo = findMatchingRepo(opts.cwd, opts.repos || []),
+    const repos = opts.repos || [],
+      cwdRepo = findMatchingRepo(opts.cwd, repos),
       // Without git nothing says which files are private, so an indexed plain folder is skipped too.
-      gitRoot = findRepoRoot(repo ? repo.path : opts.cwd, env);
+      gitRoot = findRepoRoot(cwdRepo ? cwdRepo.path : opts.cwd, env);
     if (!gitRoot) {
       return { status: 'not-a-repo' };
     }
-    const { path: repoRoot, name } = repo || { path: gitRoot, name: path.basename(gitRoot) },
-      root = normalizeRepoPath(repoRoot),
+    if (!cwdRepo && repoAt(gitRoot, repos)) {
+      return { status: 'indexed' };
+    }
+    // Same folder and name as the code index, so `--repo <name>` works for both.
+    const { path: repoRoot, name } = cwdRepo || { path: gitRoot, name: path.basename(gitRoot) },
       isOurs = fs.existsSync(markerFile(opts.dir || defaultMarkerDir(env), repoRoot, 'docs')),
-      // Indexing under a taken name would replace the other repo's docs, and an
-      // index made by hand may leave files out on purpose.
-      leaveAlone = opts.docRepos.some(
-        (doc) =>
-          (doc.name === name && normalizeRepoPath(doc.path) !== root) ||
-          (!isOurs && findMatchingRepo(doc.path, [{ path: repoRoot }])),
-      );
+      // An index made by hand may leave files out on purpose.
+      leaveAlone =
+        nameOwner(name, repoRoot, [...opts.docRepos, ...repos]) ||
+        (!isOurs && opts.docRepos.some((doc) => findMatchingRepo(doc.path, [{ path: repoRoot }])));
     return leaveAlone ? { status: 'indexed' } : startOnce(opts, { repoRoot, name, job: 'docs' });
   } catch (e) {
     process.stderr.write(`claude-code: doc auto-index skipped: ${e instanceof Error ? e.message : String(e)}\n`);

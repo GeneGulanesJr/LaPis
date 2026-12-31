@@ -32,7 +32,7 @@ Node.js 20 or newer. npm downloads a prebuilt SQLite module (`better-sqlite3`); 
 
 ## Supported Integrations
 
-> **Version note.** These pages describe the `main` branch, which `pi install` gives you. The `npx` commands below install release 1.4.0, which differs: its guardrails are on, so agents are refused whole-file reads of indexed code until you set `LAPIS_GUARDRAILS=0`; `index-docs` also stores files that git ignores; and a killed session leaves no summary.
+> **Version note.** These pages describe the `main` branch, which `pi install` gives you. The `npx` commands below install release 1.4.0, which differs: its guardrails are on, so agents are refused whole-file reads of indexed code until you set `LAPIS_GUARDRAILS=0`; `index-docs` also stores files that git ignores; a killed session leaves no summary; and the tools in Hermes use a [database of their own](docs/HERMES.md#lapis_home).
 
 ### Pi Coding Agent Persistent Memory
 
@@ -62,7 +62,7 @@ npx -y @genegulanesjr/lapis hermes install
 npx -y @genegulanesjr/lapis hermes doctor   # check the install
 ```
 
-Then open `~/.hermes/config.yaml`, change `LAPIS_HOME` under `mcp_servers.lapis.env` to your home directory, and restart Hermes. Without this edit, the memories that Hermes saves go to a [database of their own](docs/HERMES.md#lapis_home) and don't come back in its prompts.
+Then restart Hermes.
 
 Setup, hooks and troubleshooting: [`docs/HERMES.md`](docs/HERMES.md).
 
@@ -85,7 +85,7 @@ Coding agents lose useful project knowledge when a session ends, or depend on co
 - **Persists memory across sessions** - the agent saves decisions, bug fixes, patterns, constraints and discoveries, on its own or when you ask. In Pi and Claude Code, LaPis also notes likely ones by itself, as hints that expire after 7 days.
 - **Recalls context automatically** - in Pi, Claude Code and Hermes, each prompt brings the project's memories that match it, the titles of your three newest personal memories, and related titles from your other projects. The agent looks up the rest.
 - **Survives compaction and crashes** - Pi and Claude Code sessions keep a summary up to date. The agent gets it back when the conversation is compacted, and a killed session leaves its last one.
-- **Keeps memory clean** - a save whose title is close to a recent memory of the same type is held back, and memories lose [trust](docs/COMMANDS.md#symbol-links-and-trust) when the code they name changes. The [Dream Cycle](docs/DREAM_CYCLE.md) hides replaced memories and unused automatic ones, and merges three or more on the same topic, by [fixed rules](docs/DREAM_CYCLE.md#what-it-cleans). What you saved is never hidden for its age alone.
+- **Keeps memory clean** - a save whose title is close to an earlier memory of the same type and project is held back, and memories lose [trust](docs/COMMANDS.md#symbol-links-and-trust) when the code they name changes. The [Dream Cycle](docs/DREAM_CYCLE.md) hides replaced memories and unused automatic ones, and merges three or more on the same topic, by [fixed rules](docs/DREAM_CYCLE.md#what-it-cleans). What you saved is never hidden for its age alone.
 
   ![LaPis Dream Cycle for cleaning stale and superseded project memory](repo-media/modules/illustration-dream-cycle.jpeg)
 
@@ -94,7 +94,7 @@ Coding agents lose useful project knowledge when a session ends, or depend on co
   ![LaPis code indexing and retrieval module for coding-agent memory](repo-media/modules/illustration-memory-code.jpeg)
 
 - **Indexes docs** - Markdown and HTML sections, links, glossary terms, and code examples become searchable: see [documentation commands](docs/COMMANDS.md#documentation).
-- **Pre-coding intelligence** - for [many prompts](docs/COMMANDS.md#preflight-results) that ask for a code change in an indexed repository, Pi and Claude Code add code that may already do it, related files and docs, and what the repository's own [map for agents](docs/COMMANDS.md#repo-maps) says.
+- **Pre-coding intelligence** - for [prompts that ask for a code change](docs/COMMANDS.md#preflight-results) in an indexed repository, Pi and Claude Code add code that may already do it, related files and docs, and what the repository's own [map for agents](docs/COMMANDS.md#repo-maps) says.
 - **Check gate** - LaPis remembers the last `tsc`, ESLint, Vitest, Jest and pytest results. When the agent stops with unchecked edits, or with failures that a check did not report before the session, Pi and Claude Code [send it back](docs/COMMANDS.md#check-results-everyday-projects).
 - **Compresses CLI output** - shortens long shell output in Pi, and in any terminal with [`lapis run`](docs/COMMANDS.md#token-saver).
 - **Works without an agent** - every [command](docs/COMMANDS.md) runs in a terminal, such as `lapis dashboard` for an overview as JSON. An optional [HTTP API](docs/API.md) serves other programs.
@@ -191,11 +191,11 @@ Yes, as a native extension. See the [Pi guide](docs/PI.md).
 
 ### Does LaPis work with Hermes Agent?
 
-Yes. `lapis hermes install` adds the LaPis tools, hooks that put matching memories into every prompt, and a skill. It needs one edit afterwards: see the [Hermes guide](docs/HERMES.md#quick-start).
+Yes. `lapis hermes install` adds the LaPis tools, hooks that put matching memories into every prompt, and a skill. See the [Hermes guide](docs/HERMES.md).
 
 ### Where does LaPis store its memory?
 
-In the SQLite database `~/.pi/memory/memory.db`, which all your agents and projects share (Hermes after [one edit](docs/HERMES.md#lapis_home)). It is not encrypted. [What gets stored](docs/CONFIGURATION.md#what-gets-stored) lists everything LaPis writes, how long it stays and how to remove it.
+In the SQLite database `~/.pi/memory/memory.db`, which all your agents and projects share. It is not encrypted. [What gets stored](docs/CONFIGURATION.md#what-gets-stored) lists everything LaPis writes, how long it stays and how to remove it.
 
 ### Is LaPis an MCP server?
 

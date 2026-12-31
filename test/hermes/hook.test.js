@@ -33,7 +33,7 @@ describe('hermes hook: read guardrail', () => {
     const reason = readGuardReason(payload(), { repos: REPOS });
     expect(reason).toBeTruthy();
     expect(reason).toContain('Blocked by LaPis read guard');
-    expect(reason).toContain('memory_code');
+    expect(reason).toContain('use mcp_lapis_memory_code '); // how Hermes names MCP tools
   });
 
   test('allows targeted reads with offset/limit', () => {
@@ -151,7 +151,8 @@ describe('hermes hook: search guardrail', () => {
     });
     expect(reason).toBeTruthy();
     expect(reason).toContain('Blocked by LaPis search guard');
-    expect(reason).toContain('memory_code');
+    expect(reason).toContain('Use mcp_lapis_memory_code ');
+    expect(reason).not.toContain('semantic');
   });
 
   test('allows targeted single-symbol lookup', () => {

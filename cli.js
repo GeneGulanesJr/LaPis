@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const { sqlJson, sqlRun, ensureDb, getDb, jsonOut, parseArgs, MemoryError } = require('./db'),
+  { getConfig } = require('./config'),
   { buildCommandMap, buildDeps, getAllUsage } = require('./src/cli/gateway');
 
 {
@@ -22,6 +23,16 @@ const { sqlJson, sqlRun, ensureDb, getDb, jsonOut, parseArgs, MemoryError } = re
     helpFlagged =
       cmd === 'run' ? ['--help', '-h'].includes(process.argv[3]) : args.help === true || args._.includes('-h'),
     isHelpRequest = cmd === 'help' || cmd === '--help' || cmd === '-h' || helpFlagged;
+
+  // With a broken config.jsonc every command stops here, before it can use the wrong database. Hooks skip instead.
+  if (!(['claude-code', 'hermes'].includes(cmd) && process.argv[3] === 'hook')) {
+    try {
+      getConfig();
+    } catch (e) {
+      process.stderr.write(`${JSON.stringify({ error: e.message })}\n`);
+      process.exit(1);
+    }
+  }
 
   if (isHelpRequest) {
     printHelp(getCommands()[cmd] ? cmd : null);
@@ -213,7 +224,7 @@ const { sqlJson, sqlRun, ensureDb, getDb, jsonOut, parseArgs, MemoryError } = re
         jsonOut(result);
       }
 
-      process.exit(result.exitCode ?? 0);
+      process.exit(result.exitCode);
       return;
     }
 

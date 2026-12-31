@@ -100,11 +100,6 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       try {
-        deps.state.memoriesSavedThisSession++;
-        // Remember what was saved this session so the shutdown summary can hand
-        // it off (What/Why/Where), not just a count.
-        const savedNotes = deps.state.savedMemoryNotes || (deps.state.savedMemoryNotes = []);
-        savedNotes.push({ title: String(params.title ?? ''), content: String(params.content ?? '') });
         const result = await deps.mem('save', {
           title: params.title,
           content: params.content,
@@ -134,6 +129,11 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
           };
         }
 
+        deps.state.memoriesSavedThisSession++;
+        // Remember what was saved this session so the shutdown summary can hand
+        // it off (What/Why/Where), not just a count.
+        const savedNotes = deps.state.savedMemoryNotes || (deps.state.savedMemoryNotes = []);
+        savedNotes.push({ title: String(params.title ?? ''), content: String(params.content ?? '') });
         return {
           content: [
             {
@@ -202,7 +202,6 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       try {
-        deps.state.memoriesSavedThisSession++;
         const args: Record<string, string> = {
           title: params.title,
           content: params.content,
@@ -260,6 +259,7 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
           };
         }
 
+        deps.state.memoriesSavedThisSession++;
         const classification = (result.classification as any) || {},
           decisionNote = classification.tool
             ? `\n🛡️ Decision [${classification.classification}] via ${classification.tool} (confidence: ${(classification.confidence * 100).toFixed(0)}%)`
@@ -620,7 +620,7 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
       'Load deeper memory context for a topic. Without a topic: the project brief (last session, decisions, and an index of every memory to open with memory-get).',
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: 'Topic or keyword' })),
-      deep: Type.Optional(Type.Boolean({ description: 'More results', default: false })),
+      deep: Type.Optional(Type.Boolean({ description: 'Look at twice as many memories', default: false })),
       'token-budget': Type.Optional(
         Type.Number({
           description: 'Max tokens to use (default: the context budget, config.context.token_budget)',

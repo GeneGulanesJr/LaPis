@@ -37,6 +37,16 @@ import { registerMemoryTools } from './tools/memory-tools';
 type RegFn = (pi: ExtensionAPI, deps: any) => void;
 
 export default function memoryLayer(pi: ExtensionAPI) {
+  try {
+    getConfig();
+  } catch (e) {
+    // Without its settings LaPis does not know its database, and a throwing tool_call hook would block every tool.
+    const message = `LaPis is off until this is fixed and Pi is reloaded: ${e instanceof Error ? e.message : String(e)}`;
+    console.error(`[memory-layer] ${message}`);
+    pi.on('session_start', async (_event, ctx) => ctx.ui.notify(message, 'error'));
+    return;
+  }
+
   // Per-invocation, not module scope: pi re-invokes this factory on
   // resume/fork with cached modules, and failure state must not leak across
   // runtimes (issue #363).

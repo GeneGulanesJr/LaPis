@@ -75,7 +75,7 @@ Most errors look like this. The `/settings` and `/code` routes answer `{"error":
 | 413 | `payload_too_large` | The body is over 1 MB. |
 | 500 | `internal_error` | Anything else. |
 
-Many mission routes leave the check of their fields to the database. There, a missing required field, an id that is already taken, or a mission, milestone, unit or contract that does not exist gives a 500, with SQLite's constraint error as the message. The ledger and todo routes answer 400 for these errors. Other routes that answer 400 or 404 say so below.
+A missing required field or an id that is already taken is a 400; a mission, milestone, unit, contract or todo ledger that does not exist is a 404. The message says what is wrong. A refused request changes nothing, except for the bulk route for [todos](#todo-items).
 
 ## Terms
 
@@ -111,7 +111,7 @@ Many mission routes leave the check of their fields to the database. There, a mi
 | POST | `/dispatch` | `cmd`, `args?`, `project?` | Run a CLI command and return its result. |
 
 - `cmd` is any command in [`COMMANDS.md`](COMMANDS.md) except `run`, `serve`, `mcp`, `claude-code` and `hermes`.
-- `args` holds the command's flags without the leading `--`. Send every value as a string, except `yes`, `include-dream` and `bypass-age-gates`: these must be the JSON value `true`, or the command only reports. `project` is used when `args.project` is missing.
+- `args` holds the command's flags without the leading `--`. Send every value as a string, switches as `"true"`. `project` is used when `args.project` is missing.
 - A command that works on the current folder uses the folder where the server was started.
 - Code analysis commands return the bare result, without the `_meta` wrapper that the CLI prints.
 - A command that is unknown or reports an error answers **200** with `{"error": "<text>"}`. A missing `cmd` is a 400.
@@ -227,7 +227,7 @@ A missing required field is a 400. `missionId` and `milestoneId` default to thos
 | POST | `/milestones/:milestoneId/retry` | | Raise the retry count by one. Answers `{ retries, rescopes }`. |
 | POST | `/milestones/:milestoneId/rescope` | `contractId`, `reason?`, `previousScope?`, `newScope?` | Raise the rescope count by one and store the change. Answers 200 with `{ "ok": true }`. |
 
-An unknown milestone is a 404. A missing or unknown `contractId` is a 500, and the rescope count still goes up. No route lists stored rescopes.
+An unknown milestone or contract is a 404, a missing `contractId` a 400; the count then stays as it was. No route lists stored rescopes.
 
 ### Compression
 
@@ -262,7 +262,7 @@ A digest over 240 lines keeps its first and last 120 lines, plus up to 50 lines 
 | POST | `/missions/:missionId/todo-events` | `eventType?` (`mission_event`), `actorId?`, `payload?` (`{}`) | Add an event to the ledger's history. |
 | GET | `/missions/:missionId/todo-events` | | List the events of the ledger and its todos, oldest first. |
 
-There is one ledger per `missionId`. The id can be any text: a mission with that id does not have to exist. When there is no ledger, `todo-ledger` answers 404, `todo-ledger/status` 400, and a new event 500.
+There is one ledger per `missionId`. The id can be any text: a mission with that id does not have to exist. When there is no ledger, reading it, changing it and adding an event answer 404.
 
 `status` is `planning`, `ready`, `in_progress`, `blocked`, `validating`, `completed` or `cancelled`. Anything else is a 400, also in the filter. The server adds an event for every change to a ledger or todo.
 
@@ -296,7 +296,7 @@ Any status can follow any other, but three of them need evidence first. Without 
 
 | Method | Endpoint | Body or query | Purpose |
 | --- | --- | --- | --- |
-| POST | `/missions/:missionId/todos` | Todo fields | Create a todo. Without a ledger for the mission: 400. |
+| POST | `/missions/:missionId/todos` | Todo fields | Create a todo. Without a ledger for the mission: 404. |
 | POST | `/missions/:missionId/todos/bulk` | `todos`, or the bare list | Create several todos. It stops at the first invalid one with a 400; those before it are kept. |
 | GET | `/missions/:missionId/todos` | | List a mission's todos, oldest first. |
 | GET | `/todos` | `?missionId=`, `?status=`, `?type=` | List all todos, oldest first. |
@@ -355,8 +355,8 @@ Clients can keep their own values here. They are stored unencrypted in the memor
 
 - `:repo` and `repo` are the name of the index. An unknown one is a 404.
 - Both POST routes answer when the work is done, however large the repository, and other requests can wait for seconds meanwhile. To index in the background, send `index-repo-async` to `/dispatch`.
-- A folder has one index. Indexing it again under another `name` renames it, but a name that belongs to another index is a 500.
-- A missing `path` or `repo` is a 400. A folder that LaPis refuses to index, for example one without `.git`, is a 500.
+- A folder has one index. Indexing it again under another `name` renames it. Without `name` it keeps the one it has, or gets the folder's name. A name that another existing folder uses is a 400 that says which folder and suggests a free name.
+- A missing `path` or `repo` is a 400, and so is a folder that LaPis refuses to index, for example one without `.git`.
 - `modules` and `module`, in the last three answers, put every file in `root`.
 - The graph's `edges` name files without their folder, so two `index.js` files look the same there.
 

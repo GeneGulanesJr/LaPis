@@ -29,7 +29,7 @@ describe('runCommand buffer cap + drain (#280)', () => {
         timeoutMs: 500,
       });
       expect(result.timedOut).toBe(true);
-      expect(result.exitCode).toBeNull();
+      expect(result.exitCode).toBe(124);
     }, 15000);
   });
 
@@ -38,7 +38,7 @@ describe('runCommand buffer cap + drain (#280)', () => {
       timeoutMs: 400,
     });
     expect(result.timedOut).toBe(true);
-    expect(result.exitCode).toBeNull();
+    expect(result.exitCode).toBe(124);
   }, 15000);
 
   it('passes arguments containing cmd metacharacters verbatim', async () => {

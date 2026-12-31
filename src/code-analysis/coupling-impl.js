@@ -7,17 +7,32 @@ const { _requireNativeDb, PAGERANK, COUPLING, path } = require('./shared-deps'),
   // ══════════════════════════════════════════════════════════
 
   MAX_PAGE_RANK_CACHE_SIZE = PAGERANK.MAX_CACHE_SIZE,
-  _pageRankCache = new Map(); // RepoId → { ranks: Map, symbolMap: Map, n: number }
+  _pageRankCache = new Map(); // RepoId → { state, result: { ranks: Map, symbolMap: Map, n: number } }
 
-function _prCacheGet(repoId) {
-  if (!_pageRankCache.has(repoId)) {
+// The index a ranking belongs to. Read from the database each time: Pi and the MCP server keep running while a
+// Background job or another process reindexes. `updated_at` has whole seconds; the last row ids and the counts tell
+// Two runs within one second apart.
+function _indexState(db, repoId) {
+  return JSON.stringify(
+    db
+      .prepare(
+        `SELECT updated_at, file_count, symbol_count,
+           (SELECT SUM(seq) FROM sqlite_sequence WHERE name IN ('code_symbols', 'code_calls')) AS last_rows
+         FROM code_repos WHERE id = ?`,
+      )
+      .get(repoId),
+  );
+}
+
+function _prCacheGet(repoId, state) {
+  const entry = _pageRankCache.get(repoId);
+  if (!entry || entry.state !== state) {
     return undefined;
   }
   // Move to end (most recently used)
-  const entry = _pageRankCache.get(repoId);
   _pageRankCache.delete(repoId);
   _pageRankCache.set(repoId, entry);
-  return entry;
+  return entry.result;
 }
 
 function _prCacheSet(repoId, value) {
@@ -33,15 +48,16 @@ function _prCacheSet(repoId, value) {
 }
 
 function buildPageRank(db, repoId) {
-  // Check cache
-  const cached = _prCacheGet(repoId),
-    guard = !cached ? _requireNativeDb(db) : undefined;
-  if (cached) {
-    return cached;
-  }
-
+  const guard = _requireNativeDb(db),
+    // Read before the rows: if an index run ends in between, the next call sees another state and ranks again.
+    state = !guard ? _indexState(db, repoId) : undefined,
+    cached = !guard ? _prCacheGet(repoId, state) : undefined;
   if (guard) {
     return { error: guard.error };
+  }
+
+  if (cached) {
+    return cached;
   }
 
   // Build call graph: caller → [callees]
@@ -106,17 +122,8 @@ function buildPageRank(db, repoId) {
 
   {
     const result = { ranks, symbolMap, n };
-    _prCacheSet(repoId, result);
+    _prCacheSet(repoId, { state, result });
     return result;
-  }
-}
-
-// Clear PageRank cache (for testing / reindex)
-function clearPageRankCache(repoId) {
-  if (repoId) {
-    _pageRankCache.delete(repoId);
-  } else {
-    _pageRankCache.clear();
   }
 }
 
@@ -273,7 +280,6 @@ function getExtractionCandidates(db, repoId, opts = {}) {
 
 module.exports = {
   buildPageRank,
-  clearPageRankCache,
   getSymbolImportance,
   getCouplingMetrics,
   getExtractionCandidates,

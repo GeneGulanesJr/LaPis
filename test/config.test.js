@@ -7,7 +7,8 @@ const fs = require('fs'),
     loadConfig,
     resetConfigCache,
     DEFAULTS,
-    _CONFIG_PATH,
+    CONFIG_PATH,
+    getConfig,
   } = require('../config');
 
 describe('config.js', () => {
@@ -34,14 +35,21 @@ describe('config.js', () => {
   });
 
   describe('stripJsoncComments', () => {
-    it('removes single-line comments', () => {
+    // Spaces instead of nothing: a syntax error must name the position in the user's file.
+    it('replaces single-line comments with spaces', () => {
       const input = '{\n  // comment\n  "key": "value"\n}';
-      expect(stripJsoncComments(input)).toBe('{\n  \n  "key": "value"\n}');
+      expect(stripJsoncComments(input)).toBe('{\n            \n  "key": "value"\n}');
     });
 
-    it('removes multi-line comments', () => {
-      const input = '{/* block */\n  "key": "value"\n}';
-      expect(stripJsoncComments(input)).toBe('{\n  "key": "value"\n}');
+    it('replaces multi-line comments with spaces, keeping the line breaks', () => {
+      const input = '{/* a\nb */\n  "key": "value"\n}';
+      expect(stripJsoncComments(input)).toBe('{    \n    \n  "key": "value"\n}');
+    });
+
+    it('drops trailing commas, also before a comment, but no comma inside a string', () => {
+      const input = '{"list": [1, 2,], "text": ",]", "last": {"a": ",}",} , // end\n}';
+      expect(JSON.parse(stripJsoncComments(input))).toEqual({ list: [1, 2], text: ',]', last: { a: ',}' } });
+      expect(() => JSON.parse(stripJsoncComments('{"a": 1,,}'))).toThrow();
     });
 
     it('preserves // inside string values', () => {
@@ -66,8 +74,8 @@ describe('config.js', () => {
       expect(parsed.other).toBe(true);
     });
 
-    it('returns empty string for comment-only input', () => {
-      expect(stripJsoncComments('// only comment\n/* block */')).toBe('\n');
+    it('leaves only white space of comment-only input', () => {
+      expect(stripJsoncComments('// only comment\n/* block */').trim()).toBe('');
     });
 
     it('handles empty string', () => {
@@ -203,26 +211,36 @@ describe('config.js', () => {
       }
     });
 
-    it('returns defaults on invalid JSON (with console.error)', () => {
-      fs.readFileSync = () => '{invalid json!!!}';
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => {}),
-        cfg = loadConfig();
-      expect(cfg).toEqual(DEFAULTS);
-      expect(spy).toHaveBeenCalledWith(expect.stringContaining('Invalid JSON'));
-      spy.mockRestore();
+    it.each([
+      ['a missing comma', '{\n  // the shared database\n  "db_path": "/a.db"\n  "context_limit": 3\n}', 4, 3],
+      ['a word without quotes', '{\n  /* one\n two */ "context": {"brief": index}\n}', 3, 30],
+      ['a file that ends too early', '{\n  "context_limit":\n', 3, 1],
+      ['an empty file', '', 1, 1],
+      ['a file that is no object', '\n[]', 2, 1],
+    ])('names file, line and column of %s, and never falls back to the defaults', (_name, text, line, column) => {
+      fs.readFileSync = () => text;
+      expect(() => loadConfig()).toThrow(`${CONFIG_PATH}: line ${line}, column ${column}: `);
     });
 
-    it('returns defaults on non-ENOENT read errors (with console.error)', () => {
+    it('stops on a file it cannot use, like on a syntax error', () => {
       const err = new Error('permission denied');
       err.code = 'EACCES';
       fs.readFileSync = () => {
         throw err;
       };
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => {}),
-        cfg = loadConfig();
-      expect(cfg).toEqual(DEFAULTS);
-      expect(spy).toHaveBeenCalledWith(expect.stringContaining('Error reading'));
-      spy.mockRestore();
+      expect(() => loadConfig()).toThrow(`${CONFIG_PATH}: permission denied`);
+    });
+
+    it('reports a mistake in one line, without the text around it', () => {
+      fs.readFileSync = () => '{\n  "http_api_key": secret,\n  "db_path": "/a.db"\n}';
+      expect(() => loadConfig()).toThrow(
+        new Error(`Cannot use ${CONFIG_PATH}: line 2, column 19: Unexpected token 's'`),
+      );
+    });
+
+    it('accepts the byte order mark that Windows editors write', () => {
+      fs.readFileSync = () => '\uFEFF{"db_path": "/tmp/bom.db"}';
+      expect(loadConfig().db_path).toBe('/tmp/bom.db');
     });
 
     it('silently returns defaults for ENOENT without console.error', () => {
@@ -246,6 +264,98 @@ describe('config.js', () => {
       expect(cfg.ranking.trust).toBe(DEFAULTS.ranking.trust);
       expect(cfg.ranking.recall).toBe(DEFAULTS.ranking.recall);
     });
+  });
+
+  describe('getConfig in a running process', () => {
+    it('keeps the last good settings while the file is broken, and says so once', () => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {}),
+        write = (text, seconds) => {
+          fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+          fs.writeFileSync(CONFIG_PATH, text);
+          fs.utimesSync(CONFIG_PATH, seconds, seconds);
+        },
+        now = Date.now() / 1000;
+      try {
+        write('{"context_limit": 7}', now);
+        expect(getConfig().context_limit).toBe(7);
+        write('{"context_limit": 8', now + 10);
+        expect(getConfig().context_limit).toBe(7);
+        expect(getConfig().context_limit).toBe(7);
+        expect(spy).toHaveBeenCalledTimes(1);
+        write('{"context_limit": 9}', now + 20);
+        expect(getConfig().context_limit).toBe(9);
+      } finally {
+        spy.mockRestore();
+        fs.rmSync(CONFIG_PATH, { force: true });
+      }
+    });
+
+    it('throws on every call when there are no settings yet', () => {
+      fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+      fs.writeFileSync(CONFIG_PATH, '{"db_path": ');
+      resetConfigCache();
+      try {
+        expect(() => getConfig()).toThrow(CONFIG_PATH);
+        expect(() => getConfig()).toThrow(CONFIG_PATH);
+      } finally {
+        fs.rmSync(CONFIG_PATH, { force: true });
+      }
+    });
+  });
+
+  it('a command with a broken config exits with 1, says where, and creates no database', () => {
+    const { spawnSync } = require('child_process'),
+      home = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lapis-broken-config-')),
+      memoryDir = path.join(home, '.pi', 'memory'),
+      stats = () =>
+        spawnSync(process.execPath, [path.join(__dirname, '..', 'memory-store.js'), 'stats'], {
+          encoding: 'utf8',
+          env: { ...process.env, LAPIS_HOME: home },
+        });
+    try {
+      fs.mkdirSync(memoryDir, { recursive: true });
+      fs.writeFileSync(path.join(memoryDir, 'config.jsonc'), '{\n  "db_path": "~/shared.db"\n  "context_limit": 3\n}');
+      const broken = stats();
+      expect(broken.status).toBe(1);
+      expect(broken.stderr).toContain(`${path.join(memoryDir, 'config.jsonc')}: line 3, column 3: `);
+      expect(fs.readdirSync(memoryDir)).toEqual(['config.jsonc']);
+
+      fs.writeFileSync(path.join(memoryDir, 'config.jsonc'), '{\n  "db_path": "~/shared.db", // ours\n}');
+      expect(stats().status).toBe(0);
+      expect(fs.existsSync(path.join(home, 'shared.db'))).toBe(true);
+      expect(fs.existsSync(path.join(memoryDir, 'memory.db'))).toBe(false);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('with a broken config every hook skips its event with one line on stderr', () => {
+    const { spawnSync } = require('child_process'),
+      home = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lapis-broken-hooks-')),
+      memoryDir = path.join(home, '.pi', 'memory'),
+      hook = (args, payload) =>
+        spawnSync(process.execPath, [path.join(__dirname, '..', 'memory-store.js'), ...args], {
+          encoding: 'utf8',
+          env: { ...process.env, LAPIS_HOME: home },
+          input: JSON.stringify({ session_id: 's1', cwd: home, prompt: 'fix the parser', ...payload }),
+        });
+    try {
+      fs.mkdirSync(memoryDir, { recursive: true });
+      fs.writeFileSync(path.join(memoryDir, 'config.jsonc'), '{"db_path": ');
+      for (const run of [
+        hook(['claude-code', 'hook', 'SessionStart'], { source: 'startup' }),
+        hook(['claude-code', 'hook', 'UserPromptSubmit']),
+        hook(['claude-code', 'hook', 'Stop']),
+        hook(['hermes', 'hook'], { hook_event_name: 'on_session_start' }),
+        hook(['hermes', 'hook'], { hook_event_name: 'pre_llm_call', extra: { user_message: 'hello' } }),
+      ]) {
+        expect(run).toMatchObject({ status: 0, stdout: '' });
+        expect(run.stderr).toMatch(/^[^\n]*config\.jsonc: line 1, column \d+: [^\n]*\n$/);
+      }
+      expect(fs.readdirSync(memoryDir)).toEqual(['config.jsonc']);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   describe('LAPIS_HOME env override', () => {

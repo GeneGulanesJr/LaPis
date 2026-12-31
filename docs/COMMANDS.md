@@ -13,7 +13,7 @@ lapis <command> [--option value ...]
 **Options**
 
 - `--name value` and `--name=value` mean the same. Use `=` for a value that starts with `--`.
-- Type a switch the way the tables show it: some stand alone (`--yes`), others need the word `true` (`--refresh true`). In the other form it may be ignored without a message, and so may an option that LaPis doesn't know.
+- A switch works alone (`--refresh`) and with the word `true` (`--refresh true`). An option that LaPis doesn't know may be ignored without a message.
 - `--project` is the name that memories are filed under. Memory commands don't derive it from the folder: without it, `save` files a memory under no project, and an agent that works in a project normally doesn't get to see it.
 - `--repo` is the name that a repo or a docs folder was indexed under.
 
@@ -31,9 +31,9 @@ An observation is one saved memory: a title, a text, a type, a project, a scope 
 | Command | Purpose |
 | --- | --- |
 | `save --title T --content C [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--session-id ID] [--force]` | Save a memory. Defaults: type `manual`, scope `project`, no project, the latest session. If a memory with a similar title exists, nothing is saved: see [Duplicates](#duplicates). |
-| `save-classified --title T --content C [--classification auto\|guard\|moderate\|triage\|email] [--on-injection refuse\|save_as_security_block] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--force]` | Let a DecisionMCP service judge the text, then save it. Without that service it refuses short texts and relabels long ones: see [Classified saves](#classified-saves). |
+| `save-classified --title T --content C [--classification auto\|guard\|moderate\|triage\|email] [--on-injection refuse\|save_as_security_block] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--force]` | Let a DecisionMCP service judge the text, then save it. Without that service it saves unchecked, with a warning: see [Classified saves](#classified-saves). |
 | `update --id ID [--title T] [--content C] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--expires-at TIME] [--clear-expiry] [--current-project NAME] [--allow-cross-project]` | Change the given fields of a memory in place. The edit history keeps the old title, text, type, scope and expiry. |
-| `delete --id ID [--hard] [--current-project NAME] [--allow-cross-project]` | Hide a memory from search and context. `get` still shows it until a cleanup purges it after 30 days, but no command restores it. `--hard` removes it and its history from LaPis at once, but the text stays readable in the file `memory.db`. If it held a password or a key, run `lapis compact` twice, because the first run leaves its words in the file, and change the password or key too. |
+| `delete --id ID [--hard] [--current-project NAME] [--allow-cross-project]` | Hide a memory from search and context. `get` still shows it until a cleanup purges it after 30 days, but no command restores it. `--hard` removes it and its history from LaPis at once, but the text stays readable in the file `memory.db` until the next `lapis compact`. If it held a password or a key, run that right away, and change the password or key too. |
 | `get --id ID[,ID…] [--full-history true] [--session-id ID] [--current-project NAME] [--allow-cross-project]` | Show a memory in full, with edit history, relations and linked code. Several IDs return `{ memories, errors }`. Old values are cut to 200 characters unless you pass `--full-history true`; `--session-id` records that the memory was useful. |
 | `search --query TEXT [--project NAME] [--type TYPE] [--scope project\|personal] [--limit N] [--session-id ID] [--include-code]` | Find memories by their words, 10 by default, in all projects unless you name one. See [How search works](#how-search-works). |
 | `context [--project NAME] [--query TEXT] [--topic-key KEY] [--limit N] [--token-budget N] [--truncate-chars N] [--context-window N] [--deep] [--all-projects]` | Load a project's memories (5 by default, `context_limit`), its last 5 sessions and 3 personal memories. `--query` picks memories that contain any of its words and adds up to 3 from other projects and matches topic keys too; `--topic-key` only decides between memories that were recalled equally often. Without `--project`, or with `--all-projects`, it ignores the query and lists the most recalled memories of every project. |
@@ -53,17 +53,17 @@ Options that several commands share:
 - `--expires-in` takes hours, days, weeks or months of 30 days: `12h`, `7d`, `2w`, `1m`. `--expires-at` takes a UTC time as `YYYY-MM-DD HH:MM:SS` and does not check it: another format can count as expired already. An expired memory is gone from search and context, and the next cleanup (session end, `compact` or `dream`) deletes it for good.
 - `--project` ignores upper and lower case in `search`, but not in `context`, `brief` and the duplicate check.
 - `--current-project` makes `get`, `update` and `delete` refuse a memory of another project, unless it is personal or you add `--allow-cross-project`. The MCP tools always set it.
-- With `--token-budget`, `context` looks at up to three times `--limit` memories and shortens texts to fit. `--truncate-chars` sets how short; `--context-window` derives that from the model's window. `--deep` doubles the number of memories, but never goes above 30; it needs `--query`, `--topic-key` or all projects.
+- With `--token-budget`, `context` looks at up to three times `--limit` memories and shortens texts to fit. `--truncate-chars` sets how short; `--context-window` derives that from the model's window. `--deep` looks at twice as many memories; the token budget stays the same.
 
 ### Duplicates
 
-`save` compares the new title with 20 memories of the same type and project (of all projects when you give none): those with the same topic key first, then the newest. When two titles share 60% or more of their three-letter sequences (`dedup.warning_threshold`), nothing is saved. The answer then has `"status": "potential_duplicate"` and up to three `matches`; the exit code is still 0.
+`save` compares the new title with all memories of the same type and project (of all projects when you give none). When two titles share 60% or more of their three-letter sequences (`dedup.warning_threshold`), nothing is saved. The answer then has `"status": "potential_duplicate"` and up to three `matches`, the most similar first; the exit code is still 0.
 
 `update` the match, or save again with `--force`, which skips the check. LaPis never merges memories on save, and it does not compare their texts.
 
 ### How search works
 
-`search` uses the first 8 words of the query that count (`search.fts_terms`): no stop words, nothing shorter than three letters. It looks for them in title, text, type, project and topic key. Words must match whole: `retry` does not find `retries`.
+`search` uses the first 8 words of the query that count (`search.fts_terms`): no stop words, nothing shorter than three letters. It looks for them in title, text, type, project and topic key. Words must match whole: `retry` does not find `retries`. Upper and lower case and accents make no difference: `resume` finds `Résumé`. A query that is one piece of Chinese, Japanese or Thai text without spaces goes straight to step 4.
 
 1. Memories with every word come first.
 2. If they do not fill `--limit`, memories with more than half of the words follow. They have `partial: true` and a `snippet` instead of `content`. Session logs (`progress`, `accomplished`, `session_summary`) are left out of this group unless `--type` names them.
@@ -76,17 +76,17 @@ Within a group, the best `3 × limit` text matches (200 at most, `context.search
 
 ### Classified saves
 
-`save-classified` needs a running [DecisionMCP](https://github.com/GeneGulanesJr/DecisionMCP) service, which LaPis neither ships nor starts. It asks `http://127.0.0.1:8765` and waits 5 seconds at most; the `LAPIS_DECISIONMCP_*` [variables](CONFIGURATION.md#environment-variables) change that. The `memory-save-classified` tool of Pi and MCP runs this command.
+`save-classified` asks a [DecisionMCP](https://github.com/GeneGulanesJr/DecisionMCP) service, which LaPis neither ships nor starts, at `http://127.0.0.1:8765`. It waits 5 seconds at most; the `LAPIS_DECISIONMCP_*` [variables](CONFIGURATION.md#environment-variables) change that. The `memory-save-classified` tool of Pi and MCP runs this command.
 
 `auto` (default) picks the classifier: `email` when a line near the top is a mail header such as `Subject:`; `triage` for a ticket number, `Status:`, `Priority:` or `Severity:`; `guard` for one paragraph under 800 characters; `moderate` for the rest.
 
-| Classifier | Service answers | Service does not answer |
+| Classifier | Service judges the text | Service gets the text but gives no verdict |
 | --- | --- | --- |
 | `guard` | Saved, unless the text looks like a prompt injection. Then it is refused; with `--on-injection save_as_security_block` it is saved as a `bugfix` with topic key `security-blocks`. | Treated like an injection: refused by default. |
 | `moderate` | Saved, whatever the verdict. | Saved as a `bugfix` with topic key `moderation-blocks`. The [Dream Cycle](DREAM_CYCLE.md) merges three or more of these in one project. |
 | `triage`, `email` | Saved. | Saved, with a `decision_warning`. |
 
-`LAPIS_DECISIONMCP_ENABLED=false` skips the service: everything is saved as given, with a `decision_warning`. The verdict and its confidence are only reported, not stored. Without `--project` the memory goes to a project named `unknown`.
+If no service can be reached, or `LAPIS_DECISIONMCP_ENABLED=false` skips it, everything is saved as given, and a `decision_warning` says that the text was not classified and why. The verdict and its confidence are only reported, not stored. Without `--project` the memory goes to a project named `unknown`.
 
 ## Passive Capture
 
@@ -103,12 +103,12 @@ These commands build and search the code index. [`code-indexing.md`](code-indexi
 
 | Command | Purpose |
 | --- | --- |
-| `index-repo --path P [--name X] [--async true] [--mode full] [--progress]` | Build the index of the repo in folder `P` from scratch. `X`, by default the folder's name, is what the other commands call it, and the project its memories are filed under: read [Names](code-indexing.md#names) before you choose another one. With 500 or more files to index (`async_index_file_threshold`), `--async true` or `--mode full` it runs as a [background job](code-indexing.md#background-jobs) and returns a job ID. `--progress` prints JSON lines on stderr, but not for a job. |
+| `index-repo --path P [--name X] [--async] [--mode full] [--progress]` | Build the index of the repo in folder `P` from scratch. `X`, by default the folder's name, is what the other commands call it, and the project its memories are filed under: read [Names](code-indexing.md#names) before you choose another one. A name that another existing folder uses is refused, with a free one as a suggestion. With 500 or more files to index (`async_index_file_threshold`), `--async` or `--mode full` it runs as a [background job](code-indexing.md#background-jobs) and returns a job ID. `--progress` prints JSON lines on stderr, but not for a job. |
 | `index-repo-async --path P [--name X] [--mode full\|incremental]` | The same, always as a job. `incremental` updates the index that `X` already has. |
 | `reindex-repo --repo X [--mode incremental\|full] [--changed-paths LIST] [--progress]` | Bring an index up to date: only files whose content changed are parsed again. `full` [starts from scratch](code-indexing.md#full-and-incremental-runs), and not as a job. `--changed-paths src/a.js,src/b.js` checks only these files and then takes the index as current for the checked-out commit. |
 | `health-code-repo --repo X` | Is the index [current](code-indexing.md#when-the-index-is-out-of-date) and complete? Shows `stale`, new or deleted files (`scan.indexed_file_delta`), files that failed (`error`) or gave no symbols (`zero_symbols`), and a `health_score` from 0 to 1. |
 | `index-status --job N` | A job's `status` (`running`, `completed`, `error` or `cancelled`), files done, current file and error. |
-| `list-index-jobs [--running true] [--limit N]` | The 20 newest jobs, or all that are marked as running. A job whose process was killed stays `running`. |
+| `list-index-jobs [--running] [--limit N]` | The 20 newest jobs, or all that are marked as running. A job whose process was killed stays `running`. |
 | `cancel-index --job N` | Stop a job, but only one that the same LaPis process started. That makes it useful as an MCP tool. In a shell it prints `false`: stop the command that runs the job instead. |
 | `list-code-repos` | All indexed repos with their folder, files and symbols. `indexed_at` is when a repo was first added, `updated_at` when its index last changed. |
 | `remove-code-repo --repo X` | Delete the index of a repo. Your files and memories stay. |
@@ -139,7 +139,7 @@ Checks to run around a code change. They read the code index: run `index-repo` f
 | `runtime-ingest --repo X --coverage <path>` | Store how often each function ran, from an Istanbul/NYC JSON report (`coverage-final.json`): `hot` from 1,000 hits, `warm` from 100, else `cold`. Other formats, such as lcov, do not work. Functions link to the index by absolute path and name, so use a report from this checkout. |
 | `hot-symbols --repo X [--limit 20]` | Functions stored as hot or warm, most hits first. |
 | `cold-symbols --repo X [--limit 20]` | Functions stored as cold, fewest hits first. |
-| `blast --repo X --symbol <name>` | One risk level for changing a symbol, from the number of callers up to two steps away: `medium` from 5, `high` from 10, `critical` from 20, one level more when it is hot. Also lists likely tests. Ignore `docs_affected`, which can name another repo's docs, and `routes_affected`, a placeholder. For the affected files and symbols use `blast-radius`. |
+| `blast --repo X --symbol <name>` | One risk level for changing a symbol, from the number of callers up to two steps away: `medium` from 5, `high` from 10, `critical` from 20, one level more when it is hot. Also lists likely tests and up to 10 indexed docs of the repo that mention the symbol (`docs_affected`). Ignore `routes_affected`, a placeholder. For the affected files and symbols use `blast-radius`. |
 | `stale-flags --repo X` | Likely leftover switches in the indexed `.js` and `.ts` files: `if (true)`, `if (false)`, checks such as `FEATURE_X === 'enabled'`, and `if (!x)` blocks that start with a comment and have an `else`. It matches text, so comments and strings show up too. |
 
 What `dupes`, `enrich-symbols` and `runtime-ingest` store is lost for every file that is indexed again, so run them again after a reindex. Claude Code reindexes changed files at session start.
@@ -151,7 +151,7 @@ What `dupes`, `enrich-symbols` and `runtime-ingest` store is lost for every file
 - `risk` counts matches; it does not judge the change. `high` means five code matches or two duplicate warnings. `medium` means two code matches, four related files, or any duplicate warning or memory. If coverage marks one of the top three files as hot or warm, it goes up one level.
 - `recommended_action`: one sentence that names the symbol to extend or to start from, or says that nothing similar was found.
 
-Only the first 500 characters of the task are searched. Pi and Claude Code run a preflight by themselves when a prompt asks for a code change in an indexed repo, with the limits from [`context.preflight`](CONFIGURATION.md#context-budget-context). But a prompt that contains a word such as `file`, `module`, `path`, `hook`, `where`, `location`, `implementation`, `decision` or `choose` counts as a question and gets none, for example "Add a function that loads the config file". Then the agent has to run it.
+Only the first 500 characters of the task are searched. Pi and Claude Code run a preflight by themselves when a prompt asks for a code change in an indexed repo, with the limits from [`context.preflight`](CONFIGURATION.md#context-budget-context). They go by verbs such as `add`, `fix`, `change`, `move` or `remove`, so "Add a function that loads the config file" gets one. A prompt that only asks something gets none, for example "How do I add a hook?", and a task without such a verb can be missed. Then the agent has to run it.
 
 ### Audit findings
 
@@ -203,7 +203,7 @@ Where it appears:
 
 | Command | Purpose |
 | --- | --- |
-| `proof-state [--verifier NAME] [--path <dir>]` | Show the latest run of each checker and prover for the git work tree at `--path`: totals, failures and the files changed since. Also `memory-code` mode `proof-state`. |
+| `proof-state [--verifier NAME] [--path <dir>]` | Show the latest run of each checker and prover for the git work tree at `--path`: totals, failures and the files changed since. Leaves out a checker that `package.json` no longer names, unless you ask for it with `--verifier`. Also `memory-code` mode `proof-state`. |
 | `capture-checks --command <cmd> [--output <text>] [--ok true] [--path <dir>]` | Record a [check result](#check-results-everyday-projects) from a command line and what it printed. The hooks call this. Leave out `--output` when it printed nothing; `--ok true` means it exited with 0. |
 | `verify-ingest --report <path> [--format gnatprove\|neutral] [--path <dir>]` | Store [prover results](#prover-results) for the current commit. |
 | `verify-scan [--base <ref>] [--path <dir>]` | Look for changes that [bypass a prover](#prover-bypass-scan). Exits with 1 when it finds a serious one. |
@@ -224,9 +224,10 @@ When the agent runs a check in its shell tool, Claude Code and Pi record the res
 What is recorded:
 
 - `tsc`, `vue-tsc`, `eslint`, `vitest`, `jest` and `pytest`, by name or through an npm, pnpm, yarn or bun script called `test`, `lint`, `typecheck`, `type-check` or `check` (also `test:unit`). Not `make test`, `pnpm -r test` or `turbo run lint`.
-- Their default output. LaPis can't read JSON reporters or `pytest -q`.
-- In Claude Code, only output of up to about 30,000 characters. Longer output reaches LaPis without its end, where the totals are, so the run is not recorded. Use a shorter reporter, such as `npx vitest run --reporter=dot`.
-- ESLint errors, not warnings. Vitest, Jest and pytest are judged by the failures they print, not by their exit status.
+- Their default output, and `pytest -q`. LaPis can't read JSON reporters, or `pytest -qq`, which prints no totals.
+- Long output too. Claude Code cuts it after 30,000 characters but saves all of it to a file, and LaPis reads the end of that file (up to 4 MB, `verification.max_output_chars`).
+- Only checks in the foreground. A command in the background, or one that Claude Code moved there after its timeout, has no result that LaPis sees.
+- ESLint errors, not warnings. Vitest, Jest and pytest are judged by what they print, not by their exit status. An unhandled error in Vitest is a failure. So is too little coverage (Vitest, Jest, pytest-cov), but not in a partial run. A pytest run in which no test ran is not recorded.
 - Only runs in a git repository with a commit, and only errors in its files.
 
 `tsc` and ESLint print nothing when all is well, so a clean run is recorded only when its success is visible:
@@ -241,7 +242,8 @@ Otherwise, as in `npx tsc --noEmit | tail -3; ls`, only failures are recorded.
 Which run counts:
 
 - The newest run of a checker, per git work tree: a check in a worktree says nothing about the main checkout.
-- A Vitest or Jest run with fewer test files, or a pytest run with fewer tests, than the largest of the last 20 is a **partial run**. It can't clear the failures of the last full run; only another full run can. For up to 20 runs after you delete test files, full runs look partial too.
+- A Vitest or Jest run with fewer test files, or a pytest run with fewer tests, than the largest of the last 20 is a **partial run**. It can't clear the failures of the last full run; only another full run can. Failures in files that you deleted are forgotten, and deleted Vitest and Jest files no longer count towards a full run. After you delete pytest tests, full runs can look partial for up to 20 runs.
+- A checker that `package.json` no longer names, for example Jest after a move to Vitest, no longer counts.
 - For `tsc` and ESLint LaPis can't tell, so a run on fewer files does clear older failures.
 - A file counts as changed since a run when its content differs from what the checker saw.
 
@@ -362,11 +364,11 @@ The `memory-code` tool runs the same commands. Its modes have the command's name
 | ------- | ------- |
 | `import-graph --repo X [--file F] [--depth N] [--direction imports\|importers\|both]` | With `--file`: all import edges from and to that file. With `--depth` 2 to 5 (default 1): the files it imports (`downstream`) and the files that import it (`upstream`); `--direction` works only here. Without `--file`: the first 500 edges of the repo. |
 | `call-hierarchy --repo X --symbol S [--file F] [--direction callers\|callees] [--depth N]` | Who calls a symbol (default), or what it calls, 3 levels deep (at most 5). A callee's `confidence` goes from 1 (resolved through an import or scope) to 0.7 (only the name matched); 0.5 means not resolved, such as a library call. If several symbols share the name it takes the first by path and says so (`disambiguated`); `--file` picks one. |
-| `blast-radius --repo X --symbol S [--file F] [--depth N] [--top N]` | Files and symbols a change can reach through calls, imports, `extends`/`implements` and re-exports, highest `reachability` first. 3 levels deep (at most 5), 50 files and 50 symbols. If several symbols share the name it fails and lists them; `--file` picks one, unless both are in the same file. |
-| `dead-code --repo X [--min-confidence N] [--include-tests true]` | Files that no entry file imports, directly or indirectly, and the symbols in them that nothing calls. `--min-confidence 0.3` (default 0.5) adds uncalled symbols in all other files. See [how it decides](#how-dead-code-decides). |
+| `blast-radius --repo X --symbol S [--file F] [--depth N] [--top N]` | Files and symbols a change can reach through calls, imports, `extends`/`implements` and re-exports, highest `reachability` first. Files that often changed in the same commits as the symbol's file are listed too, as a hint: signal `cochange`, low `reachability`. 3 levels deep (at most 5), 50 files and 50 symbols. If several symbols share the name it fails and lists them; `--file` picks one, unless both are in the same file. |
+| `dead-code --repo X [--min-confidence N] [--include-tests]` | Files that no entry file imports, directly or indirectly, and the symbols in them that nothing calls. `--min-confidence 0.3` (default 0.5) adds uncalled symbols in all other files. See [how it decides](#how-dead-code-decides). |
 | `complexity --repo X [--symbol S]` | Cyclomatic complexity, nesting depth, parameters and lines of code of every function and method, highest first, or of one. Up to 4 is `low`, up to 10 `medium`, above that `high`. An unknown `--symbol` returns the whole list. |
 | `outline --repo X --file F` | The symbols of a file, grouped by class, with lines, signature and complexity. For a folder with two or more indexed files: its files, at most [`search.outline_files`](CONFIGURATION.md#index-quality-symbol_body_lines-search) (100). |
-| `churn --repo X [--file F] [--days N] [--refresh true]` | Commits per file from git in the last 90 days: the 50 most changed files, or one file. The counts are stored for each `--days` value and reused until `--refresh true` or a full reindex. |
+| `churn --repo X [--file F] [--days N] [--refresh]` | Commits per file from git in the last 90 days: the 50 most changed files, or one file. The counts are stored for each `--days` value and reused until `--refresh` or a full reindex. |
 
 What the results leave out:
 
@@ -386,7 +388,7 @@ It follows imports from these entry files:
 
 A symbol that nothing calls scores 0.33, plus 0.34 when its file is unreachable, so 0.67 is the maximum. Symbols of a re-exported file don't count as uncalled.
 
-Symbols in test files are left out unless you pass `--include-tests true`; `dead_files` lists test files either way. Here and in `untested`, a test file is one in a `test`, `tests`, `spec` or `__tests__` folder, or one named like `a.test.js`, `a_spec.rb` or `test_a.py`.
+Symbols in test files are left out unless you pass `--include-tests`; `dead_files` lists test files either way. Here and in `untested`, a test file is one in a `test`, `tests`, `spec` or `__tests__` folder, or one named like `a.test.js`, `a_spec.rb` or `test_a.py`.
 
 ## Code Analytics
 
@@ -394,24 +396,26 @@ Symbols in test files are left out unless you pass `--include-tests true`; `dead
 
 | Command | Purpose |
 | ------- | ------- |
-| `hotspots --repo X [--top N] [--days N]` | The 20 functions with the highest complexity × log10(1 + commits): `critical` from 20, `high` from 10, `medium` from 5. Run `churn` with the same `--days` (90) first: only files with stored churn are ranked, and `coding-context` and `churn --file` store just one file. |
+| `hotspots --repo X [--top N] [--days N]` | The 20 functions with the highest complexity × log10(1 + commits): `critical` from 20, `high` from 10, `medium` from 5. Run `churn` for the whole repo with the same `--days` (90) first; without it the list is empty and a note says so. |
 | `cycles --repo X` | Groups of files that import each other in a loop, largest first. |
-| `importance --repo X [--top N] [--scope DIR]` | The 20 symbols with the highest PageRank over calls, a score that is high for what many others depend on; `--scope src` keeps one folder. Calls matched only by name count too, so a symbol that shares its name with a builtin (`split`) can rank high. Pi and the MCP server keep their first ranking until they restart, even after a reindex. |
+| `importance --repo X [--top N] [--scope DIR]` | The 20 symbols with the highest PageRank over calls, a score that is high for what many others depend on; `--scope src` keeps one folder. Calls matched only by name count too, so a symbol that shares its name with a builtin (`split`) can rank high. |
 | `coupling --repo X [--file F] [--min-ca N] [--sort-by instability\|afferent\|efferent]` | For each file: how many files import it (`afferent`), how many it imports (`efferent`), and `instability`, the second as a share of both: `stable` up to 0.3, `unstable` from 0.7. `--min-ca` leaves out files with fewer importers. |
 | `extractable --repo X [--min-complexity N] [--min-callers N] [--top N]` | Refactoring candidates: up to 20 functions with a complexity of at least 5 that are called from at least 2 files. |
 | `hierarchy --repo X --symbol S [--direction both\|ancestors\|descendants]` | The class a method belongs to (`ancestors`) and the members of a class (`descendants`). It doesn't follow `extends`: `blast-radius` on a class lists its subclasses. |
-| `signal-chains --repo X [--kind http\|cli] [--symbol S] [--max-depth N]` | HTTP routes and, from each, the first resolved call at every step, 5 steps deep. `--symbol` keeps the chains that reach a symbol. It [misses most routes](#what-signal-chains-finds). |
+| `signal-chains --repo X [--kind http\|cli] [--symbol S] [--max-depth N]` | HTTP routes and, from each, the first resolved call at every step, 5 steps deep. `--symbol` keeps the chains that reach a symbol. See [which routes it finds](#what-signal-chains-finds). |
 | `layer-violations --repo X [--rules JSON]` | Imports that break your [layer rules](#layer-rules). Without rules the list is empty, with a note. |
-| `winnow --repo X [--kind K] [--file-glob G] [--name-regex R] [--min-complexity N] [--min-churn N] [--min-callers N] [--min-pagerank N] [--sort-by pagerank\|complexity\|churn\|callers] [--top N]` | The 20 symbols with the highest PageRank that pass every filter you give. `--kind` is a symbol kind, such as `function` or `class`. `--file-glob` is matched against absolute paths, so start it with `*` (`'*/src/db/*'`). `--min-churn` counts commits in the stored 90-day churn. |
+| `winnow --repo X [--kind K] [--file-glob G] [--name-regex R] [--min-complexity N] [--min-churn N] [--min-callers N] [--min-pagerank N] [--sort-by pagerank\|complexity\|churn\|callers] [--top N]` | The 20 symbols with the highest PageRank that pass every filter you give. `--kind` is a symbol kind, such as `function` or `class`. `--file-glob` is matched against absolute paths, so start it with `*` (`'*/src/db/*'`). `--min-churn` and `--sort-by churn` use the stored 90-day churn: run `churn` first, or the list is empty and a note says so. |
 | `ast-patterns --repo X [--category C] [--pattern P] [--limit N]` | [Code smells](#code-smells) in the indexed symbols, at most 200. |
 | `provenance --repo X --symbol S` | The commits and authors behind the symbol's current lines (`git blame`), newest first, at most 50. Each commit gets a label from its message, such as `feature`, `bugfix` or `refactor`. If several symbols share the name it takes one of them without saying so. |
-| `untested --repo X [--min-confidence N] [--include-private true]` | Symbols that no test file calls, judged from the call graph (for real coverage, see `runtime-ingest`). `untested_confidence` is 1 when no test imports the file either, 0.7 when one does, and 0.4 when a test reaches the symbol through one other function; the default minimum is 0.5. Leaves out names that start with `_` (unless `--include-private true`) and everything in `main.js`, `index.js`, `cli.js`, `app.js` and `server.js`. |
+| `untested --repo X [--min-confidence N] [--include-private]` | Symbols that no test file calls, judged from the call graph (for real coverage, see `runtime-ingest`). `untested_confidence` is 1 when no test imports the file either, 0.7 when one does, and 0.4 when a test reaches the symbol through one other function; the default minimum is 0.5. Leaves out names that start with `_` (unless `--include-private`) and everything in `main.js`, `index.js`, `cli.js`, `app.js` and `server.js`. |
 | `pr-risk --repo X [--base REF] [--branch REF]` | A [risk score](#how-pr-risk-scores) for what `--branch` (`HEAD`) committed since it left `--base` (`main`). Uncommitted edits don't count. |
 | `coding-context --repo X --symbol S \| --file F [--depth N] [--top N] [--days N]` | What to know before an edit, in one call: outline, callers, callees, blast radius, imports, complexity, churn, coupling, authors, likely tests, a risk level with its reasons, and the cards the repo's own map has for the file (see [Repo maps](COMMANDS.md#repo-maps)). 2 levels deep (at most 5), 25 rows per list (at most 200), 90 days of churn. `--symbol` also takes `Class.method`; if several match, it prefers the one in `--file`, then functions, methods and classes. |
 
 ### What `signal-chains` finds
 
-A route counts only when it is on the line that declares a symbol, as in `const users = app.get('/users', …)`. A plain `app.get('/users', …)` statement is not a symbol, so it is missed. Any other `.get('text')` call on such a line, for example `params.get('status')`, is taken for a route. `--kind cli` looks for Python decorators, which the index doesn't store, so it finds nothing.
+Routes that a JavaScript or TypeScript file registers on an app or a router, with the path written out: `app.get('/users', list)`, also behind middlewares, with an inline function, with a wrapper such as `asyncHandler(list)`, and as `router.route('/users').get(list)`. `app.use('/api', router)` is a `USE` entry of its own; `/api` is not added to the routes of that router.
+
+An app or router is one that the file creates (`express()`, `Router()`, `fastify()`, `new Hono()`, `new Koa()`, `polka()`), or one named `app`, `router`, `server`, `fastify` or ending in `App`, `Router` or `Server`. So `axios.get('/users', options)` doesn't count. `--kind cli` looks for Python decorators, which the index doesn't store, so it finds nothing.
 
 ### Layer rules
 
@@ -431,16 +435,16 @@ A file belongs to the first layer that has one of its `paths` anywhere in the fi
 
 ### Code smells
 
-`ast-patterns` measures nesting and length on the whole symbol. The other checks search its stored text: the first [50 lines](CONFIGURATION.md#index-quality-symbol_body_lines-search), without the line that declares it. The line numbers they report are therefore approximate.
+`ast-patterns` measures nesting, nested loops and length on the whole symbol. The other checks search its stored text: the first [50 lines](CONFIGURATION.md#index-quality-symbol_body_lines-search), without the line that declares it. The line numbers they report are therefore approximate.
 
 | Category | Reports |
 | -------- | ------- |
 | `error_handling` | Empty `catch (…)` blocks, but not `catch {}`. |
-| `quality` | Every function written on one line, empty or not (an empty one over two lines is missed), and reassigned parameters. |
+| `quality` | Every function written on one line, empty or not (an empty one over two lines is missed), except abstract methods, and reassigned parameters. |
 | `complexity` | Nesting of 5 or more, and functions of 100 lines or more. |
 | `security` | `eval` and `new Function`, and strings that contain `password`, `secret`, `token` or `api_key`. |
 | `maintenance` | `//` comments with `TODO`, `FIXME` or `HACK`, and unexplained numbers. |
-| `performance` | Three nested loops. It finds none, because the stored text has no indentation. |
+| `performance` | Functions with three or more loops inside each other. It goes by indentation, so it misses minified code. |
 
 `--pattern` adds your own checks, separated by commas: `call:NAME`, `string:REGEX` (which can't contain a comma), `nesting:N` and `lines:N`. A pattern it can't read is skipped without a message. `--category custom` runs only your patterns:
 
@@ -458,9 +462,9 @@ lapis ast-patterns --repo my-project --category custom --pattern 'call:fetch,lin
 | Untested symbols, as a share of the whole repo | 20% | all |
 | Lines added and deleted | 10% | 500 |
 
-`low` goes up to 0.3, `medium` up to 0.6, `high` up to 0.8, then comes `critical`. Every indexed symbol in a changed file counts as changed. Without test files, the weight of the fourth signal goes to the first three. The last signal is 0 for a diff that only adds or only deletes lines.
+`low` goes up to 0.3, `medium` up to 0.6, `high` up to 0.8, then comes `critical`. Every indexed symbol in a changed file counts as changed. Without test files, the weight of the fourth signal goes to the first three. Without a repo-wide `churn` run the third signal counts as 0 or too low, and a note says so.
 
-"No changed files detected" can also mean that a branch name has a character that the command doesn't accept, such as `#` or `@`.
+A branch or commit that git doesn't know is an error.
 
 ## Documentation
 
@@ -468,7 +472,7 @@ Markdown (`.md`, `.mdx`) and HTML (`.html`, `.htm`) files are split into section
 
 | Command | Purpose |
 | --- | --- |
-| `index-docs --path P --name X [--mode full\|incremental] [--ignore GLOB]` | Index the docs in folder `P` as doc repo `X`, except [files that are left out](#files-left-out). `full`, the default, rebuilds the index. `incremental` rebuilds it only when a doc was added, changed or removed. A folder has one index and a name belongs to one folder. A full run with a new name renames the index; an incremental run does so only when a doc changed. A name that another folder uses replaces that folder's index, but only if this folder has none yet: otherwise the command fails, so run `remove-doc-repo` first. |
+| `index-docs --path P --name X [--mode full\|incremental] [--ignore GLOB]` | Index the docs in folder `P` as doc repo `X`, except [files that are left out](#files-left-out). `full`, the default, rebuilds the index. `incremental` rebuilds it only when a doc was added, changed or removed. A folder has one index: a new name renames it. A name that another folder uses is refused as long as that folder exists; if the docs have moved, the new folder takes the name over. |
 | `reindex-docs --repo X [--mode full\|incremental] [--ignore GLOB]` | The same for an existing doc repo. `--ignore` is not remembered, so pass it again. |
 | `list-doc-repos` | Every doc repo with its folder, its number of files and sections, and when it was last rebuilt (`updated_at`). |
 | `remove-doc-repo --repo X` | Remove a doc repo from the index. The files stay. |
@@ -479,8 +483,8 @@ Markdown (`.md`, `.mdx`) and HTML (`.html`, `.htm`) files are split into section
 | `broken-links --repo X` | Links to a file or heading that does not exist. Web links are not checked. |
 | `glossary --repo X [--term T]` | One term or all of them. A term is written as `**Term** — definition`; `:` or `-` works too. If a term is defined twice, the first one counts. |
 | `code-examples --query Q --repo X [--lang L]` | Up to 10 fenced code blocks in Markdown that contain the text `Q`. `--lang` must equal the language after the fence. |
-| `tutorial-path --section ID --repo X` | Meant to follow a tutorial from step to step. At the moment it returns only the section you name. |
-| `doc-orphans --repo X [--include-same-doc true]` | Sections of heading level 2 and deeper that no other file links to. With `--include-same-doc true`, links from the same file count as well, and level 1 is listed too. |
+| `tutorial-path --section ID --repo X` | The way through a tutorial from this section on: the page that its `Next: [Title](page.md)` link names, then up to 5 later pages of the same series, such as `02-setup.md` after `01-install.md`. Of each page you get the first section with the same heading level. |
+| `doc-orphans --repo X [--include-same-doc]` | Sections of heading level 2 and deeper that no other file links to. With `--include-same-doc`, links from the same file count as well, and level 1 is listed too. |
 | `doc-coverage --repo X [--doc-repo Y]` | How many functions, methods and constants of code repo `X` the docs mention, as a heading or as `name(`. Lists up to 20 of each kind, documented and not. `Y` defaults to the doc repo with the same name. |
 | `stale-pages --repo X` | Docs changed or deleted since they were indexed. New files are not listed. |
 | `doc-duplicates --repo X` | Sections with exactly the same text. Headings without text of their own show up as one group. |
@@ -493,7 +497,7 @@ Ask a plain question; there are no search operators. Common words and words unde
 - If they are fewer than `--top`, sections with more than half of the words follow.
 - If no section has them all, you get sections with any of them, and the result says `"degraded": "or"`.
 
-Only whole words match, in upper or lower case: `refund` does not find `refunds`. Words with accented letters are often missed. The `description`, `entity` and `status` fields in a page's YAML header are searched too.
+Only whole words match: `refund` does not find `refunds`. Upper and lower case and accents make no difference. Chinese, Japanese and Thai have no spaces, so there a whole run of text counts as one word. The `description`, `entity` and `status` fields in a page's YAML header are searched too.
 
 `--level` is the heading level, 1 to 6. `--role` is LaPis' guess at the kind of section, from its heading and first lines: `tutorial`, `api`, `how_to`, `concept`, `troubleshooting`, `changelog`, `faq`, `example` or `other`, and in HTML also `navigation` or `landing`.
 
@@ -518,7 +522,7 @@ A link ties a memory to a code symbol or file. Its trust, from 0 to 1, falls whe
 | `related --id ID` | List the memories linked to the same symbols or files as this one, up to 5 for each. `--memory-id` means the same as `--id`. |
 | `record-recall --session-id ID --memory-id ID` | Mark a memory as recalled in a session, so that `session-end --auto true` raises its trust. The Dream Cycle does not count this as a recall. |
 
-If `sync-code-trust` fails with "Failed to run git diff", the commit of its last sync no longer exists, for example after a rewritten history or a fresh clone. Remove the repo with `remove-code-repo` and index it again; the links keep their trust.
+If the commit of the last sync no longer exists, for example after a rewritten history or a fresh clone, `sync-code-trust` starts over at HEAD like a first run. The answer says so (`"baseline_lost": true`): what changed in between is not checked, and no trust score changes.
 
 ### How trust changes
 
@@ -563,8 +567,8 @@ Workspaces are a list of names that you keep by hand. No other command reads tha
 | --- | --- |
 | `init` | Create the database or upgrade its schema, and print its path. Other commands do this by themselves. |
 | `dream` | Run the [Dream Cycle](DREAM_CYCLE.md) now, over all projects: hide replaced memories and automatic ones that nobody used, and merge three or more on one topic. Prints every memory it hid, with id and reason. In Pi: `/memory-dream`. |
-| `compact` | Run the full [compaction](DREAM_CYCLE.md#compaction) now: delete expired and old rows, shrink the database file and optimize the search indexes. LaPis does most of this whenever a session ends. |
-| `cleanup-sessions [--yes] [--project NAME] [--keep-last N] [--include-dream] [--bypass-age-gates]` | Report the session records of each project. Changes nothing without `--yes`; see [below](#cleaning-up-sessions). |
+| `compact` | Run the full [compaction](DREAM_CYCLE.md#compaction) now: delete expired and old rows, optimize the search indexes and rewrite the database file, so that nothing deleted can be read in it any more. LaPis does most of this whenever a session ends. |
+| `cleanup-sessions [--yes] [--dry-run] [--project NAME] [--keep-last N] [--include-dream] [--bypass-age-gates]` | Report the session records of each project. Changes nothing without `--yes`, or with `--dry-run`; see [below](#cleaning-up-sessions). |
 | `prune-orphan-rows [--yes]` | Report rows whose parent row is gone (left by deletes made with foreign keys off). With `--yes`, apply each foreign key's own `ON DELETE` rule: delete the row or clear the reference. Rows without such a rule stay and are listed as `remaining`. |
 | `dashboard` | Print memory health as JSON; see [below](#dashboard-output). No options. In Pi: `/dashboard`. |
 
@@ -572,11 +576,11 @@ Workspaces are a list of names that you keep by hand. No other command reads tha
 
 `cleanup-sessions --yes` does this:
 
-1. Deletes all but the newest 10 session records of each project, with their stored prompts. Open sessions and sessions with saved memories are deleted too; the memories stay. `--keep-last` changes the 10. At least 5 are kept. Above 25 it has no effect, because step 3 deletes ended sessions beyond the newest 25: raise `retention.sessions` first to keep more. `--project` limits this step to one project.
+1. Deletes all but the newest 10 records of ended sessions in each project, with their stored prompts. Sessions with saved memories are deleted too; the memories stay, and so does every open session. `--keep-last` changes the 10. At least 5 are kept. Above 25 it has no effect, because step 3 deletes ended sessions beyond the newest 25: raise `retention.sessions` first to keep more. `--project` limits this step to one project.
 2. With `--include-dream`, runs the Dream Cycle over all projects. `--bypass-age-gates` drops its 7-day waiting periods.
 3. Runs `compact` over all projects.
 
-There is no undo for the deleted records. The help also lists `--dry-run`, but the command ignores it: `--dry-run --yes` deletes. Leave out `--yes` for a dry run. Its `sessionsToPrune` can be a few too high.
+There is no undo for the deleted records. Without `--yes`, or with `--dry-run`, the command only reports: `sessionsToPrune` is the number of records that step 1 would delete in a project.
 
 ### Dashboard output
 
@@ -612,7 +616,7 @@ What is kept depends on how the command starts:
 
 pnpm, yarn and bun count like npm. The last two rows also keep up to 50 lines that mention an error, a warning, a TODO or the like, and leave shorter outputs whole.
 
-`lapis run` doesn't save the rest anywhere, so use `--raw` when you need it. It gives the command no input and reads the first 2,000,000 characters of each output stream (`"truncated": true` when there was more). After 120 seconds it kills the command and sets `"timedOut": true`. It exits with the command's own exit code, but with 0 when the command was killed.
+`lapis run` doesn't save the rest anywhere, so use `--raw` when you need it. It gives the command no input and reads the first 2,000,000 characters of each output stream (`"truncated": true` when there was more). After 120 seconds it kills the command and sets `"timedOut": true`. It exits with the command's own exit code. If a signal killed the command, that is 128 plus the signal's number, for example 137; after the timeout it is 124.
 
 The `output_compression.*` settings don't apply to `lapis run`. In Pi, the output of the `bash` tool is shortened by the same rules without a command: see [Output compression](CONFIGURATION.md#output-compression-output_compression).
 
@@ -642,7 +646,7 @@ lapis claude-code <subcommand> [flags]
 
 | Subcommand | Purpose |
 | --- | --- |
-| `install [--global] [--bin <command or path>] [--mcp-name <name>] [--no-claude-md] [--auto-allow] [--daemon] [--daemon-port <port>]` | Set up the MCP server, the hooks and a short `CLAUDE.md` text for the project in the current folder. Run it again after an update: it replaces its own entries and keeps yours. Before you switch to or from `--global` or a `--bin` path, run `uninstall`, or both sets of hooks run. |
+| `install [--global] [--bin <command or path>] [--mcp-name <name>] [--no-claude-md] [--auto-allow] [--daemon] [--daemon-port <port>]` | Set up the MCP server, the hooks and a short `CLAUDE.md` text for the project in the current folder. Run it again after an update: it replaces its own entries and keeps yours. An install of another kind (`--global`, or a `--bin` path) replaces the earlier one in this project. It leaves alone a settings file that is in git, and the install for all projects: then every hook runs twice, and `install` says so. |
 | `uninstall [--global] [--mcp-name <name>]` | Remove what `install` added to this project, under any server name, and stop the daemon. `--global` removes the user-wide install instead. `--mcp-name` is only needed to clean up the `--auto-allow` rule of a renamed server that is already gone. |
 | `doctor [--mcp-name <name>]` | Check the SQLite module, the database, the MCP server entry and its command, the hooks, and the session state folder. Exits with 1 when a check fails. Pass `--mcp-name` if you installed with it. |
 | `start [--port <port>] [--host <host>] [--detached]` | Start the optional [daemon](CLAUDE_CODE.md#daemon), by default on `127.0.0.1:9100`. It runs in the foreground until Ctrl+C; `--detached` starts it in the background and waits up to 15 seconds until it answers. A daemon that already runs is kept, also when you ask for another port. A `--host` other than this machine needs an [API key](CONFIGURATION.md#http-server-configuration). |
@@ -668,7 +672,7 @@ Commands for the [Hermes Agent](https://hermes-agent.nousresearch.com/) integrat
 
 | Command | Purpose |
 | --- | --- |
-| `hermes install [--home <dir>] [--mcp-name <name>] [--no-hooks] [--no-skill]` | Add the MCP server, five hooks with their consent, and the skill to the Hermes home: `--home`, else `$HERMES_HOME`, else `~/.hermes`. Afterwards change `LAPIS_HOME` as [`HERMES.md`](HERMES.md#lapis_home) says; `doctor` does not check that. Running it again replaces its own entries and nothing else. `--mcp-name` sets the name of the MCP server (default `lapis`); the skill keeps naming the tools `mcp_lapis_*`. To rename an installed server, run `hermes uninstall` with the old name first, or both stay. |
+| `hermes install [--home <dir>] [--mcp-name <name>] [--no-hooks] [--no-skill]` | Add the MCP server, five hooks with their consent, and the skill to the Hermes home: `--home`, else `$HERMES_HOME`, else `~/.hermes`. The server gets the home of your `lapis`, so that [all agents use one database](HERMES.md#lapis_home); `doctor` checks this. Running it again replaces its own entries and nothing else. `--mcp-name` sets the name of the MCP server (default `lapis`); the skill keeps naming the tools `mcp_lapis_*`. To rename an installed server, run `hermes uninstall` with the old name first, or both stay. |
 | `hermes doctor [--home <dir>] [--mcp-name <name>]` | Check every part that `install` writes, the database and the `better-sqlite3` module. Exits with 1 when a check fails. Parts left out with `--no-hooks` or `--no-skill` count as failed. |
 | `hermes uninstall [--home <dir>] [--mcp-name <name>]` | Remove what `install` wrote and leave the rest, memories included. Give the same `--mcp-name` as for `install`. |
 | `hermes hook` | Called by Hermes, not by you. Reads one event as JSON from stdin; prints a block decision, context or nothing. |

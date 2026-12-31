@@ -174,7 +174,7 @@ describe('review fixes', () => {
           branch: 'HEAD; echo pwned',
           base: 'main',
         });
-      expect(result.note).toBe('No changed files detected.');
+      expect(result).toEqual({ error: expect.stringContaining('failed') });
     });
   });
 

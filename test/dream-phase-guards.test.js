@@ -162,6 +162,100 @@ describe('dream phase guards (#281)', () => {
   });
 });
 
+describe('dream leaves saved memories alone', () => {
+  it('Phase 7: does not merge a personal memory into project memories on the same topic', async () => {
+    const { dispatch } = require('../src/cli/gateway'),
+      save = async (title, scope) =>
+        (
+          await dispatch('save', {
+            title,
+            content: `${title}: quillfeather rule`,
+            type: 'preference',
+            project: PROJECT,
+            scope,
+            'topic-key': 'guard-topic-scope',
+            force: true,
+          })
+        ).id,
+      first = await save('Build flags of this repo', 'project'),
+      personal = await save('How I like commits', 'personal'),
+      second = await save('Release steps of this repo', 'project');
+
+    dream(deps());
+
+    for (const id of [first, personal, second]) {
+      expect(isDeleted(id)).toBe(false);
+    }
+    const elsewhere = await dispatch('context', { project: 'some-other-project', query: 'quillfeather' });
+    expect(JSON.stringify(elsewhere.personal)).toContain('How I like commits');
+  });
+
+  it('Phase 6: hides status titles only when LaPis detected the memory by itself', () => {
+    const detected = '**What**: Auto-detected architecture choice (confidence: high)',
+      saved = seed({ title: 'Architecture choice: Approved vendors only' }),
+      savedToo = seed({ title: 'Constraint identified: Two issues block the release' }),
+      noise = seed({ title: 'Architecture choice: Done! All tests pass', content: detected });
+
+    dream(deps());
+
+    expect(isDeleted(saved)).toBe(false);
+    expect(isDeleted(savedToo)).toBe(false);
+    expect(isDeleted(noise)).toBe(true);
+  });
+});
+
+describe('compact removes deleted text from the database files', () => {
+  const { dispatch } = require('../src/cli/gateway'),
+    // A search index stores a word without the letters it shares with the word before it, so look for the rest.
+    filesWith = (word) => {
+      const dbPath = dbModule.getDbPath(),
+        dir = path.dirname(dbPath);
+      return fs
+        .readdirSync(dir)
+        .filter((f) => f.startsWith(path.basename(dbPath)))
+        .filter((f) =>
+          fs.readFileSync(path.join(dir, f)).toString('latin1').toLowerCase().includes(word.slice(2).toLowerCase()),
+        );
+    };
+
+  it('after delete --hard, in one run', async () => {
+    const words = ['Quokkasecret', 'Jackalopenote', 'Wyvernedited'],
+      { id } = await dispatch('save', {
+        title: `The ${words[0]}`,
+        content: words[1],
+        type: 'config',
+        project: PROJECT,
+      });
+    await dispatch('update', { id, content: words[2] });
+    await dispatch('delete', { id, hard: true });
+    expect(words.map((w) => filesWith(w).length > 0)).toEqual([true, true, true]);
+
+    expect((await dispatch('compact')).ok).toBe(true);
+
+    expect(words.map(filesWith)).toEqual([[], [], []]);
+  });
+
+  it('after removing a code repo and a doc repo, in one run', async () => {
+    const words = ['Vexillologyfn', 'Yttriumcomment', 'Kookaburraheading', 'Umbrellabirdtext'],
+      repo = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-compact-repo-'));
+    fs.writeFileSync(path.join(repo, 'a.js'), `/** ${words[1]} */\nfunction ${words[0]}() { return 1; }\n`);
+    fs.writeFileSync(path.join(repo, 'guide.md'), `# ${words[2]}\n\n**${words[3]}**: a term.\n`);
+    try {
+      expect((await dispatch('index-repo', { path: repo, name: 'compact-repo' })).error).toBeUndefined();
+      expect((await dispatch('index-docs', { path: repo, name: 'compact-repo' })).error).toBeUndefined();
+      expect((await dispatch('remove-code-repo', { repo: 'compact-repo' })).removed).toBe(true);
+      expect(JSON.stringify(await dispatch('remove-doc-repo', { repo: 'compact-repo' }))).toContain('"removed":true');
+      expect(words.map((w) => filesWith(w).length > 0)).toEqual([true, true, true, true]);
+
+      expect((await dispatch('compact')).ok).toBe(true);
+
+      expect(words.map(filesWith)).toEqual([[], [], [], []]);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('session pruning keeps open sessions', () => {
   it('runCompactCheap never deletes a session that has not ended', () => {
     const { runCompactCheap } = require('../src/memory-domain/compaction'),

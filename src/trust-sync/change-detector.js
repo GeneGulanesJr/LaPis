@@ -74,6 +74,16 @@ function updateTrustHead(deps, repoId, headCommit) {
   }
 }
 
+/** Whether git says that the repo has no such commit. A timeout or a missing git does not count. */
+function commitIsGone(repoPath, commit) {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: repoPath, stdio: 'ignore', timeout: 5000 });
+    return false;
+  } catch (e) {
+    return Number.isInteger(e.status);
+  }
+}
+
 /**
  * Detects changed symbols by comparing stored trust_head against current HEAD.
  * Uses git diff + the built-in code index (zero external dependencies).
@@ -119,6 +129,20 @@ function detectChangedSymbols(deps, repoName) {
       ok: true,
       repo: repoName,
       message: 'HEAD unchanged, nothing to sync',
+      old_head: storedHead,
+      new_head: currentHead,
+      changedSet: new Set(),
+    };
+  }
+
+  // A rewritten history or a fresh clone can drop that commit. Start over like a first run, or no sync would work again.
+  if (commitIsGone(repoPath, storedHead)) {
+    updateTrustHead(deps, repoId, currentHead);
+    return {
+      ok: true,
+      repo: repoName,
+      message: `The commit of the last sync (${storedHead.slice(0, 7)}) no longer exists. Trust sync starts over at HEAD (${currentHead.slice(0, 7)}): what changed in between was not checked, and no trust score changed.`,
+      baseline_lost: true,
       old_head: storedHead,
       new_head: currentHead,
       changedSet: new Set(),

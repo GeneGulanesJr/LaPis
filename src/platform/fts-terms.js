@@ -1,13 +1,17 @@
 'use strict';
 
 /**
- * Turns free text into terms FTS5 can match: lowercase [a-z0-9] words without
- * stop words, so no FTS operator or punctuation ever reaches MATCH (#380).
+ * Turns free text into terms FTS5 can match: lowercase words of letters and digits
+ * without stop words, so no FTS operator or punctuation ever reaches MATCH (#380).
+ * Accents stay in: FTS5 folds them in the query exactly as in its index.
  * Shared by memory search and doc search.
  */
 
 const { getConfig } = require('../../config'),
   DEFAULT_TERMS = 8,
+  WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu,
+  // Written without spaces, so FTS5 takes a whole run of such text for one word.
+  UNSPACED_RE = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmr}\p{scx=Mymr}]/u,
   // Common words that don't help search
   STOP_WORDS = new Set(
     (
@@ -23,23 +27,31 @@ const { getConfig } = require('../../config'),
 /** The terms joined with spaces (an implicit AND in FTS5); '' when no word is usable. */
 function extractFtsTerms(query) {
   const configured = parseInt(getConfig().search?.fts_terms, 10),
-    unique = [
-      ...new Set(
-        query
-          .toLowerCase()
-          .replace(/[^a-z0-9\s]/g, ' ')
-          .split(/\s+/)
-          .filter((w) => w.length > 2 && !STOP_WORDS.has(w)),
-      ),
-    ];
+    words = query.normalize('NFC').toLowerCase().match(WORD_RE) || [];
+  // One word of unspaced text is left to the substring search, which also finds it inside a longer run.
+  if (words.length === 1 && UNSPACED_RE.test(words[0])) {
+    return '';
+  }
   // Use up to `search.fts_terms` most meaningful terms, so FTS5's implicit AND is not over-constrained.
-  return unique.slice(0, configured > 0 ? configured : DEFAULT_TERMS).join(' ');
+  return [...new Set(words.filter((w) => w.length > 2 && !STOP_WORDS.has(w)))]
+    .slice(0, configured > 0 ? configured : DEFAULT_TERMS)
+    .join(' ');
+}
+
+/** Lowercase and without accents on Latin letters, like FTS5 stores words. */
+function fold(text) {
+  return text
+    .normalize('NFD')
+    .replace(/(?<=\p{Script=Latin})\p{M}+/gu, '')
+    .toLowerCase();
 }
 
 /** Whether a text contains more than half of the terms: the bar for a partial match worth showing unasked. */
 function matchesMost(text, terms) {
-  const words = new Set(text.toLowerCase().match(/[a-z0-9]+/g));
-  return terms.filter((term) => words.has(term)).length > terms.length / 2;
+  const folded = fold(text),
+    words = new Set(folded.match(WORD_RE)),
+    contains = (term) => (UNSPACED_RE.test(term) ? folded.includes(term) : words.has(term));
+  return terms.filter((term) => contains(fold(term))).length > terms.length / 2;
 }
 
 module.exports = { extractFtsTerms, matchesMost };

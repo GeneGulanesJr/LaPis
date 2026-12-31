@@ -1249,7 +1249,6 @@ describe('context.js SQL parameter verification', () => {
       limit = params[params.length - 1];
     expect(obsCall).toBeDefined();
 
-    // Deep mode: min(5 * CROSS_PROJECT_DEEP_MULTIPLIER, CROSS_PROJECT_DEEP_MAX)
     expect(limit).toBeGreaterThan(5);
   });
 
@@ -1739,21 +1738,6 @@ describe('context.js exact SQL verification', () => {
     expect(obsCall).toBeDefined();
   });
 
-  it('context: deep mode uses Math.min for cross-project limit', () => {
-    const sqlJson = vi.fn(() => []),
-      obsCall = (() => {
-        context(mockDeps({ sqlJson }), { 'all-projects': 'true', deep: 'true', limit: '2' });
-
-        return sqlJson.mock.calls.find((c) => c[0].includes("scope = 'project'"));
-      })(),
-      limit = (() => {
-        expect(obsCall).toBeDefined();
-
-        return obsCall[1][obsCall[1].length - 1];
-      })(); // Deep limit = min(2 * MULTIPLIER, MAX)
-    expect(limit).toBeLessThanOrEqual(CONTEXT.CROSS_PROJECT_DEEP_MAX);
-  });
-
   it('context: token budget = 0 skips budget stats', () => {
     const sqlJson = vi.fn(() => []),
       r = context(mockDeps({ sqlJson }), { project: 'p', 'token-budget': '0' });
@@ -2234,25 +2218,12 @@ describe('search.js relations NoCoverage killers', () => {
 // Context.js — exact SQL formula verification
 // ═══════════════════════════════════════════════
 describe('context.js exact SQL formula', () => {
-  it('context: deep mode limit = min(limit*MULT, MAX)', () => {
+  it('context: deep mode limit = limit*MULT', () => {
     const sqlJson = vi.fn(() => []);
     context(mockDeps({ sqlJson }), { 'all-projects': 'true', deep: 'true', limit: '1' });
     const obsCall = sqlJson.mock.calls.find((c) => c[0].includes("scope = 'project'")),
       limit = obsCall[1][obsCall[1].length - 1];
     expect(limit).toBe(CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER);
-  });
-
-  it('context: deep topic limit uses Math.min with MAX', () => {
-    const sqlJson = vi.fn(() => []),
-      obsCall = (() => {
-        context(mockDeps({ sqlJson }), { project: 'p', query: 'auth', deep: 'true', limit: '1000' });
-
-        return sqlJson.mock.calls.find((c) => c[0].includes('topic_matches') && !c[0].includes('project != ?'));
-      })();
-    if (obsCall) {
-      const limit = obsCall[1][obsCall[1].length - 1];
-      expect(limit).toBeLessThanOrEqual(CONTEXT.CROSS_PROJECT_DEEP_MAX);
-    }
   });
 
   it('context: tokenBudget uses Number.isFinite check', () => {
@@ -3307,7 +3278,6 @@ describe('context.js remaining killers', () => {
   it('cross-project deep limit: limit * CROSS_PROJECT_DEEP_MULTIPLIER (not +)', () => {
     const sqlJson = vi.fn(() => []);
     // Limit=5, deep=true, all-projects=true
-    // CrossLimit = min(5 * MULT, MAX) = 5 * MULT (if < MAX)
     context(mockDeps({ sqlJson }), { 'all-projects': 'true', deep: 'true', limit: '5' });
     const obsCall = sqlJson.mock.calls.find(
         (c) => c[0].includes("scope = 'project'") && !c[0].includes('topic_matches'),
@@ -3316,28 +3286,24 @@ describe('context.js remaining killers', () => {
     expect(limit).toBe(5 * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER);
   });
 
-  it('cross-project deep limit: capped at CROSS_PROJECT_DEEP_MAX', () => {
+  it('cross-project deep limit: no fixed cap, so deep never reads less than the normal call', () => {
     const sqlJson = vi.fn(() => []);
-    // Limit=10000 should hit MAX cap
     context(mockDeps({ sqlJson }), { 'all-projects': 'true', deep: 'true', limit: '10000' });
     const obsCall = sqlJson.mock.calls.find(
         (c) => c[0].includes("scope = 'project'") && !c[0].includes('topic_matches'),
       ),
       limit = obsCall[1][obsCall[1].length - 1];
-    expect(limit).toBe(CONTEXT.CROSS_PROJECT_DEEP_MAX);
+    expect(limit).toBe(10000 * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER);
   });
 
-  it('topic deep limit: uses Math.min with MAX', () => {
+  it('topic deep limit: no fixed cap', () => {
     const sqlJson = vi.fn(() => []),
       obsCall = (() => {
         context(mockDeps({ sqlJson }), { project: 'p', query: 'auth', deep: 'true', limit: '10000' });
 
         return sqlJson.mock.calls.find((c) => c[0].includes('topic_matches') && !c[0].includes('project != ?'));
       })();
-    if (obsCall) {
-      const limit = obsCall[1][obsCall[1].length - 1];
-      expect(limit).toBe(CONTEXT.CROSS_PROJECT_DEEP_MAX);
-    }
+    expect(obsCall[1][obsCall[1].length - 1]).toBe(10000 * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER);
   });
 
   it('fetchCeiling: Math.max(limit, limit * 3) when budget > 0', () => {

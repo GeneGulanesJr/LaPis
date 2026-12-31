@@ -11,6 +11,9 @@ const DEFAULT_MAX_FILES = 20000;
 // an exact key name followed by end-of-path, or ended with a key extension.
 const SECRET_KEY_NAMES = new Set(['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519']);
 const SECRET_KEY_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx'];
+// Data files named after what they hold: credentials.json, serviceAccountKey.json, client_secret_1.json, sa-key.json.
+const DATA_FILE_RE = /\.(jsonc?|ya?ml)$/;
+const SECRET_DATA_NAME_RE = /credential|secret|service[-_.]?account|adminsdk|^token\.|(^|[-_.])key\./;
 
 function isSecretFilePath(filePath) {
   const s = filePath.toLowerCase();
@@ -27,7 +30,10 @@ function isSecretFilePath(filePath) {
       segStart = i + 1;
     }
   }
-  return SECRET_KEY_EXTENSIONS.some((ext) => s.endsWith(ext));
+  const name = s.slice(Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')) + 1);
+  return (
+    SECRET_KEY_EXTENSIONS.some((ext) => s.endsWith(ext)) || (DATA_FILE_RE.test(name) && SECRET_DATA_NAME_RE.test(name))
+  );
 }
 const SKIP_FILE_RE =
   /(^|[/\\])(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Gemfile\.lock|poetry\.lock|Cargo\.lock|composer\.lock|pipfile\.lock|bun\.lockb|bun\.lock|conan\.lock|mix\.lock|podfile\.lock|go\.sum|requirements\.txt\.lock|\.yarn\/integrity|package\.json|bower\.json|composer\.json|tsconfig\.json|tsconfig\.[^/\\]+\.json|jsconfig\.json|\.babelrc|babel\.config\.[^/\\]+|\.eslintrc|eslint\.config\.[^/\\]+|\.prettierrc|prettier\.config\.[^/\\]+|\.stylelintrc|manifest\.json|manifest\.webmanifest|\.node-version|\.nvmrc|\.tool-versions)$|\.lock$|\.lock\.json$/i;

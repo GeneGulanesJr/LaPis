@@ -9,6 +9,7 @@ const fs = require('node:fs'),
     describeAutoIndex,
     findRepoRoot,
     markerFile,
+    spawnDetachedIndex,
     COOLDOWN_MS,
     IN_PROGRESS_MS,
   } = require('../../src/claude-code/auto-index'),
@@ -135,10 +136,63 @@ describe('auto-index: maybeStartAutoIndex', () => {
     expect(spawnIndex.calls).toHaveLength(0);
   });
 
-  test('does nothing when an indexed repo already owns the name', () => {
-    const spawnIndex = fakeSpawn();
-    expect(start({ repos: [{ name: 'MyRepo', path: '/elsewhere/myrepo' }], spawnIndex }).status).toBe('indexed');
+  test('a second repo with the same folder name is left to the user: its memories would move to another name', () => {
+    const spawnIndex = fakeSpawn(),
+      first = path.join(tmp, 'other', 'myrepo'),
+      repos = [{ name: 'MyRepo', path: first }];
+    fs.mkdirSync(first, { recursive: true });
+    expect(start({ repos, spawnIndex }).status).toBe('indexed');
+    expect(
+      maybeRefreshDocIndex({ config: ENABLED, dir: markerDir, cwd: repo, repos, docRepos: [], spawnIndex }).status,
+    ).toBe('indexed');
+    expect(spawnIndex.calls).toEqual([]);
+  });
+
+  test('a repo that is indexed under another spelling of its path is not indexed again', () => {
+    const spawnIndex = fakeSpawn(),
+      link = path.join(tmp, 'link');
+    try {
+      fs.symlinkSync(repo, link);
+    } catch {
+      return; // Windows without the right to create links
+    }
+    const repos = [{ name: 'myrepo', path: link }];
+    expect(start({ repos, spawnIndex }).status).toBe('indexed');
+    expect(
+      maybeRefreshDocIndex({ config: ENABLED, dir: markerDir, cwd: repo, repos, docRepos: [], spawnIndex }).status,
+    ).toBe('indexed');
+  });
+
+  test('a moved repo is indexed again under its name', () => {
+    const spawnIndex = fakeSpawn(),
+      result = start({ repos: [{ name: 'myrepo', path: path.join(tmp, 'gone', 'myrepo') }], spawnIndex });
+    expect(result).toMatchObject({ status: 'started', name: 'myrepo' });
+  });
+
+  test('a git work tree with the folder name of its indexed main checkout gets no index of its own', () => {
+    const spawnIndex = fakeSpawn(),
+      tree = path.join(tmp, 'trees', 'myrepo'),
+      gitDir = path.join(repo, '.git', 'worktrees', 'myrepo');
+    fs.mkdirSync(tree, { recursive: true });
+    fs.mkdirSync(gitDir, { recursive: true });
+    fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${gitDir}\n`);
+    const opts = { cwd: tree, repos: [{ name: 'myrepo', path: repo }], docRepos: [], spawnIndex };
+    expect(start(opts).status).toBe('indexed');
+    expect(maybeRefreshDocIndex({ config: ENABLED, dir: markerDir, isAlive: () => false, ...opts }).status).toBe(
+      'indexed',
+    );
     expect(spawnIndex.calls).toHaveLength(0);
+  });
+
+  test('the background job indexes the repo, and its log is private', async () => {
+    const logFile = path.join(markerDir, 'myrepo.log'),
+      child = spawnDetachedIndex({ repoRoot: repo, name: 'myrepo', logFile });
+    await new Promise((resolve) => child.on('exit', resolve));
+    expect(fs.readFileSync(logFile, 'utf8')).toMatch(/"success": true,[^]*"repo": "myrepo"/);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(markerDir).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(logFile).mode & 0o777).toBe(0o600);
+    }
   });
 
   test('does nothing outside a git repo', () => {
@@ -277,20 +331,26 @@ describe('auto-index: maybeRefreshDocIndex', () => {
 
   test('leaves alone an index made by hand, and a name another repo uses', () => {
     const spawnIndex = fakeSpawn(),
-      other = path.join(tmp, 'other', 'myrepo');
+      other = path.join(tmp, 'other', 'myrepo'),
+      repos = [{ name: 'myrepo', path: repo }];
+    fs.mkdirSync(other, { recursive: true });
     for (const doc of [
       { name: 'myrepo', path: repo },
       { name: 'guides', path: path.join(repo, 'docs') },
       { name: 'myrepo', path: other },
     ]) {
-      expect(refresh({ spawnIndex, docRepos: [doc] }).status).toBe('indexed');
+      expect(refresh({ spawnIndex, repos, docRepos: [doc] }).status).toBe('indexed');
     }
     expect(spawnIndex.calls).toHaveLength(0);
     // Ours from before, but the name has gone to another repo since.
-    refresh({ spawnIndex });
-    const now = Date.now() + COOLDOWN_MS + 1;
-    expect(refresh({ spawnIndex, now, docRepos: [{ name: 'myrepo', path: other }] }).status).toBe('indexed');
+    refresh({ spawnIndex, repos });
+    const now = Date.now() + COOLDOWN_MS + 1,
+      docRepos = [{ name: 'myrepo', path: other }];
+    expect(refresh({ spawnIndex, now, repos, docRepos }).status).toBe('indexed');
     expect(spawnIndex.calls).toHaveLength(1);
+    // That repo has moved here.
+    fs.rmSync(other, { recursive: true });
+    expect(refresh({ spawnIndex, now, repos, docRepos }).status).toBe('started');
   });
 
   test('does nothing when disabled or outside a git repo', () => {

@@ -340,4 +340,50 @@ describe('services/search: snippet and partial fill (real database)', () => {
     expect(run('alpha beta')).toMatchObject({ degraded: 'or', results: [{ content: 'alpha only' }] });
     expect(run('gamma delta')).toMatchObject({ results: [], degraded: null });
   });
+
+  describe('words outside a to z', () => {
+    let latin, greek, russian, vietnamese, digits;
+
+    beforeEach(() => {
+      save('sum parsing', 'sum total'); // what "résumé parsing" used to look for
+      latin = save('Résumé parsing', 'Größe für die Straße prüfen');
+      greek = save('Αναζήτηση', 'Αγνοεί κεφαλαία γράμματα');
+      russian = save('Исправить поиск', 'Поиск терял буквы');
+      vietnamese = save('Tìm kiếm', 'mất một từ');
+      digits = save('Retry', 'HTTP 429 on port 8765');
+    });
+
+    it.each([
+      ['résumé parsing für Größe', () => latin],
+      ['RÉSUMÉ GRÖßE', () => latin],
+      ['resume', () => latin],
+      ['résumé'.normalize('NFD'), () => latin],
+      ['straße', () => latin],
+      ['ΑΝΑΖΉΤΗΣΗ', () => greek],
+      ['поиск буквы', () => russian],
+      ['một', () => vietnamese],
+      ['429 8765', () => digits],
+      ['"größe" (straße', () => latin],
+      ['-größe* NEAR ^straße:', () => latin],
+      ['größe AND straße OR NOT +prüfen', () => latin],
+    ])('finds %s', (query, expected) => {
+      expect(run(query).results[0].id).toBe(expected());
+      expect(ids(run(query))).toHaveLength(1);
+    });
+
+    it('counts words without their accents for a partial match', () => {
+      const partial = save('Resume', 'Große Datei');
+      expect(ids(run('résumé größe straße'))).toEqual([latin, partial]);
+    });
+
+    // FTS5 sees a whole run of Chinese or Japanese text as one word.
+    it('finds a Chinese or Japanese word inside a longer run', () => {
+      const alone = save('数据库', 'timeout'),
+        inside = save('我的数据库配置', 'timeout'),
+        mixed = save('ログイン', 'authの設定を修正');
+      expect(ids(run('数据库')).sort()).toEqual([alone, inside].sort());
+      expect(ids(run('数据库 timeout'))).toEqual([alone, inside]);
+      expect(ids(run('authの設定'))).toEqual([mixed]);
+    });
+  });
 });

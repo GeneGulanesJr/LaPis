@@ -5,9 +5,29 @@
  * Usage: node cli.js cleanup-sessions [--project X] [--dry-run] [--yes] [--keep-last N] [--include-dream] [--bypass-age-gates] [--json]
  */
 
-const SESSION_FLOOR = 5;
+const SESSION_FLOOR = 5,
+  isOn = (flag) => flag === true || flag === 'true';
 
-function triageReport(deps) {
+/** Reads the flags, for the CLI command and for this script alike. */
+function cleanupOptions(args) {
+  const keepLast = String(args['keep-last'] ?? 10);
+  // NaN used to flow into LIMIT ?/OFFSET ? and crash mid-transaction
+  // With a datatype mismatch (#304).
+  if (!/^\d+$/.test(keepLast)) {
+    return { error: `--keep-last must be a non-negative integer, got "${keepLast}"` };
+  }
+  return {
+    keepLast: Number(keepLast),
+    project: args.project || null,
+    yes: isOn(args.yes),
+    // Any value but "false" counts: a typo must not turn a dry run into a real one.
+    dryRun: String(args['dry-run'] ?? false) !== 'false',
+    includeDream: isOn(args['include-dream']),
+    bypassAgeGates: isOn(args['bypass-age-gates']),
+  };
+}
+
+function triageReport(deps, keepLast = 10) {
   const projects = deps.sqlJson(`
     SELECT project,
            COUNT(*) as session_count,
@@ -52,7 +72,7 @@ function triageReport(deps) {
       lastActivity: p.last_activity,
       orphanSessions: p.orphan_sessions,
       emptySessions: p.empty_sessions,
-      sessionsToPrune: Math.max(0, p.session_count - 5),
+      sessionsToPrune: Math.max(0, p.session_count - p.orphan_sessions - Math.max(keepLast, SESSION_FLOOR)),
     })),
     orphanPrompts: orphanPrompts[0]?.cnt || 0,
     observations,
@@ -61,15 +81,22 @@ function triageReport(deps) {
 }
 
 function cleanupSessions(deps, opts = {}) {
-  const { keepLast = 10, project = null, yes = false, includeDream = false, bypassAgeGates = false } = opts,
+  const {
+      keepLast = 10,
+      project = null,
+      yes = false,
+      dryRun = false,
+      includeDream = false,
+      bypassAgeGates = false,
+    } = opts,
     report = { ok: true, phases: {} },
     // Phase 0: Triage (always runs)
-    triage = triageReport(deps),
+    triage = triageReport(deps, keepLast),
     projects = project ? triage.projects.filter((p) => p.name === project) : triage.projects;
   report.triage = triage;
 
-  if (!yes) {
-    report.message = 'Dry run — use --yes to apply changes. Triage report above.';
+  if (!yes || dryRun) {
+    report.message = 'Dry run — nothing was changed. Use --yes without --dry-run to apply. Triage report above.';
     return report;
   }
 
@@ -91,7 +118,7 @@ function cleanupSessions(deps, opts = {}) {
           offset = effectiveKeep,
           toDelete = deps.sqlJson(
             `SELECT id FROM session_log
-         WHERE project = ?
+         WHERE project = ? AND ended_at IS NOT NULL
          ORDER BY started_at DESC
          LIMIT -1 OFFSET ?`,
             [proj.name, offset],
@@ -153,32 +180,20 @@ if (require.main === module) {
   ensureDb();
 
   (async () => {
-    const args = parseArgs(process.argv),
+    const args = parseArgs(
+        // parseArgs skips the command name of `cli.js <command>`, which this script does not have.
+        [process.argv[0], process.argv[1], '_', ...process.argv.slice(2)],
+      ),
       softDeleteObservation = (id) => obsDA.softDeleteObservation({ sqlJson, sqlRun, sqlRaw }, id),
       deps = { sqlJson, sqlRun, sqlRaw, withTransaction, softDeleteObservation },
-      opts = {
-        keepLast: (() => {
-          const raw = args['keep-last'];
-          if (!raw) {
-            return 10;
-          }
-          const parsed = parseInt(raw, 10);
-          // NaN used to flow into LIMIT ?/OFFSET ? and crash mid-transaction
-          // With a datatype mismatch (#304).
-          if (Number.isNaN(parsed) || parsed < 0) {
-            console.error(`cleanup-sessions: --keep-last must be a non-negative integer, got "${raw}"`);
-            process.exit(1);
-          }
-          return parsed;
-        })(),
-        project: args.project || null,
-        yes: args.yes === true,
-        includeDream: args['include-dream'] === true,
-        bypassAgeGates: args['bypass-age-gates'] === true,
-      },
+      opts = cleanupOptions(args),
       review = await (async () => {
-        if (!args.json && !args.yes) {
-          const report = triageReport(deps);
+        if (opts.error) {
+          console.error(`cleanup-sessions: ${opts.error}`);
+          process.exit(1);
+        }
+        if (!args.json && (!opts.yes || opts.dryRun)) {
+          const report = triageReport(deps, opts.keepLast);
           console.log(JSON.stringify(report, null, 2));
           process.exit(0);
         }
@@ -222,4 +237,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { triageReport, cleanupSessions };
+module.exports = { triageReport, cleanupSessions, cleanupOptions };

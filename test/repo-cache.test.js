@@ -1,4 +1,5 @@
-import { invalidateRepoCache, isRepoStale } from '../extensions/memory-layer/host/project-detector.ts';
+import { getKnownRepos, invalidateRepoCache, isRepoStale } from '../extensions/memory-layer/host/project-detector.ts';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,71 +7,82 @@ import { state } from '../extensions/memory-layer/state.ts';
 
 describe('repo-cache', () => {
   describe('isRepoStale', () => {
-    it('should return false for recently indexed repo', () => {
-      const repo = {
+    let dir;
+    const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim(),
+      commit = (message) => git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', message),
+      repo = (head_commit, repoPath = dir) => ({
         name: 'test',
-        path: '/nonexistent/path/that/will/not/stat',
-        indexed_at: new Date().toISOString(),
-        file_count: 10,
-        symbol_count: 50,
-      };
-      expect(isRepoStale(repo)).toBe(false);
-    });
+        path: repoPath,
+        // Older than every file: the age of the index is no reason.
+        indexed_at: '2020-01-01 00:00:00',
+        file_count: 60,
+        symbol_count: 60,
+        head_commit,
+      });
 
-    it('should return false when path does not exist', () => {
-      const repo = {
-        name: 'test',
-        path: '/nonexistent/path',
-        indexed_at: new Date().toISOString(),
-        file_count: 0,
-        symbol_count: 0,
-      };
-      expect(isRepoStale(repo)).toBe(false);
-    });
-
-    it('should return true when source files were modified after indexing', () => {
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-stale-'));
-      try {
-        const srcFile = path.join(tmpDir, 'index.js');
-        fs.writeFileSync(srcFile, 'console.log("hello")');
-
-        // Indexed 2 hours ago
-        const indexedAt = new Date(Date.now() - 7200000).toISOString(),
-          repo = {
-            name: 'test-stale',
-            path: tmpDir,
-            indexed_at: indexedAt,
-            file_count: 1,
-            symbol_count: 1,
-          };
-
-        // File was just modified (newer than indexed_at + 1hr threshold)
-        expect(isRepoStale(repo)).toBe(true);
-      } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-stale-'));
+      for (let i = 0; i < 60; i++) {
+        fs.writeFileSync(path.join(dir, `f${i}.js`), `export const x${i} = ${i};\n`);
       }
     });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    it('should return false when source files are older than indexing', () => {
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-fresh-'));
-      try {
-        const srcFile = path.join(tmpDir, 'index.js');
-        fs.writeFileSync(srcFile, 'console.log("hello")');
+    it('compares HEAD with the indexed commit, whatever the number of files', () => {
+      git('init', '-q');
+      git('add', '-A');
+      commit('first');
+      const indexed = git('rev-parse', 'HEAD');
+      expect(isRepoStale(repo(indexed))).toBe(false);
 
-        // Indexed just now
-        const indexedAt = new Date().toISOString(),
-          repo = {
-            name: 'test-fresh',
-            path: tmpDir,
-            indexed_at: indexedAt,
-            file_count: 1,
-            symbol_count: 1,
-          };
+      fs.writeFileSync(path.join(dir, 'f0.js'), '// edited, not committed\n');
+      expect(isRepoStale(repo(indexed))).toBe(false);
 
-        expect(isRepoStale(repo)).toBe(false);
-      } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-      }
+      git('add', '-A');
+      commit('second');
+      expect(isRepoStale(repo(indexed))).toBe(true);
+      expect(isRepoStale(repo(git('rev-parse', 'HEAD')))).toBe(false);
+
+      // A worktree is a checkout of its own.
+      const worktree = path.join(dir, 'wt');
+      git('worktree', 'add', '-q', '--detach', worktree, indexed);
+      expect(isRepoStale(repo(indexed, worktree))).toBe(false);
+    });
+
+    it('knows the indexed commit from the repo list: stale after a commit, fresh again after a reindex', async () => {
+      const { dispatch } = require('../src/cli/gateway'),
+        stale = async () => {
+          invalidateRepoCache();
+          return isRepoStale((await getKnownRepos()).find((r) => r.name === 'stale-chain'));
+        };
+      git('init', '-q');
+      git('add', '-A');
+      commit('first');
+      await dispatch('index-repo', { path: dir, name: 'stale-chain' });
+      expect(await stale()).toBe(false);
+      fs.writeFileSync(path.join(dir, 'README.md'), 'docs only\n');
+      git('add', '-A');
+      commit('second');
+      expect(await stale()).toBe(true);
+      await dispatch('reindex-repo', { repo: 'stale-chain' });
+      expect(await stale()).toBe(false);
+    });
+
+    it('calls an index without a commit stale as soon as there is one', () => {
+      git('init', '-q');
+      expect(isRepoStale(repo(null))).toBe(false);
+      git('add', '-A');
+      commit('first');
+      expect(isRepoStale(repo(null))).toBe(true);
+    });
+
+    it('makes no claim without git, for a missing folder, or when the indexed commit is unknown', () => {
+      expect(isRepoStale(repo(null))).toBe(false);
+      expect(isRepoStale(repo('abc', path.join(dir, 'gone')))).toBe(false);
+      git('init', '-q');
+      git('add', '-A');
+      commit('first');
+      expect(isRepoStale(repo(undefined))).toBe(false);
     });
   });
 

@@ -253,6 +253,29 @@ describe('code-index scanner hardening', () => {
     expect(result.skipReport.secret).toBe(1);
   });
 
+  it('skips JSON and YAML files that are named after the secrets in them, but no source code', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-scan-secrets-')),
+      secret = [
+        'credentials.json',
+        'google-credentials.yml',
+        'service-account.json',
+        'serviceAccountKey.json',
+        'client_secret_123.apps.googleusercontent.com.json',
+        'app-firebase-adminsdk-x1y2z.json',
+        'Secrets.yaml',
+        'token.json',
+        'sa-key.json',
+      ],
+      code = ['credentials.js', 'secrets.py', 'tokens.json', 'keyboard.json', 'config.yaml'];
+    for (const name of [...secret, ...code]) {
+      fs.writeFileSync(path.join(tmp, name), '{"a": 1}');
+    }
+    const result = scanRepository(tmp);
+    expect(result.files.map((f) => path.basename(f)).toSorted()).toEqual(code.toSorted());
+    expect(result.skipReport.secret).toBe(secret.length);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
   it('skips lock files and auto-generated non-code files', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-scan-lock-')),
       result = (() => {
