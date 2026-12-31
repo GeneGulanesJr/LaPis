@@ -69,11 +69,35 @@ describe('check output parsers (real output)', () => {
     expect(only('npm test', 'vitest-clean')).toMatchObject({ units: [], totals: { proved: 1, unproved: 0 } });
   });
 
+  it('Vitest: an error outside the tests fails the run, though every test passed', () => {
+    const r = only('npm test', 'vitest-error');
+    expect(r.totals).toMatchObject({ proved: 3, unproved: 1 });
+    expect(checks(r)).toEqual(['test/late.test.mjs: unhandled error ']);
+    const [none] = parseCheckOutput(
+      'npm test',
+      fixture('vitest-clean').replace('Tests  1', 'Type Errors  no errors\n Tests  1'),
+    );
+    expect(none.totals.unproved).toBe(0);
+  });
+
   it('Jest: failing file and test from the ● lines', () => {
     const r = only('npx jest', 'jest');
     expect(r.totals).toMatchObject({ proved: 2, unproved: 1 });
     expect(checks(r)).toEqual(['test/jmath.test.js: test math › fails on purpose']);
     expect(only('yarn test', 'jest-clean').totals).toMatchObject({ proved: 1, unproved: 0 });
+  });
+
+  // Wording of Jest 30 and, on the last two lines, of Jest 27 to 29.
+  it.each([
+    'Jest: Coverage for lines (50%) does not meet "global" threshold (90%)',
+    'Jest: Uncovered count for lines (12) exceeds global threshold (10)',
+    'Jest: Coverage data for ./src/cart.js was not found.',
+    'Jest: "global" coverage threshold for lines (90%) not met: 50%',
+  ])('Jest: too little coverage fails a run of all tests, not one of some: %s', (line) => {
+    const output = `${line}\n${fixture('jest-clean')}`,
+      jest = (text) => parseCheckOutput('npx jest --coverage', text)[0].totals;
+    expect(jest(output)).toMatchObject({ proved: 1, unproved: 1 });
+    expect(jest(output.replace('test suites.', 'test suites matching /cart/i.')).unproved).toBe(0);
   });
 
   it('pytest: default and -v, paths under rootdir', () => {
@@ -86,6 +110,62 @@ describe('check output parsers (real output)', () => {
       expect(checks(r)).toEqual(['/repo/pytests/test_calc.py: test test_broken - AssertionError: deliberate']);
     }
     expect(only('pytest', 'pytest-clean').totals).toMatchObject({ proved: 1, unproved: 0 });
+  });
+
+  it('pytest -q: no = around the summary, and paths relative to the folder', () => {
+    const r = only('pytest -q', 'pytest-q');
+    expect(r.totals).toMatchObject({ proved: 2, unproved: 1, tests: 3 });
+    expect(checks(r)).toEqual(['pytests/test_calc.py: test test_broken - AssertionError: deliberate']);
+  });
+
+  it.each([
+    ['1 passed in 0.01s', 1, 0, 1],
+    ['2 failed in 1.20s', 0, 2, 2],
+    ['1 error in 0.08s', 0, 1, null],
+    ['2 failed, 1 passed, 3 errors in 1.2s', 1, 5, 3],
+    ['1 passed, 1 warning in 0.00s', 1, 0, 1],
+    // The error is that of a test which passed, then failed to clean up.
+    ['1 passed, 1 skipped, 1 xfailed, 1 xpassed, 1 error in 0.02s', 1, 1, 4],
+    ['3 passed, 7 deselected, 2 rerun in 65.43s (0:01:05)', 3, 0, 3],
+    ['3 passed, 4 subtests passed in 90061.20s (1 day, 1:01:01)', 3, 0, 3],
+    ['1 skipped in 0.00s', 0, 0, 1],
+  ])('pytest: "%s", with and without =', (line, proved, unproved, tests) => {
+    for (const summary of [line, `===== ${line} =====`]) {
+      const [r] = parseCheckOutput('pytest -q', `.    [100%]\n${summary}\n`);
+      expect(r).toMatchObject({ verifier: 'pytest', totals: { proved, unproved, tests } });
+    }
+  });
+
+  it.each([
+    'no tests ran in 0.00s',
+    '1 deselected in 0.00s',
+    '2 tests collected in 0.00s',
+    '1 warning in 0.01s',
+    'processed 3 files in 1.25s',
+    '12 files passed in 1.25s',
+    'Build: 3 passed in 1.25s',
+    '3 passed in 1.25s, 2 slow',
+    '3 passed (1.25s)',
+    'found 2 errors in 3 files',
+  ])('"%s" is no result of a pytest run', (line) => {
+    expect(parseCheckOutput('pytest -q', `${line}\n`)).toEqual([]);
+    expect(parseCheckOutput('pytest', `===== ${line} =====\n`)).toEqual([]);
+  });
+
+  it('pytest: a suite has the same size with and without -q, and before and after a fix', () => {
+    const size = (output) => parseCheckOutput('pytest', output)[0].totals.tests;
+    // A file that skips itself is no item.
+    expect(size('collected 1 item / 1 skipped\n===== 1 passed, 1 skipped in 0.02s =====')).toBe(2);
+    expect(size('1 passed, 1 skipped in 0.02s')).toBe(2);
+    // A failed subtest is in `failed`, next to its test.
+    expect(
+      size(
+        'SUBFAILED(i=1) tests/test_subs.py::test_subs - assert 1 != 1\n' +
+          'FAILED tests/test_subs.py::test_subs - contains 1 failed subtest\n' +
+          '2 failed, 1 passed, 2 subtests passed in 0.02s',
+      ),
+    ).toBe(2);
+    expect(size('2 passed, 3 subtests passed in 0.01s')).toBe(2);
   });
 
   it('records how much each run covered', () => {
