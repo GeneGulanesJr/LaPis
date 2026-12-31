@@ -581,7 +581,7 @@ h3 {
   padding: 1.3rem;
   overflow-x: auto;
   border: 1px solid var(--line-strong);
-  color: var(--ink);
+  color: var(--panel);
   background: var(--ultramarine-deep);
   box-shadow: 3px 3px 0 var(--line);
   font-family: 'IBM Plex Mono', monospace;
