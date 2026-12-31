@@ -32,7 +32,7 @@ Node.js 20 or newer. npm downloads a prebuilt SQLite module (`better-sqlite3`); 
 
 ## Supported Integrations
 
-> **Version note.** These pages describe the `main` branch, which `pi install` gives you. The `npx` commands below install release 1.4.0, which differs: its guardrails are on, so agents are refused whole-file reads of indexed code until you set `LAPIS_GUARDRAILS=0`; `index-docs` also stores files that git ignores; and a killed session leaves no summary.
+> **Version note.** These pages describe the `main` branch, which `pi install` gives you. The `npx` commands below install release 1.4.0, which differs: its guardrails are on, so agents are refused whole-file reads of indexed code until you set `LAPIS_GUARDRAILS=0`; `index-docs` also stores files that git ignores; a killed session leaves no summary; and the tools in Hermes use a [database of their own](docs/HERMES.md#lapis_home).
 
 ### Pi Coding Agent Persistent Memory
 
@@ -62,7 +62,7 @@ npx -y @genegulanesjr/lapis hermes install
 npx -y @genegulanesjr/lapis hermes doctor   # check the install
 ```
 
-Then open `~/.hermes/config.yaml`, change `LAPIS_HOME` under `mcp_servers.lapis.env` to your home directory, and restart Hermes. Without this edit, the memories that Hermes saves go to a [database of their own](docs/HERMES.md#lapis_home) and don't come back in its prompts.
+Then restart Hermes.
 
 Setup, hooks and troubleshooting: [`docs/HERMES.md`](docs/HERMES.md).
 
@@ -191,11 +191,11 @@ Yes, as a native extension. See the [Pi guide](docs/PI.md).
 
 ### Does LaPis work with Hermes Agent?
 
-Yes. `lapis hermes install` adds the LaPis tools, hooks that put matching memories into every prompt, and a skill. It needs one edit afterwards: see the [Hermes guide](docs/HERMES.md#quick-start).
+Yes. `lapis hermes install` adds the LaPis tools, hooks that put matching memories into every prompt, and a skill. See the [Hermes guide](docs/HERMES.md).
 
 ### Where does LaPis store its memory?
 
-In the SQLite database `~/.pi/memory/memory.db`, which all your agents and projects share (Hermes after [one edit](docs/HERMES.md#lapis_home)). It is not encrypted. [What gets stored](docs/CONFIGURATION.md#what-gets-stored) lists everything LaPis writes, how long it stays and how to remove it.
+In the SQLite database `~/.pi/memory/memory.db`, which all your agents and projects share. It is not encrypted. [What gets stored](docs/CONFIGURATION.md#what-gets-stored) lists everything LaPis writes, how long it stays and how to remove it.
 
 ### Is LaPis an MCP server?
 

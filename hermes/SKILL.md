@@ -46,10 +46,12 @@ Use `read_file` and `search_files` for reading and exact names. Ask LaPis what t
 
 Nothing refreshes the index for you: run `reindex-repo` (docs: `reindex-docs`) after larger changes, and `mcp_lapis_memory_sync_code_trust` (`repo`) after git pull, checkout, merge or rebase.
 
+If `index-repo` refuses because another folder has the same name, it suggests a free `name`. Ask the user before you take it: the new memories of the folder are then filed under it.
+
 ## Pitfalls
 
 - Memories belong to the project folder Hermes was started in.
-- Memories from Pi or Claude Code are missing, or a repo indexed in a terminal is "not found": the tools use another database. Tell the user to set `LAPIS_HOME` under `mcp_servers.lapis.env` in Hermes' `config.yaml` to their home directory and restart Hermes.
+- Memories from Pi or Claude Code are missing, or a repo indexed in a terminal is "not found": the tools use another database. Tell the user to run `lapis hermes install` again and restart Hermes.
 - Error texts name CLI flags: `Missing --repo` means the argument `repo`.
 - LaPis refused a read or search: read with `offset` and `limit`, or use `outline` or `search`.
 - `mcp_lapis_memory_save_classified` needs a DecisionMCP service. Without one, use `mcp_lapis_memory_save`.

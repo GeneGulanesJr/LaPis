@@ -1,10 +1,10 @@
 // Extensions/memory-layer/hooks/output-compression.ts
 // oxlint-disable sort-imports
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { type ExtensionAPI, isBashToolResult } from '@earendil-works/pi-coding-agent';
+import { MEMORY_DIR, makePrivate } from '../../../config';
 import { state } from '../state';
 import { classifyCommand } from '../../../src/token-saver/classify-command';
 import { compressOutput } from '../../../src/token-saver/compress-output';
@@ -54,7 +54,7 @@ function contextWindowOf(ctx: any): number {
 /** Spill directory: next to the configured DB (`~/.pi/memory/spill` by default). */
 export function spillDirFor(config: CompressionConfig): string {
   const dbPath = config?.db_path;
-  return dbPath ? path.join(path.dirname(dbPath), 'spill') : path.join(os.homedir(), '.pi', 'memory', 'spill');
+  return path.join(dbPath ? path.dirname(dbPath) : MEMORY_DIR, 'spill');
 }
 
 /**
@@ -67,7 +67,8 @@ export function spillRawOutput(raw: string, config: CompressionConfig): { path: 
     fs.mkdirSync(dir, { recursive: true });
     const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16),
       file = path.join(dir, `${hash}.txt`);
-    fs.writeFileSync(file, raw);
+    fs.writeFileSync(file, raw, { mode: 0o600 });
+    makePrivate(dir, file);
     return { path: file, lines: raw.split('\n').length };
   } catch {
     return null;

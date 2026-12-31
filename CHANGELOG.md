@@ -152,6 +152,26 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   summary got today's date, and a session that had its own got a second one.
 - **Raw outputs in `~/.pi/memory/spill/` are deleted after 7 days.** They piled up
   forever.
+- **A mistake in `config.jsonc` no longer switches to the default database.** Commands
+  stop with exit code 1 and name line and column; hooks skip LaPis until it is
+  repaired. Trailing commas are allowed.
+- **Hermes' tools use the same database as your other agents.** Run
+  `lapis hermes install` again. Memories saved before stay in the old file, and the
+  installer says where that is.
+- **Two repos with the same folder name no longer take each other's index.** A name
+  belongs to a repo as long as its folder exists: `index-repo` and `index-docs` refuse
+  a taken one and suggest a free one. A moved repo keeps its name, also if its new
+  folder was indexed already (`UNIQUE constraint failed`).
+- **Only your account can read LaPis' files.** The folder, database, session files, logs
+  and spilled output had default permissions; existing ones are changed too.
+- **Secrets stay out of the code index.** `credentials.json`, service accounts and
+  similar JSON and YAML files were stored with their text. Run
+  `reindex-repo --mode full` to remove old copies, then `compact`.
+- **`LAPIS_DAEMON_URL` needs `https` for another machine,** because the hooks send
+  prompts, memories and the API key there.
+- `LAPIS_HOME` also moves Claude Code's session files and the daemon's lockfile.
+- `index-repo` refuses a home folder or `/` before it reads it. `--async` and
+  `--running` work without the word `true`.
 - `pi --print` no longer waits 2 seconds after its work is done.
 - **Doc search accepts plain questions.** A `?`, quote, dot or hyphen was an FTS
   syntax error, so preflight never found a doc for a normal prompt.

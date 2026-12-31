@@ -89,7 +89,7 @@ function saveState(dir, sessionId, patch) {
     const current = loadState(dir, sessionId),
       next = { ...current, ...patch },
       tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+    fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, target);
   } finally {
     if (acquired) {

@@ -4,7 +4,7 @@ LaPis is a modular monolith: one Node.js package and one SQLite database, divide
 
 ## Integration transports
 
-Four adapters connect coding agents to one backend. They all run the same commands, normally on the same database ([Hermes](HERMES.md#lapis_home) needs one edit for that).
+Four adapters connect coding agents to one backend. They all run the same commands on the same database.
 
 ```text
  Pi extension       MCP server       Claude Code bridge     Hermes bridge

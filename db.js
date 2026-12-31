@@ -8,7 +8,7 @@
 const path = require('path'),
   fs = require('fs'),
   os = require('os'),
-  { getConfig } = require('./config');
+  { getConfig, makePrivate, MEMORY_DIR } = require('./config');
 
 /* ── custom error ─────────────────────────────────────────── */
 // MemoryError is used by cli.js CLI dispatch for typed error handling.
@@ -1658,6 +1658,8 @@ class MemoryError extends Error {
 
       if (!_db) {
         openDb();
+        // SQLite gives new -wal and -shm files the mode of the database; these may be older.
+        makePrivate(MEMORY_DIR, dbPath, `${dbPath}-wal`, `${dbPath}-shm`);
       }
 
       // Fresh DBs get schema.sql via migration V5 (openDb + WAL already create the file).

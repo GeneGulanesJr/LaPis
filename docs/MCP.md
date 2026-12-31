@@ -109,7 +109,7 @@ Required parameters are in bold. The full schemas come with the MCP `tools/list`
 | `enrich-symbols` | Stores a summary, intent and constraints for each symbol | |
 | `proof-state` | The latest results of tsc, ESLint, tests and provers | No `repo`: uses the server's folder, or `path` |
 | `health` | The state of the index | |
-| `index-repo` | Builds the index | The full `path`, not `repo`; `name` defaults to the folder name |
+| `index-repo` | Builds the index | The full `path`, not `repo`; `name` defaults to the folder name. If another repo has that, the call is refused and [suggests a free one](code-indexing.md#names) |
 | `reindex-repo` | Reads the changed files again | |
 
 `top` limits the number of results (20 for `search`), `token_budget` the size of `source` and `ranked-context` (8000), `depth` (1 to 5) the steps through the call graph. `file` picks one of several symbols with the same name.
@@ -168,13 +168,13 @@ The server uses the same SQLite file as the CLI, Pi and Claude Code, so each see
 ~/.pi/memory/memory.db          # or db_path in ~/.pi/memory/config.jsonc
 ```
 
-With `LAPIS_HOME` set, that folder takes the place of `~`. The Hermes installer sets it, which gives Hermes a [database of its own](HERMES.md#lapis_home) until you change one line.
+With `LAPIS_HOME` set, that folder takes the place of `~`. The Hermes installer sets it to the home that your `lapis` uses, so Hermes works on the same file.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| The host says the server failed to start | The reason is on stderr: `lapis mcp: database initialization failed: …`. `lapis init` in a terminal fails the same way, or prints the path of the database |
+| The host says the server failed to start | The reason is on stderr: `lapis mcp: database initialization failed: …`, or `Cannot use …/config.jsonc` with the place of a mistake in the [config file](CONFIGURATION.md#config-file). `lapis init` in a terminal fails the same way, or prints the path of the database |
 | `No SQLite backend found` | Read what follows `Reason:`. `SQLITE_NOTADB`: the database file is damaged, so go back to a [backup](CONFIGURATION.md#database-and-files). `SQLITE_CANTOPEN`: LaPis can't open the file or its folder, so check the permissions. Otherwise `better-sqlite3` is missing or was built for another Node version: reinstall LaPis with the Node that runs the server |
 | Memories are missing or saved under the wrong project | Set `CLAUDE_PROJECT_DIR` in the entry's `env` to the project folder and restart the server |
 | `Missing --repo` | Pass `repo`. The server does not guess it |

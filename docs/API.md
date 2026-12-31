@@ -355,8 +355,8 @@ Clients can keep their own values here. They are stored unencrypted in the memor
 
 - `:repo` and `repo` are the name of the index. An unknown one is a 404.
 - Both POST routes answer when the work is done, however large the repository, and other requests can wait for seconds meanwhile. To index in the background, send `index-repo-async` to `/dispatch`.
-- A folder has one index. Indexing it again under another `name` renames it, but a name that belongs to another index is a 500.
-- A missing `path` or `repo` is a 400. A folder that LaPis refuses to index, for example one without `.git`, is a 500.
+- A folder has one index. Indexing it again under another `name` renames it. Without `name` it keeps the one it has, or gets the folder's name. A name that another existing folder uses is a 400 that says which folder and suggests a free name.
+- A missing `path` or `repo` is a 400, and so is a folder that LaPis refuses to index, for example one without `.git`.
 - `modules` and `module`, in the last three answers, put every file in `root`.
 - The graph's `edges` name files without their folder, so two `index.js` files look the same there.
 

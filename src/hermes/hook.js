@@ -384,6 +384,13 @@ function runHook(io = {}) {
   } catch {
     return null;
   }
+  try {
+    // With a broken config.jsonc LaPis does not know its database: skip the event.
+    require('../../config').getConfig();
+  } catch (e) {
+    process.stderr.write(`hermes hook skipped: ${e.message}\n`);
+    return null;
+  }
   {
     const decision = handlePayload(payload, io);
     if (!decision) {
