@@ -75,6 +75,14 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Doc indexing leaves out files that git ignores**, as the code index does.
+  `index-docs` used to copy ignored exports and notes into the memory database.
+  Naming an ignored folder still indexes it.
+- **Doc search no longer has false sections.** A horizontal rule, and a
+  `# comment` in a code block, counted as headings: 28% of the sections of
+  LaPis's own docs. Apply with `memory-doc reindex-docs --repo <name>`.
+- **`reindex-docs --mode incremental` works.** It was accepted and ignored; now it
+  does nothing when no doc file changed. `index-docs` takes it too.
 - **Benchmark graders never touch the real memory database.** The realworld tasks
   check out an old LaPis, whose tests opened `~/.pi/memory/memory.db`. They now
   run in a throwaway home.
@@ -122,6 +130,20 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Added
 
+- **LaPis uses the guide files a repo keeps for agents** (Claude Code, Pi and
+  MCP). For a file with a card in the repo's system map (the `icm-architect`
+  skill), `coding-context` and the block injected before an edit show the card:
+  what it is, what a change **Hits** and **Does not hit**, whether it is a stub,
+  leftover or ghost, and whether its source was committed again since it was
+  verified. They also name the nearest `CONTEXT.md` above the file, and the
+  session-start block points to the map in one line. Cards are read from disk, so
+  they work without an index and for files the code index does not have. LaPis
+  never edits a map, and a repo without one gets the same output as before.
+- **The current repo's docs are indexed in the background** (Claude Code). Each
+  session start builds the doc index, or refreshes it when a doc file changed. An
+  index made by hand is left alone. `auto_index.enabled` switches this off too.
+- **`memory-doc search` finds a page by the `description`, `entity` and `status`
+  in its header.**
 - **Project brief at session start (`context.brief`: `off`, `index`, `full`; off
   by default).** A session started with at most three memories, the ones recalled
   most often, and the budget was the same at 160k and at 1M. The brief holds the

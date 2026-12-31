@@ -18,6 +18,7 @@ const path = require('node:path'),
   { isNavigationPrompt } = require('./prompt-classifiers'),
   { renderCheckState } = require('../verification/render'),
   { flattenSections, memoryHash } = require('./injection'),
+  { mapEntry } = require('../icm-map'),
   TOPIC_CHARS = 120,
   // A label with nothing after it (its text is a list below) says nothing on its own.
   MEMORY_FIELD_RE = /^\*\*(What|Why|Where|Learned)\*\*:\s*(?=\S)/i;
@@ -325,8 +326,14 @@ function buildContextSections(bag) {
         ],
       },
     ],
-    project = ['### Project Context', `- Directory: \`${projectDir}\``, `- Summary: ${projectSummary}`];
+    project = ['### Project Context', `- Directory: \`${projectDir}\``, `- Summary: ${projectSummary}`],
+    map = mapEntry(projectDir);
 
+  if (map) {
+    project.push(
+      `- System map: ${map.entry ? `start at \`${map.entry}\`; ` : ''}before a change, \`${map.effects}\` says which cards to open`,
+    );
+  }
   if (cwdRepo) {
     const suppressStale = isStale && effectiveObservations.length > 0,
       staleLabel = isStale && !suppressStale ? ' (stale)' : '';

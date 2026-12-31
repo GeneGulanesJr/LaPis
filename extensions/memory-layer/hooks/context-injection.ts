@@ -16,7 +16,7 @@ import { flattenSections, renderInjection, sectionOf } from '../../../src/hooks-
 import { isAutoCaptured } from '../../../src/hooks-engine/passive-capture.js';
 import {
   chooseCodingContextTarget,
-  codingContextSection,
+  codingContextSections,
   preflightSections,
   unwrapAnalysisData,
 } from '../../../src/hooks-engine/preflight-assembly.js';
@@ -232,7 +232,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
                 top: String(Math.max(1, budget.prompt_inject_limit) * 5),
               });
               if (codingContextResult && !codingContextResult.error) {
-                sections.push(codingContextSection(unwrapAnalysisData(codingContextResult)));
+                sections.push(...codingContextSections(unwrapAnalysisData(codingContextResult), budget.snippet_chars));
               }
             }
           } catch {

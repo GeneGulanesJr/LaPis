@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   realStateStore = require('../../src/claude-code/state-store'),
   {
     maybeStartAutoIndex,
+    maybeRefreshDocIndex,
     describeAutoIndex,
     findRepoRoot,
     markerFile,
@@ -196,6 +197,69 @@ describe('auto-index: maybeStartAutoIndex', () => {
   });
 });
 
+describe('auto-index: maybeRefreshDocIndex', () => {
+  const refresh = (overrides = {}) =>
+    maybeRefreshDocIndex({
+      cwd: path.join(repo, 'src', 'deep'),
+      repos: [],
+      docRepos: [],
+      config: ENABLED,
+      dir: markerDir,
+      spawnIndex: fakeSpawn(),
+      isAlive: () => false,
+      ...overrides,
+    });
+
+  test('indexes the docs of the whole repo, under the name of its code index', () => {
+    const spawnIndex = fakeSpawn();
+    expect(refresh({ spawnIndex }).status).toBe('started');
+    expect(spawnIndex.calls[0]).toMatchObject({ repoRoot: repo, name: 'myrepo', docs: true });
+    fs.rmSync(markerDir, { recursive: true });
+    refresh({ spawnIndex, repos: [{ name: 'Renamed', path: repo }] });
+    expect(spawnIndex.calls[1]).toMatchObject({ repoRoot: repo, name: 'Renamed', docs: true });
+  });
+
+  test('refreshes its own index at the next session after the cooldown, beside the code indexer', () => {
+    const spawnIndex = fakeSpawn(),
+      t0 = Date.now(),
+      docRepos = [{ name: 'myrepo', path: repo }];
+    expect(start({ spawnIndex, now: t0 }).status).toBe('started');
+    expect(refresh({ spawnIndex, now: t0 }).status).toBe('started');
+    expect(refresh({ spawnIndex, docRepos, now: t0 + 1000 }).status).toBe('cooldown');
+    expect(refresh({ spawnIndex, docRepos, now: t0 + COOLDOWN_MS + 1 }).status).toBe('started');
+    expect(spawnIndex.calls.map((c) => Boolean(c.docs))).toEqual([false, true, true]);
+  });
+
+  test('leaves alone an index made by hand, and a name another repo uses', () => {
+    const spawnIndex = fakeSpawn(),
+      other = path.join(tmp, 'other', 'myrepo');
+    for (const doc of [
+      { name: 'myrepo', path: repo },
+      { name: 'guides', path: path.join(repo, 'docs') },
+      { name: 'myrepo', path: other },
+    ]) {
+      expect(refresh({ spawnIndex, docRepos: [doc] }).status).toBe('indexed');
+    }
+    expect(spawnIndex.calls).toHaveLength(0);
+    // Ours from before, but the name has gone to another repo since.
+    refresh({ spawnIndex });
+    const now = Date.now() + COOLDOWN_MS + 1;
+    expect(refresh({ spawnIndex, now, docRepos: [{ name: 'myrepo', path: other }] }).status).toBe('indexed');
+    expect(spawnIndex.calls).toHaveLength(1);
+  });
+
+  test('does nothing when disabled or outside a git repo', () => {
+    const plain = path.join(tmp, 'plain'),
+      spawnIndex = fakeSpawn();
+    fs.mkdirSync(plain);
+    expect(refresh({ spawnIndex, config: { auto_index: { enabled: false } } }).status).toBe('disabled');
+    expect(refresh({ spawnIndex, cwd: plain }).status).toBe('not-a-repo');
+    // Not even when its code was indexed by hand: only git knows which files to leave out.
+    expect(refresh({ spawnIndex, cwd: plain, repos: [{ name: 'plain', path: plain }] }).status).toBe('not-a-repo');
+    expect(spawnIndex.calls).toHaveLength(0);
+  });
+});
+
 describe('auto-index: describeAutoIndex', () => {
   const base = { repoRoot: '/r/app', name: 'app', logFile: '/log/app.log' };
 
@@ -279,6 +343,15 @@ describe('auto-index: SessionStart integration', () => {
     expect(autoIndex).toHaveBeenCalledWith(expect.objectContaining({ cwd: path.resolve(repo), repos: [] }));
     expect(out.hookSpecificOutput.hookEventName).toBe('SessionStart');
     expect(out.hookSpecificOutput.additionalContext).toContain('was not indexed');
+  });
+
+  test('refreshes the doc index, but not when the doc indexes cannot be listed', async () => {
+    const docIndex = vi.fn(),
+      docRepos = [{ name: 'guides', path: '/elsewhere' }];
+    await run(() => null, { docIndex });
+    expect(docIndex).not.toHaveBeenCalled();
+    await run(() => null, { docIndex, dispatch: async (cmd) => (cmd === 'list-doc-repos' ? { repos: docRepos } : {}) });
+    expect(docIndex).toHaveBeenCalledWith({ cwd: path.resolve(repo), repos: [], docRepos });
   });
 
   test('an auto-index crash never breaks SessionStart', async () => {

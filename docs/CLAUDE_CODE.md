@@ -94,7 +94,7 @@ Re-install is idempotent: LaPis hook handlers are identified by a sentinel (`cla
 
 | Claude Code event | LaPis behavior |
 | --- | --- |
-| `SessionStart` (`startup` \| `resume` \| `clear` \| `fork`) | `session-start` dispatch + inject context + [auto-index](#auto-indexing) an unindexed git repo |
+| `SessionStart` (`startup` \| `resume` \| `clear` \| `fork`) | `session-start` dispatch + inject context + [auto-index](#auto-indexing) an unindexed git repo and the repo's docs |
 | `SessionStart` (`compact`) | Re-inject only (no new session-start) |
 | `UserPromptSubmit` | Prompt-matched context + preflight (30s budget) |
 | `PreToolUse` `Read` | Block whole-file reads of indexed code |
@@ -134,13 +134,15 @@ When `SessionStart` or a `PreToolUse` guardrail sees a **git repo that is not in
 2. Tells the agent, via `additionalContext`, that indexing is running and to keep using `Read`/`Grep`/`Glob` until it finishes.
 3. From then on the repo is in `code_repos`, so the read/search/glob/bash guardrails apply on their own — no restart needed.
 
+**Docs** work the same way: each session start spawns `index-docs --mode incremental` for the repo, which builds the doc index the first time and does nothing when no doc file changed. Files that git ignores are never indexed. A doc index you made by hand for the repo, or a name another repo uses, is left alone. The agent gets no note about it.
+
 Safety rails:
 
 - **Only git work trees.** A directory with no `.git` (or a `.git` file for worktrees/submodules) up-tree is ignored. `$HOME`, the filesystem root and the system temp dir are never treated as a repo root.
 - **One indexer per repo.** A marker file in `~/.pi/memory/auto-index/` (claimed with `O_EXCL`) stops parallel hooks and concurrent sessions from double-spawning. A live indexer is reported as "in progress"; a failed or exited one is not retried for 10 minutes, and the agent is then told the manual command (`memory-code index-repo --path … --name …`).
 - **Name collisions count as indexed.** If an indexed repo already has the same name, LaPis treats the repo as indexed — the same rule the guardrails use — and never overwrites it.
 - **Fail open.** Any error in this path is logged to stderr and the hook carries on.
-- **Logs.** Indexer output goes to `~/.pi/memory/auto-index/<repo>.log`.
+- **Logs.** Indexer output goes to `~/.pi/memory/auto-index/<repo>.log` and `<repo>-docs.log`.
 
 Opt out with `"auto_index": { "enabled": false }` in `~/.pi/memory/config.jsonc` or `LAPIS_AUTO_INDEX=0` in the environment (env wins over the config file). See [`CONFIGURATION.md`](CONFIGURATION.md).
 

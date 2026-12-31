@@ -105,4 +105,4 @@ function renderInjection({ sections, limit, record = {} }) {
   return text;
 }
 
-module.exports = { renderInjection, flattenSections, sectionOf, memoryHash };
+module.exports = { renderInjection, flattenSections, sectionOf, memoryHash, hashText };

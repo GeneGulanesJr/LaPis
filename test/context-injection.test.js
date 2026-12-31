@@ -447,6 +447,28 @@ describe('rich context injection', () => {
   });
 });
 
+describe('map cards', () => {
+  it("adds the cards of the prompt's file once per session", async () => {
+    const guide = {
+        folder_guide: null,
+        cards: [{ path: 'map/objects/camera.md', summary: 'Public feeds.', hits: 'the live map', notes: [] }],
+      },
+      deps = buildDeps({
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'TestRepo', path: process.cwd() }]),
+        mem: vi.fn(async (command) => {
+          if (command === 'coding-context') {
+            return { data: { target: { file: 'src/camera.ts' }, guide } };
+          }
+          return { observations: [], personal: [], stats: { total_memories: 1, total_personal: 0 }, topic: null };
+        }),
+      }),
+      handler = extractHandler(deps),
+      ask = () => handler({ prompt: 'fix the bug in src/camera.ts' }, { cwd: process.cwd() });
+    expect((await ask()).message.content).toContain('- `map/objects/camera.md`: Public feeds.\n  Hits: the live map');
+    expect(await ask()).toBeUndefined();
+  });
+});
+
 describe('extractFilePaths', () => {
   it('should extract file paths from memory content', () => {
     const content =

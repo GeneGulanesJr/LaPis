@@ -22,6 +22,26 @@ describe('tools/format-code-result', () => {
     });
   });
 
+  describe('coding-context', () => {
+    it("shows the map's cards and the folder guide in full", () => {
+      const hits = 'x'.repeat(2000),
+        result = formatCodeResult('coding-context', {
+          target: { file: 'src/a.js' },
+          summary: { risk: 'low' },
+          guide: {
+            folder_guide: 'src/CONTEXT.md',
+            cards: [
+              { path: 'map/objects/a.md', summary: 'What it is.', hits, does_not_hit: 'billing', notes: ['stub: x'] },
+            ],
+          },
+        });
+      expect(result).toContain('Folder guide: src/CONTEXT.md');
+      expect(result).toContain('- `map/objects/a.md` (stub: x): What it is.');
+      expect(result).toContain(`Hits: ${hits}`);
+      expect(result).toContain('Does not hit: billing');
+    });
+  });
+
   describe('callers', () => {
     it('should format callers result', () => {
       const result = formatCodeResult('callers', {

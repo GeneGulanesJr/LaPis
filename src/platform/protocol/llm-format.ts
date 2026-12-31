@@ -1,3 +1,5 @@
+import { cardLines } from '../../icm-map/index.js';
+
 function safePop(val: any): string {
   if (typeof val === 'string') {
     return val.split('/').pop() ?? val;
@@ -329,6 +331,16 @@ function formatCodeResult(mode: string, result: any): string {
       ];
       if ((summary.reasons || []).length) {
         lines.push(`Reasons: ${(summary.reasons || []).slice(0, 5).join(', ')}`);
+      }
+      if (result.guide?.folder_guide) {
+        lines.push(`Folder guide: ${result.guide.folder_guide}`);
+      }
+      if (result.guide?.cards?.length) {
+        lines.push(
+          '',
+          'Map cards (where a card and the source disagree, the source wins):',
+          ...result.guide.cards.flatMap((card: any) => cardLines(card)),
+        );
       }
       if ((result.related_files || []).length) {
         lines.push(

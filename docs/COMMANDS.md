@@ -183,14 +183,14 @@ The verifier-neutral format, for other provers or your own converter:
 | `provenance --repo`         | Git blame-based provenance for symbols.        |
 | `untested --repo`           | Find symbols without test coverage.            |
 | `pr-risk --repo`            | Assess risk of changes for PR review.          |
-| `coding-context --repo`     | Unified before-edit context for a symbol or file. |
+| `coding-context --repo`     | Unified before-edit context for a symbol or file, with the cards the repo's system map has for it. |
 
 ## Documentation
 
 | Command                          | Purpose                                        |
 | -------------------------------- | ---------------------------------------------- |
-| `index-docs --path --name`       | Index a markdown doc tree.                     |
-| `reindex-docs --repo`            | Re-index a doc repo.                           |
+| `index-docs --path --name`       | Index a markdown doc tree, without the files git ignores. `--mode incremental` does nothing when no doc file changed. |
+| `reindex-docs --repo`            | Re-index a doc repo (same `--mode`).           |
 | `list-doc-repos`                 | List indexed doc repos.                        |
 | `remove-doc-repo --repo`         | Remove an indexed doc repo.                    |
 | `doc-search --query --repo`      | Full-text search across doc sections.          |

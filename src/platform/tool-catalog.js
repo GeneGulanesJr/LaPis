@@ -39,7 +39,8 @@ const CODE_MODE_META = {
   'layer-violations': { command: 'layer-violations', summary: 'Imports that break the configured layer rules.' },
   'coding-context': {
     command: 'coding-context',
-    summary: 'Before-edit bundle (outline, callers, deps, tests, risk) for a symbol or file; top defaults to 25.',
+    summary:
+      "Before-edit bundle (outline, callers, deps, tests, risk, the repo's own map card) for a symbol or file; top defaults to 25.",
   },
   preflight: {
     command: 'preflight',

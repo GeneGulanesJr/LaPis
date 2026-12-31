@@ -1,4 +1,7 @@
-const {
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path'),
+  {
     buildContextBlock,
     buildSourceLookupGuidance,
     summarizeMemoryContent,
@@ -113,6 +116,24 @@ describe('hooks-engine context-builder: buildContextBlock', () => {
     expect(content).toContain('Project: **TestProject**');
     expect(content).toContain('### Project Context');
     expect(content).toContain('not indexed for this project');
+  });
+
+  test("points to the repo's system map in one line, and only when there is one", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-map-line-')),
+      mapLines = () => buildContextBlock({ ...baseBag, projectDir: dir }).filter((l) => l.includes('System map'));
+    try {
+      expect(mapLines()).toEqual([]);
+      fs.mkdirSync(path.join(dir, 'map', 'objects'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'map', 'effects'));
+      fs.writeFileSync(path.join(dir, 'map', 'effects', 'CONTEXT.md'), 'Contents stay out.');
+      fs.writeFileSync(path.join(dir, 'map', 'AGENTS.md'), 'Contents stay out.');
+      expect(mapLines()).toEqual([
+        '- System map: start at `map/AGENTS.md`; before a change, `map/effects/CONTEXT.md` says which cards to open',
+      ]);
+      expect(buildContextBlock({ ...baseBag, projectDir: dir }).join('\n')).not.toContain('Contents stay out');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('includes code index details when cwdRepo provided', () => {

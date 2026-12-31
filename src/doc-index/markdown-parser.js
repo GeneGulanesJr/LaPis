@@ -1,5 +1,8 @@
 const path = require('path'),
   { hashContent } = require('../../utils'),
+  { parseFrontmatter } = require('../platform/frontmatter'),
+  // Header fields a page should be found by. Kept apart from `content`, whose offsets follow the file.
+  SEARCHABLE_FIELDS = ['description', 'entity', 'status'],
   ROLE_PATTERNS = [
     { pattern: /tutorial|getting.?started|quickstart|walkthrough/i, role: 'tutorial' },
     { pattern: /api|reference|endpoint|method/i, role: 'api' },
@@ -58,21 +61,40 @@ function parseMarkdownSections(content, filePath) {
     lineByteOffsets.push(lineByteOffsets[l] + lines[l].length + 1);
   }
 
-  let i = 0,
+  const { fields, body } = parseFrontmatter(content),
+    header = SEARCHABLE_FIELDS.filter((key) => fields[key])
+      .map((key) => `${key}: ${fields[key]}`)
+      .join('\n');
+  let i = content.slice(0, content.length - body.length).split('\n').length - 1,
     currentSection = null,
-    hasHeadings = false;
-  if (lines[0] && lines[0].trim() === '---') {
-    i = 1;
-    while (i < lines.length && lines[i].trim() !== '---') {
-      i++;
-    }
-    i++;
-  }
+    hasHeadings = false,
+    fence = null;
 
   while (i < lines.length) {
     const line = lines[i],
+      // Three backticks with more backticks after them are inline code, not a fence.
+      [, opening] = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line) || [],
       atxMatch = line.match(/^(#{1,6})\s+(.+)$/),
-      setextMatch = i + 1 < lines.length && (lines[i + 1].match(/^={3,}\s*$/) || lines[i + 1].match(/^-{3,}\s*$/));
+      // Under a blank line, `---` is a horizontal rule.
+      setextMatch =
+        line.trim() && i + 1 < lines.length && (lines[i + 1].match(/^={3,}\s*$/) || lines[i + 1].match(/^-{3,}\s*$/));
+
+    // Inside a code block, `# comment` is not a heading.
+    if (fence) {
+      const closing = line.trim();
+      if (closing.startsWith(fence) && closing === fence[0].repeat(closing.length)) {
+        fence = null;
+      }
+      i++;
+      // oxlint-disable-next-line no-continue
+      continue;
+    }
+    if (opening) {
+      fence = opening;
+      i++;
+      // oxlint-disable-next-line no-continue
+      continue;
+    }
 
     if (atxMatch) {
       hasHeadings = true;
@@ -121,6 +143,10 @@ function parseMarkdownSections(content, filePath) {
 
   if (currentSection) {
     sections.push(finalizeSection(currentSection, lines, i, lineByteOffsets));
+  }
+
+  if (header && hasHeadings) {
+    sections[0].header = header;
   }
 
   if (!hasHeadings) {

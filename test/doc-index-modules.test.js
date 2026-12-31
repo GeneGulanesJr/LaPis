@@ -78,6 +78,84 @@ describe('doc-index focused modules', () => {
     }
   });
 
+  describe('indexing a git repo', () => {
+    const fs = require('fs'),
+      os = require('os'),
+      path = require('path'),
+      { execFileSync } = require('child_process'),
+      dbModule = require('../db');
+    let root, db;
+
+    const write = (rel, body) => {
+        fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+        fs.writeFileSync(path.join(root, rel), body);
+      },
+      files = (name) =>
+        db
+          .prepare(
+            'SELECT f.path FROM doc_files f JOIN doc_repos r ON r.id = f.repo_id WHERE r.name = ? ORDER BY f.path',
+          )
+          .all(name)
+          .map((f) => f.path.replace(/\\/g, '/'));
+
+    beforeEach(() => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-docgit-'));
+      dbModule.ensureDb();
+      db = dbModule.getDb();
+      execFileSync('git', ['init', '-q'], { cwd: root });
+    });
+    afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    it('leaves out what git ignores, unless that folder is the one asked for', async () => {
+      write('.gitignore', 'exports/\n*.draft.md\n');
+      write('data/.gitignore', '*\n');
+      for (const file of ['README.md', 'docs/a.md', 'docs/b.draft.md', 'exports/deep/calls.md', 'data/raw.md']) {
+        write(file, '# T\n\nx\n');
+      }
+      await repos.indexDocs(db, root, 'docgit');
+      expect(files('docgit')).toEqual(['README.md', 'docs/a.md']);
+      await repos.indexDocs(db, path.join(root, 'exports'), 'docgit-exports');
+      expect(files('docgit-exports')).toEqual(['deep/calls.md']);
+    });
+
+    it('incremental does nothing until a doc file is added, changed or removed', async () => {
+      const run = () => repos.indexDocs(db, root, 'docinc', null, 'incremental'),
+        later = new Date(Date.now() + 60000);
+      expect(await run()).toMatchObject({ files: 0, unchanged: true });
+      expect(db.prepare("SELECT 1 FROM doc_repos WHERE name = 'docinc'").get()).toBeUndefined();
+
+      write('a.md', '# A\n\nx\n');
+      expect(await run()).toMatchObject({ files: 1, sections: 1 });
+      const id = db.prepare("SELECT id FROM doc_repos WHERE name = 'docinc'").get().id;
+      expect(await run()).toMatchObject({ files: 1, unchanged: true });
+      expect(await repos.reindexDocs(db, id, 'incremental')).toMatchObject({ unchanged: true });
+      expect(await repos.reindexDocs(db, id, 'full')).toMatchObject({ sections: 1 });
+
+      write('b.md', '# B\n\nx\n');
+      expect(await run()).toMatchObject({ files: 2, sections: 2 });
+      write('a.md', '# A\n\nx\n\n## More\n\ny\n');
+      fs.utimesSync(path.join(root, 'a.md'), later, later);
+      expect(await run()).toMatchObject({ files: 2, sections: 3 });
+      fs.rmSync(path.join(root, 'b.md'));
+      expect(await run()).toMatchObject({ files: 1, sections: 2 });
+      expect(files('docinc')).toEqual(['a.md']);
+    });
+
+    it('finds a page by the description, entity or status in its header', async () => {
+      write(
+        'card.md',
+        '---\nstatus: stub\nentity: src/kiosk.ts\ndescription: Turnstile ledger\n---\n\n# Card\n\nBody.\n',
+      );
+      await repos.indexDocs(db, root, 'docheader');
+      const id = db.prepare("SELECT id FROM doc_repos WHERE name = 'docheader'").get().id;
+      for (const query of ['turnstile', 'kiosk', 'stub', 'body']) {
+        const { results } = analytics.searchDocs(db, id, query);
+        expect(results.map((r) => r.title)).toEqual(['Card']);
+        expect(results[0].snippet).toBe('description: Turnstile ledger entity: src/kiosk.ts status: stub Body.');
+      }
+    });
+  });
+
   it('extracts glossary terms from definition-style bold text', () => {
     expect(glossary.extractGlossaryTerms('**Index** — A searchable documentation corpus.')).toEqual([
       { term: 'index', definition: 'A searchable documentation corpus.' },

@@ -10,7 +10,8 @@
 
 const { CONTEXT } = require('../../constants'),
   { extractFilePaths, memoryKey } = require('./context-builder'),
-  { sectionOf } = require('./injection');
+  { sectionOf, hashText } = require('./injection'),
+  { cardLines } = require('../icm-map');
 
 function iconForRisk(risk) {
   if (risk === 'high') {
@@ -143,6 +144,9 @@ function appendCodingContextBlock(lines, result) {
   } else if (target.file) {
     lines.push(`Target file: \`${target.file}\``);
   }
+  if (result.guide?.folder_guide) {
+    lines.push(`Folder guide: \`${result.guide.folder_guide}\``);
+  }
 
   if (summary.risk || summary.review_bar) {
     const risk = summary.risk || 'unknown',
@@ -193,13 +197,28 @@ function preflightSections(result) {
   ];
 }
 
-function codingContextSection(result) {
-  return sectionOf('coding-context', 70, appendCodingContextBlock, result);
+/** The coding-context block, and the cards the repo's own map has for the target, sent one by one. */
+function codingContextSections(result, snippetChars) {
+  const cards = result?.guide?.cards || [];
+  return [
+    sectionOf('coding-context', 70, appendCodingContextBlock, result),
+    cards.length > 0
+      ? {
+          key: 'map-cards',
+          keep: 58,
+          lines: ['### Map Cards for This File (where a card and the source disagree, the source wins)'],
+          items: cards.map((card) => {
+            const lines = cardLines(card, snippetChars);
+            return { key: `card:${card.path}`, hash: hashText(lines.join('\n')), lines };
+          }),
+        }
+      : null,
+  ];
 }
 
 module.exports = {
   preflightSections,
-  codingContextSection,
+  codingContextSections,
   appendPreflightBlock,
   iconForRisk,
   appendCodingContextBlock,
