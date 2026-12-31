@@ -2,6 +2,7 @@ const { getConfig } = require('../../config');
 const { getContextBudget } = require('../hooks-engine/context-builder');
 const { TIME_WINDOWS, RESULT_LIMITS, RANKING } = require('../../constants');
 const { insertRecallLog } = require('./recall');
+const { extractFtsTerms: _extractFtsTerms } = require('../platform/fts-terms');
 
 const TYPE_PRIORITY_CASE = `CASE o.type
   WHEN 'decision' THEN 3 WHEN 'architecture' THEN 3
@@ -89,133 +90,6 @@ function rankObservations(rows, query = '') {
     .sort((a, b) => b._score - a._score);
 }
 
-function _extractFtsTerms(query) {
-  // FTS5 stopwords — common words that don't help search
-  const STOP_WORDS = new Set([
-    'a',
-    'an',
-    'the',
-    'is',
-    'are',
-    'was',
-    'were',
-    'be',
-    'been',
-    'being',
-    'have',
-    'has',
-    'had',
-    'do',
-    'does',
-    'did',
-    'will',
-    'would',
-    'could',
-    'should',
-    'may',
-    'might',
-    'shall',
-    'can',
-    'need',
-    'dare',
-    'ought',
-    'used',
-    'to',
-    'of',
-    'in',
-    'for',
-    'on',
-    'with',
-    'at',
-    'by',
-    'from',
-    'as',
-    'into',
-    'through',
-    'during',
-    'before',
-    'after',
-    'above',
-    'below',
-    'between',
-    'out',
-    'off',
-    'over',
-    'under',
-    'again',
-    'further',
-    'then',
-    'once',
-    'and',
-    'but',
-    'or',
-    'nor',
-    'not',
-    'so',
-    'yet',
-    'both',
-    'either',
-    'neither',
-    'each',
-    'every',
-    'all',
-    'any',
-    'few',
-    'more',
-    'most',
-    'other',
-    'some',
-    'such',
-    'no',
-    'only',
-    'own',
-    'same',
-    'than',
-    'too',
-    'very',
-    'just',
-    'because',
-    'if',
-    'when',
-    'where',
-    'how',
-    'what',
-    'which',
-    'who',
-    'whom',
-    'this',
-    'that',
-    'these',
-    'those',
-    'it',
-    'its',
-    'name',
-    'also',
-    'known',
-    'keep',
-    'answer',
-    'concise',
-    'mention',
-    'explain',
-    'file',
-    'lives',
-    'implemented',
-  ]);
-  const unique = [
-    ...new Set(
-      query
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2 && !STOP_WORDS.has(w)),
-    ),
-  ];
-  // Use up to `search.fts_terms` (default 8) most meaningful terms to avoid FTS5
-  // implicit AND over-constraining. The old cap of 5 dropped legitimate terms
-  // from longer queries before the AND→OR→LIKE degradation could help.
-  return unique.slice(0, searchConfig().fts_terms).join(' ');
-}
-
 /** Search tuning (config `search.*`), with the constants as fallbacks. */
 function searchConfig() {
   const cfg = getConfig().search || {},
@@ -225,7 +99,6 @@ function searchConfig() {
     };
   return {
     content_chars: positive(cfg.content_chars, 1200),
-    fts_terms: positive(cfg.fts_terms, 8),
   };
 }
 
