@@ -208,6 +208,7 @@ function readTierConfig() {
   }
 }
 
+/** JSONC to JSON. What it drops becomes a space, so a syntax error keeps its position in the file. */
 function stripJsoncComments(raw) {
   let result = '',
     i = 0;
@@ -224,16 +225,20 @@ function stripJsoncComments(raw) {
       i = j + 1;
     } else if (raw[i] === '/' && raw[i + 1] === '/') {
       while (i < raw.length && raw[i] !== '\n') {
+        result += ' ';
         i++;
       }
     } else if (raw[i] === '/' && raw[i + 1] === '*') {
-      i += 2;
-      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) {
-        i++;
-      }
-      i += 2;
+      const close = raw.indexOf('*/', i + 2),
+        end = close === -1 ? raw.length : close + 2;
+      result += raw.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end;
     } else {
-      result += raw[i];
+      if (raw[i] === '}' || raw[i] === ']') {
+        result = result.replace(/,(\s*)$/, ' $1');
+      }
+      // Windows editors start a file with a byte order mark.
+      result += raw[i] === '\uFEFF' ? ' ' : raw[i];
       i++;
     }
   }
@@ -392,11 +397,46 @@ function applyEnvOverrides(config) {
   }
 }
 
+/** Where JSON.parse gave up. Its message has no position for an unexpected word or an early end. */
+function syntaxErrorOffset(text, message) {
+  const named = /at position (\d+)/.exec(message);
+  if (named) {
+    return Number(named[1]);
+  }
+  for (let end = 1; end <= text.length; end++) {
+    try {
+      JSON.parse(text.slice(0, end));
+    } catch (e) {
+      // The shortest start that fails with an unexpected character ends with it.
+      if (e.message.startsWith('Unexpected token')) {
+        return end - 1;
+      }
+    }
+  }
+  return text.length;
+}
+
+function parseConfig(text) {
+  let offset = text.search(/\S|$/),
+    reason = 'expected an object, { … }';
+  if (text[offset] === '{') {
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      offset = syntaxErrorOffset(text, e.message);
+      // Cut V8's own position, or the piece of the file it shows, which can hold the API key.
+      reason = e.message.replace(/(?:, (?:\.\.\.)?"| in JSON at position | at position ).*$/s, '');
+    }
+  }
+  const before = text.slice(0, offset).split('\n');
+  throw new SyntaxError(`line ${before.length}, column ${before.at(-1).length + 1}: ${reason}`);
+}
+
 function loadConfig() {
   try {
     const raw = fs.readFileSync(CONFIG_PATH, 'utf-8'),
       cleaned = stripJsoncComments(raw),
-      userConfig = JSON.parse(cleaned),
+      userConfig = parseConfig(cleaned),
       merged = deepMerge(DEFAULTS, userConfig);
     // deepMerge passes keys ABSENT from userConfig through by reference, so
     // merged.judgment may alias DEFAULTS.judgment. applyEnvOverrides mutates
@@ -421,10 +461,9 @@ function loadConfig() {
     applyEnvOverrides(merged);
     return merged;
   } catch (e) {
-    if (e instanceof SyntaxError) {
-      console.error(`[config] Invalid JSON in ${CONFIG_PATH}: ${e.message}`);
-    } else if (e.code !== 'ENOENT') {
-      console.error(`[config] Error reading ${CONFIG_PATH}: ${e.message}`);
+    if (e.code !== 'ENOENT') {
+      // Defaults would open the default database instead of the user's.
+      throw new Error(`Cannot use ${CONFIG_PATH}: ${e.message}`, { cause: e });
     }
     // structuredClone (not deepMerge(DEFAULTS, {})): deepMerge shallow-copies
     // target-only keys, so the fallback would still alias DEFAULTS.judgment and
@@ -448,7 +487,15 @@ function getConfig() {
   if (getConfig._cached && !_configMtime) {
     return getConfig._cached;
   }
-  getConfig._cached = loadConfig();
+  try {
+    getConfig._cached = loadConfig();
+  } catch (e) {
+    if (!getConfig._cached) {
+      throw e;
+    }
+    // A server or index run that already works keeps its settings, and so its database.
+    console.error(`[config] ${e.message}. The previous settings stay in use.`);
+  }
   return getConfig._cached;
 }
 
