@@ -1,177 +1,192 @@
-# Judgment Layer (`src/judgment/`)
+# Judgment Layer
 
-Provider-agnostic semantic judgments for LaPis. **Default: OFF** — LaPis stays
-zero-cloud/zero-keys unless you explicitly opt in.
+LaPis normally finds, ranks and filters memories on your machine, with word matching and fixed rules. The judgment layer lets it ask a remote decision model for a second opinion in a few places, such as the order of search results. The model answers with a probability, a grade or a choice. It writes no text.
 
-## How it works
+The layer is **off by default**. While it is on, parts of your memories, prompts and assistant messages go to Liquid AI's Decisions API: see [What leaves the machine](#what-leaves-the-machine).
 
-Call sites ask `judge(questions, {surface})`. The result is ALWAYS one of:
+Three things have similar names:
 
-- `{status:'ok', answers}` — typed answers with confidence
-- `{status:'unavailable', reason}` — off / no key / timeout / breaker open → **caller falls back to its heuristic**
-- `{status:'invalid', reason}` — malformed provider reply (never crashes)
+- **The judgment layer** is this page: the `LAPIS_JUDGE_*` variables and the `judgment` block in `config.jsonc`.
+- **The check after a compaction** exists only in Pi. It asks the same provider with the same key, but has its own switches, the `DECISION_*` variables. See [Check after a compaction (Pi)](#check-after-a-compaction-pi).
+- **DecisionMCP** is a separate service, on your own machine by default. Only `save-classified` uses it. Its variables are `LAPIS_DECISIONMCP_*`, see [Environment Variables](CONFIGURATION.md#environment-variables).
 
-`judge()` never throws. Host flows can never block on judgment failure.
+Nothing else in LaPis sends text to a remote service, unless you point `LAPIS_DAEMON_URL` at another machine. What it keeps on your machine: [What Gets Stored](CONFIGURATION.md#what-gets-stored).
 
-## Providers
+## Switch it on
 
-| Provider | Config value | Needs |
+1. Set your Liquid AI key and the provider where every program that runs LaPis (your shell, Pi, Claude Code, Hermes) sees them, for example in `~/.zshenv`:
+
+   ```bash
+   export LIQUID_API_KEY="your-key"
+   export LAPIS_JUDGE_PROVIDER=decision
+   ```
+
+   Instead of the second line you can set `"provider": "decision"` in the [`judgment` block](CONFIGURATION.md#semantic-judgments-optional) of `config.jsonc`. The key is read from the environment only. Keep it out of project files.
+
+2. Restart these programs, and the Claude Code daemon if you run it.
+
+3. Run a search that finds something, then read the last line of the log:
+
+   ```bash
+   lapis search --query "a word from one of your memories"
+   tail -n 1 ~/.pi/memory/judgment.log
+   ```
+
+   `"status":"ok"` means it works. If the key is missing or the provider is misspelled, the layer stays off without a warning and the log gets no line.
+
+This switches on every surface below. A surface is one place where LaPis may ask. To keep some of them off, see [Switch it off](#switch-it-off).
+
+## What leaves the machine
+
+A request goes to `https://api.liquid.ai/decisions/v1/systemone`, or to the endpoint you set. It carries your key, fixed question texts and the text below. A number is the most characters sent of that field; a field without a number is sent in full. Nothing is masked: a secret inside a memory, a prompt or a command is sent like any other text.
+
+| Surface | Text sent |
+| --- | --- |
+| `recall` | The search query. For each of the first 10 results: id, title, and the search snippet or, without one, the text (400). |
+| `context` | The query or topic (400); in Pi and Hermes that is your prompt. For each memory found: id, type, title (80) and text (300). |
+| `context`, [Claude Code prompt filter](#claude-code-prompt-filter) | Your prompt (2,000). Memories: title (160), type, and the summary Claude would see (`context.snippet_chars`, 600). Memories of other projects: title (160), type, project name. Code symbols: name, kind, absolute file path, signature (200). Related files: absolute path. |
+| `autosave` | The assistant's message (4,000). |
+| `dedupe` | The new memory: title and text (400). Each similar saved memory, at most 3: id, title and text (400). |
+| `dream` | Memories marked as replaced by another one, together with that other one, and memories whose title starts with `CORRECTION:`: id, title and text (400). They come from **every project** in the database, not only the current one. |
+| `guard` | The command line (500). |
+| [Check after a compaction](#check-after-a-compaction-pi) | Titles of the memories Pi gets back and of those it lost. The pinned policies in the project's `AGENTS.md`. |
+
+## When each surface runs, what it costs, how it fails
+
+| Surface | Runs | Requests | What the answer changes | Without an answer |
+| --- | --- | --- | --- | --- |
+| `recall` | A memory search with results: `lapis search`, or the `memory-search` tool in Pi and over MCP | 1 | The order of the first 10 results: central, related, irrelevant. Each gets a `decision` field. | The normal order |
+| `context` | A request for context on a topic that finds memories: each prompt in Pi and Hermes, `memory-load-context` with a topic, `lapis context` | 1 per 10 memories | Memories graded "filler" are left out. If the others exceed the token budget, the lowest grades go first. | All memories found |
+| `context`, Claude Code prompt filter | A prompt whose candidates do not fit the context budget | 1 | Candidates that would probably not help are left out. | All candidates |
+| `autosave` | Pi only: an assistant message of 150 characters or more in which the built-in patterns find nothing to save | 1 | LaPis saves an auto-captured memory, for 7 days, if the model calls the message a decision, bugfix, discovery, architecture or pattern with a confidence of at least 0.6. | Nothing is saved |
+| `dedupe` | A save that stops as a possible duplicate | 1 | The reply gets a `decisionVerified` field: how likely it is that each match records the same thing. The save stays stopped. | No such field |
+| `dream` | The start of a [Dream Cycle](DREAM_CYCLE.md) | 1 per 10 replaced memories, 1 per 10 corrections | The report gets a `dreamDecisionReview` field. The cleanup does not use it. | The field says `unavailable` |
+| `guard` | `lapis run`, also with `--raw`, if no built-in rule knows the command; before the command starts | 1 | Which rule shortens the output. | The general rule |
+
+- `context`: Pi and Hermes judge up to 15 memories per prompt. `memory-load-context` can find dozens, so it sends more requests. Give `lapis context` a `--token-budget`: without one the selection stops at 4,000 characters of memory text, and a long memory can be left out although it is essential.
+- `autosave` skips messages that mention `memory-save`, `memory-search` or `memory-get`, and pauses for 60 seconds after each auto-capture.
+- The settings also know a surface `trust`. Nothing calls it yet, so it sends nothing.
+
+**Cost.** LaPis does not record or show what the requests cost; look at your account with the provider. The caller waits for each request, at most 2 seconds, and several requests run one after another. Measured on 2026-10-16 with `d1-ultra`: about 0.4 seconds per request (median of 20 calls per surface), and about 0.55 seconds per prompt in the Claude Code prompt filter.
+
+**Failure.** After a timeout, an HTTP or network error or a malformed reply you get the result in the last column, as if the layer were off. LaPis does not retry, and the only trace is a line in the [log](#the-log). During an outage each judged call therefore waits up to 2 seconds, a Dream Cycle up to 4. Only `autosave` gives up for a while: 60 seconds after three failures in a row.
+
+## Switch it off
+
+| To switch off | Do this |
+| --- | --- |
+| Every surface | `LAPIS_JUDGE_LOCAL_ONLY=1`, or `"local_only": true` in the `judgment` block. It wins over the provider setting. |
+| One surface | `LAPIS_JUDGE_DISABLE_<SURFACE>=1`, for example `LAPIS_JUDGE_DISABLE_AUTOSAVE=1`, or `"disables": { "autosave": true }`. `context` includes the Claude Code prompt filter. |
+| The check after a compaction | Unset `DECISION_ENABLED`. `LAPIS_JUDGE_LOCAL_ONLY` does **not** stop it. |
+
+These variables only switch off: `0` does not undo a `true` in the file. After changing a variable, restart the program that runs LaPis. A change in `config.jsonc` counts from the next call, except for `autosave`: a running Pi keeps the settings it started with.
+
+## Settings
+
+`judgment.*` keys belong in [`config.jsonc`](CONFIGURATION.md#semantic-judgments-optional). A variable wins over the key in the same row.
+
+| Key | Variable | Default | Effect |
+| --- | --- | --- | --- |
+| `judgment.provider` | `LAPIS_JUDGE_PROVIDER` | `heuristic` | `decision` switches the layer on; `heuristic` and `off` keep it off. The old name `jev` still works for `decision` but is deprecated. |
+| none | `LIQUID_API_KEY` | (unset) | The provider key. Without it the layer stays off. |
+| `judgment.local_only` | `LAPIS_JUDGE_LOCAL_ONLY` | `false` | `true` or `1`: no surface sends a request. |
+| `judgment.disables.<surface>` | `LAPIS_JUDGE_DISABLE_<SURFACE>` | (none) | `true` or `1`: this surface sends no request. |
+| none | `LAPIS_JUDGE_MODEL` | `d1-ultra` | The model: `d1-ultra` or `d1`. When measured on 2026-10-16, `d1` was as fast at about half the price. |
+| none | `LAPIS_JUDGE_ENDPOINT` | `https://api.liquid.ai/decisions/v1/systemone` | Where requests go. Your key goes there too. |
+| `judgment.surface_timeout_ms` | `LAPIS_JUDGE_SURFACE_TIMEOUT_MS` | `2000` | Longest wait per request, for every surface but `context`. |
+| `judgment.prompt_filter_timeout_ms` | none | `2000` | The same for `context`, not only in the prompt filter. |
+| `judgment.prompt_filter_only_over_budget` | none | `true` | Prompt filter: ask only when the candidates do not fit the context budget. |
+| `judgment.prompt_filter_threshold` | none | `0.25` | Prompt filter: keep a candidate with at least this probability (0 to 1). |
+| `judgment.breaker_threshold` | none | `3` | Failures in a row after which `autosave` stops asking. The other surfaces count anew with each call. |
+| `judgment.breaker_cooldown_ms` | none | `60000` | How long it stops asking. |
+| none | `LAPIS_JUDGE_LOG` | `judgment.log` next to the database | Another log file, or `0` for no log. |
+| `judgment.timeout_ms` | `LAPIS_JUDGE_TIMEOUT_MS` | `5000` | Not for surfaces, only for `scripts/judgment-usability.js` in the repository. The variable also limits each attempt of that script (otherwise 8000). |
+| none | `LAPIS_JUDGE_MAX_RETRIES` | `2` | The same script: extra attempts after a network error. |
+| `judgment.max_retries` | none | `2` | Nothing reads it. |
+| `judgment.confident_threshold` | none | `0.6` | Nothing reads it. `autosave` and `guard` always require 0.6. |
+
+## Claude Code prompt filter
+
+For each prompt, the `UserPromptSubmit` hook looks for candidates that share words with it: up to 15 memories of the project, up to 3 of other projects and, for a coding prompt in an indexed repo, code symbols and related files. Many of them have nothing to do with the prompt. With the layer on:
+
+1. The hook adds up the size of the candidates. If they fit the context budget, it asks nothing and injects as usual. The budget is [`context.max_injected_chars`](CONFIGURATION.md#context-budget-context), but never more than 9,500 characters in Claude Code. Fifteen memories with long texts already exceed it. To ask on every prompt, set `prompt_filter_only_over_budget` to `false`.
+2. Otherwise it leaves out code and files that are not on this disk (an index built on another machine lists such paths). It then sends one request with one question per candidate: is it about the same subject as the prompt, and would it help to answer it?
+3. It keeps the candidates that reach `prompt_filter_threshold` and builds the injected block from them. So a relevant memory further down the list can replace an irrelevant one, and an empty section disappears. The docs and past memories of the preflight section are left out as well, because the model did not judge them.
+
+If the request fails, everything is injected as usual.
+
+The threshold is low on purpose: in a large context window an extra memory costs less than a missing one. For comparison, with `d1-ultra` on 2026-10-16 (10 real prompts) irrelevant candidates scored 0.31 or less and relevant ones 0.52 or more.
+
+## Check after a compaction (Pi)
+
+After a compaction LaPis gives Pi its memories back. With `DECISION_ENABLED=1` it also asks the model two questions about their titles:
+
+- Do they still show the project's pinned policies (`yes`, `partial` or `no`)? These are the `- **Title:** text` bullets below the first line in `AGENTS.md` that contains "pinned policies".
+- How well do they cover the memories that came back after the previous compaction of the session but not after this one (`incomplete` to `complete`)?
+
+The answers appear as one line in the conversation: "Decision post-compact: policies: … · coverage: …". Nothing else changes.
+
+| Variable | Default | Effect |
 | --- | --- | --- |
-| Heuristic (default) | `LAPIS_JUDGE_PROVIDER=heuristic` | nothing — all fallbacks |
-| Liquid AI Decisions API | `LAPIS_JUDGE_PROVIDER=decision` | machine-scoped `LIQUID_API_KEY` (never in project .env) |
+| `DECISION_ENABLED` | (unset) | `1` switches the check on. It also needs `LIQUID_API_KEY`. |
+| `DECISION_DRY_RUN` | (unset) | `1` shows made-up answers and sends nothing. It wins over `DECISION_ENABLED`. |
+| `DECISION_MODEL` | `d1-ultra` | The model. |
+| `DECISION_ENDPOINT` | `https://api.liquid.ai/decisions/v1/systemone` | Where requests go, with your key. |
+| `DECISION_TIMEOUT_MS` | `8000` | Longest wait per attempt. |
+| `DECISION_MAX_RETRIES` | `2` | Extra attempts after any failure. |
 
-`provider: 'jev'` (the pre-rename name) is still read as `decision` for one
-release — a deprecated alias for existing configs; switch to `decision`.
+The old names `JEV_ENABLED`, `JEV_DRY_RUN`, `JEV_TIMEOUT_MS` and `JEV_MAX_RETRIES` still work but are deprecated. The `LAPIS_JUDGE_*` settings have no effect here, and the check writes nothing to the log.
 
-## Flag matrix
+It costs two requests per compaction, one after the other. If one fails, the line is missing. Pi gets its memories back only when the check is over: with a provider that does not answer, that takes 24 seconds with the default settings.
 
-| Flag | Default | Effect |
-| --- | --- | --- |
-| `LAPIS_JUDGE_PROVIDER` | `heuristic` | `heuristic` \| `decision` \| `off` |
-| `LAPIS_JUDGE_TIMEOUT_MS` | `5000` | contract-level timeout for a judge built directly with `createJudge()` (scripts; also read by the decision adapter as its wire timeout, which falls back to 8000 when unset). The surfaces below use `surface_timeout_ms` / `prompt_filter_timeout_ms` instead |
-| `judgment.surface_timeout_ms` (config) / `LAPIS_JUDGE_SURFACE_TIMEOUT_MS` | `2000` | cap on each request of the `recall`, `dedupe`, `trust`, `guard`, `autosave` and `dream` surfaces — contract race AND wire abort, no wire retries |
-| `LAPIS_JUDGE_MAX_RETRIES` | `2` | decision adapter wire retries per call (scripts only — every surface sends ONE attempt) |
-| `LAPIS_JUDGE_LOCAL_ONLY` | `0` | kill switch — force heuristic path everywhere (every surface off: no request, no log line) |
-| `LAPIS_JUDGE_DISABLE_<SURFACE>` | unset | per-surface opt-out (e.g. `LAPIS_JUDGE_DISABLE_DREAM=1`; same as `judgment.disables.<surface>: true` in config) |
-| `LAPIS_JUDGE_ENDPOINT` | `https://api.liquid.ai/decisions/v1/systemone` | decision adapter endpoint (tests inject, never module-level) |
-| `LAPIS_JUDGE_MODEL` | `d1-ultra` | decision model id: `d1-ultra` or `d1` (same latency in testing, about half the cost) |
-| `LIQUID_API_KEY` | — | decision auth; machine-scoped (`~/.zshenv`), read from process.env only |
-| `LAPIS_JUDGE_LOG` | `~/.pi/memory/judgment.log` | where every surface writes one JSON line per judged call (next to the configured memory DB); `0` turns the log off |
-| `judgment.prompt_filter_threshold` (config) | `0.5` | prompt filter: a candidate is injected when its judged relevance probability is at least this |
-| `judgment.prompt_filter_timeout_ms` (config) | `2000` | prompt filter: cap on its one request (wire timeout, no retries); also used by the gateway `context` selection |
+## The log
 
-## Surfaces & egress (what leaves the machine, per provider call)
+Each judged call adds one JSON line to `judgment.log`, next to the database (`~/.pi/memory/judgment.log` by default). The prompt filter also logs the prompts it skipped. LaPis never trims the file. A line from a search:
 
-| Surface | Status | State sent |
-| --- | --- | --- |
-| `dream` — Dream Cycle supersession/corrections | wired (Slice 1) | memory titles + first ~400 chars of content, candidate pairs |
-| `autosave` — decision auto-detection | wired (Slice 2) — Pi passive capture | the assistant message text (first 4000 chars) |
-| `recall` — semantic search rerank | wired (Slice A) | the query + top-N (default 10) ranked rows: id, title, first ~400 chars of snippet/content |
-| `dedupe` — duplicate verification | wired (Slice D) | existing memory id/title + first ~400 chars of content, incoming title + first ~400 chars |
-| `trust` — invalidation review | implemented (Slice E), caller wiring pending | memory id + title (~120 chars), changed symbol names (up to 20) |
-| `guard` — command classify cascade | wired (Slice F) — `lapis run`, unmatched commands only | the bash command text (first 500 chars) |
-| `context` — context selection | wired | the task (first ~400 chars) + per-candidate id/title/type and first ~300 chars of content |
-| `context` — Claude Code prompt filter (`UserPromptSubmit`) | wired | the prompt (first 2000 chars) + per candidate: memory title (~160 chars), type and the injected ~280-char snippet; cross-project suggestion title/type/project; preflight symbol, kind, file path and signature (~200 chars); related file paths |
+```json
+{"ts":"2026-12-31T13:26:05.133Z","surface":"recall","status":"ok","n":1,"levels":[{"id":1,"level":2}],"moved":false,"ms":33}
+```
 
-`LAPIS_JUDGE_LOCAL_ONLY=1` guarantees zero egress regardless of provider config.
+LaPis writes no memory text, prompt, message or command into the log. Every line has:
 
-### When each surface runs, what it costs, how it fails
+- `ts` (UTC), `surface` and `ms` (duration);
+- `status`: `ok`, `unavailable` (no answer), `invalid` (malformed reply) or `error`; for the prompt filter also `skipped` and `no-candidates`;
+- `reason`, after a failure or a skip: up to 200 characters, which can include the provider's own error text.
 
-Every surface builds its judge through `src/judgment/surface.js` (`buildSurfaceJudge`), which returns the judge
-FUNCTION. Until 2026-10-16 four surfaces (`recall`, `dedupe`, `trust`, `guard`) and the Pi auto-save hook built the
-`createJudge()` OBJECT and called it as a function: every live call threw inside the surface's `try`/`catch` and
-fell back silently, with no request made (`context` had the same bug, fixed in #368). `test/judgment-surfaces-wire.test.js`
-runs every surface through the real builder with only `fetch` stubbed.
+| Surface | Other fields |
+| --- | --- |
+| `recall` | `n` (results judged), `levels` (memory id and grade, 0 to 2), `moved` (whether the order changed) |
+| `context` | `hook` (`gateway`), `n`, `kept`, `levels` |
+| `context`, Claude Code prompt filter | `hook` (`UserPromptSubmit`), `threshold`, `missing_paths`, `p` (kind, probability and, for a memory, its id), `kept` and `dropped` (counts per kind); after a skip `candidates` (a count) instead of the last three |
+| `autosave` | `pick` (the type chosen), `confidence` |
+| `dedupe` | `n`, `p` (memory id and probability) |
+| `dream` | `superseded` and `corrections` (how many were found), `p` |
+| `guard` | `pick`, `confidence`, `used` (whether `lapis run` followed it) |
 
-A surface runs only when `provider: "decision"`, `LIQUID_API_KEY` is set, `local_only` is off and the surface is not
-disabled. Each request is capped (contract race + wire abort) with no retries; a timeout, an HTTP or network error, a
-malformed reply or an exception gives exactly the non-judgment result. Latency: Liquid d1-ultra, 2026-10-16, 20 live
-calls per surface.
+## For contributors
 
-| Surface | Runs | Requests | Added latency (median / p90) | Falls back to | Writes? |
-| --- | --- | --- | --- | --- | --- |
-| `recall` | every `search` dispatch with results: CLI `search`, the `memory-search` MCP tool (Claude Code) and Pi tool | 1 (top 10 rows) | 0.46 s / 0.51 s (10 rows); 0.41 s / 0.62 s (3 rows) | the lexical order | no — reorders rows, adds `decision` |
-| `dedupe` | a `save` that stops at `potential_duplicate` (trigram ≥ 0.6; at most 3 matches) | 1 | 0.38 s / 0.49 s | no `decisionVerified` field | no — annotation only; saves never auto-merge |
-| `trust` | nothing calls it yet | 1 per 10 links | 0.38 s / 0.62 s (direct call) | `unavailable` | no |
-| `guard` | `lapis run <command>`, before the command, only when no `COMMAND_RULES` regex matched | 1 | 0.37 s / 0.53 s | the sync type (`generic`) | no — picks the output compressor |
-| `autosave` | Pi `message_end`, assistant messages ≥ 150 chars that the regex missed, outside the save cooldown | 1 | 0.36 s / 0.47 s | the regex result | **yes** — a confident pick (≥ 0.6, not `nothing`) saves an auto-decision memory, as Slice 2 documents |
-| `dream` | the gateway `dream` command (at turn 50 of a session, then every 50 turns; `scripts/cleanup-sessions.js`) | 1 per 10 candidates | 0.37 s / 0.51 s per request | `unavailable` in the report | no — annotates `dreamDecisionReview`; dream's own deletions do not read it |
-| `context` | see the prompt filter below and the gateway `context` selection | 1 per 10 candidates | see below | the builder's selection | no |
+- A surface checks `surfaceEnabled(name)`, builds its judge with `buildSurfaceJudge()` and logs with `logSurfaceCall()`. `judge(questions, { surface })` never throws. It returns `{ status: 'ok', answers }`, `{ status: 'unavailable', reason }` or `{ status: 'invalid', reason }`; treat everything but `ok` as no answer.
+- A question is a `probability`, a `classify` or a `grade`. Give each question its own state keys (`memory_0`, `memory_1`): the adapter merges the state of all questions in a request, so equal keys overwrite each other.
+- `test/judgment-surfaces-wire.test.js` runs every surface with only `fetch` replaced. Add a new surface there, and to `SURFACES` in `src/judgment/contract.js`.
+- Another provider needs an adapter in `src/judgment/adapters/` and a change in `src/judgment/surface.js`, which accepts only `decision`. `npx vitest run test/judgment-goldens.test.js` checks that the provider-neutral questions in `test/judgment-goldens/` are valid and that the adapter can translate them. It sends no request, so try a new provider live as well.
 
-Cap: `judgment.surface_timeout_ms` (2000 ms; `context`: `prompt_filter_timeout_ms`). The breaker
-(`breaker_threshold` failures → `breaker_cooldown_ms` off) lives in one judge instance: Pi's auto-save keeps one per
-process and a dream review one per run; the other surfaces build one per call, so during an outage each call pays at
-most one capped request.
-
-Each judged call appends one line to the judgment log (`LAPIS_JUDGE_LOG`): `{ts, surface, status, n, ms}` plus
-`levels` (recall, gateway context: memory id + level), `p` (dedupe, trust, dream: memory id + probability) or
-`pick`/`confidence`/`used` (guard, autosave), and `reason` on a failure. No memory, message, prompt or command text.
-
-### Claude Code prompt filter
-
-The `UserPromptSubmit` hook injects up to three lexically matched lists: Prompt-Matched Memory,
-Cross-Project Suggestions and Preflight code entries. With `provider: "decision"` and `LIQUID_API_KEY`
-set (and `context` not disabled), `src/claude-code/prompt-filter.js`:
-
-1. drops preflight and coding-context entries whose file is not on disk (a code index built on another
-   machine points at paths that do not exist here) — no network;
-2. sends ONE request (`judgePromptRelevance` in `src/memory-domain/context-decision.js`) with a `noul`
-   question per remaining candidate — "`candidate_i` is about the same subject as `prompt` and would help
-   answer it" — and keeps the candidates with p ≥ `prompt_filter_threshold` (0.5). The memory slot is
-   filled with the first kept memory, so a relevant memory ranked second can replace an irrelevant first;
-   a section left empty is omitted.
-
-The gateway's own per-memory selection is skipped for that dispatch (`'decision-select': 'off'`), so a
-prompt makes one request. Tuning data from 2026-10-16 (d1-ultra, 10 real prompts): irrelevant candidates
-scored 0.001–0.31, relevant ones 0.52–0.99. Median added latency about 0.55 s per prompt (request
-400–700 ms); on preflight prompts the hook can be faster, because a dropped preflight target skips the
-coding-context dispatch.
-
-Fail open: a timeout (`prompt_filter_timeout_ms`, 2 s, no retries), an HTTP or network error, a malformed
-reply or any exception renders exactly the unfiltered output. Off (`LAPIS_JUDGE_DISABLE_CONTEXT=1`, another
-provider, no key) is the old code path: no request, no extra dispatch argument, no log line.
-
-Each filtered prompt appends one JSON line to `LAPIS_JUDGE_LOG` (default `~/.pi/memory/judgment.log`):
-status, threshold, the number of missing paths dropped, kept/dropped counts per kind, each candidate's kind,
-memory id and probability, and the latency. It holds no memory text and no prompt text.
-
-## Provider switching (goldens)
-
-`test/judgment-goldens/*.json` are provider-neutral. A new adapter must replay
-them: `npx vitest run test/judgment-goldens.test.js` plus the adapter's own wire
-tests, then a live acceptance run against the real endpoint. Goldens measure the new
-provider — they are the switch acceptance test, not a formality.
-
-## Live wire shapes (verified on Liquid 2026-10-16)
-
-Request: `POST https://api.liquid.ai/decisions/v1/systemone`, `Authorization: Bearer $LIQUID_API_KEY`,
-body `{model, state, questions}` with `questions` an object keyed by id.
-
-- `noul` replies: `{type, noul}` — **confidence omitted** → adapter derives it as `|p−0.5|×2`
-- `score` replies: **float** position (e.g. `1.82`) + `legend` + `probabilities` + `confidence` → adapter rounds to nearest level index
-- `choice` replies: `{type, choice, confidence, probabilities}` — as expected
-- `usage`: `{input_tokens, output_tokens, cost}`
-
-Wire limits (HTTP 422 `invalid_request_error`, `error.param` names the field):
-
-- a `choice` needs **at least 2 options** — the adapter answers a one-option
-  classify locally (pick = the option, confidence 1) and never sends it; a
-  request whose questions are all one-option makes no call
-- a `score` takes 2–10 levels; a request takes at most 128 questions
-- each question's prompt (instructions + state) is capped at 32,768 tokens or
-  250,000 bytes; empty `instructions` are rejected
-- errors come back as `{error: {message, type, param, code}}` (401
-  `authentication_error`, 404 `not_found_error` for an unknown model, 422
-  `invalid_request_error`); a malformed body is a plain-text 400
-
-## Compaction integration
-
-The post-compact C+A integration in
-`extensions/memory-layer/hooks/decision-post-compact.ts` validates the
-re-injected slice against pinned policies and lost topics. It is gated on
-`DECISION_ENABLED` / `DECISION_DRY_RUN` / `LIQUID_API_KEY` (the `src/judgment`
-surfaces above gate on `LAPIS_JUDGE_PROVIDER=decision` + `LIQUID_API_KEY`
-instead) and never throws. **Off by default.**
-
-## Module map
+### Module map
 
 | File | Responsibility |
 | --- | --- |
-| `src/judgment/contract.js` | LaPis-owned types; boundary validators (`assertValidQuestion`, `assertValidAnswers`) |
-| `src/judgment/internal.js` | shared kernel: `normalizeScore`, `band`, `capText`, `chunk`, single `CONFIDENT_THRESHOLD` |
-| `src/judgment/evaluate.js` | pure policy evaluation — the ONLY place dangerous-answer polarity is interpreted |
-| `src/judgment/index.js` | `createJudge()`: registry, contract timeout, circuit breaker, never-throw guarantee |
-| `src/judgment/adapters/heuristic.js` | default provider — always `unavailable` |
-| `src/judgment/adapters/decision.js` | Liquid AI Decisions API wire adapter (the only file that knows the provider wire) |
-| `src/judgment/surface.js` | `buildSurfaceJudge` (the judge FUNCTION, capped, no retries) + `surfaceEnabled` — every surface goes through it |
-| `src/judgment/log.js` | the judgment log writer (one JSON line per judged call) |
-| `src/memory-domain/search-decision.js` | surface `recall`: search rerank |
-| `src/memory-domain/dedupe-decision.js` | surface `dedupe`: duplicate verification annotation |
-| `src/trust-sync/trust-decision.js` | surface `trust`: invalidation review (no caller yet) |
-| `src/token-saver/classify-decision.js` | surface `guard`: `lapis run` command classification |
-| `src/hooks-engine/autosave-judge.js` | surface `autosave`: the judge Pi passive capture hands to `shouldAutoCaptureWithJudge` |
-| `src/memory-domain/dream-decision.js` | surface `dream`: dream candidate review |
-| `src/memory-domain/context-decision.js` | surface `context`: gateway context selection + `judgePromptRelevance` |
-| `src/claude-code/prompt-filter.js` | Claude Code prompt filter: path pre-filter, candidate assembly, threshold, judgment log |
+| `src/judgment/surface.js` | The one way in for every surface: is it enabled, and a judge with one capped attempt |
+| `src/judgment/index.js` | `createJudge()`: picks the adapter, enforces the timeout, pauses after failures, never throws |
+| `src/judgment/contract.js` | The shape of questions and answers, and their validation |
+| `src/judgment/adapters/decision.js` | The Liquid AI adapter; its header lists the provider's limits |
+| `src/judgment/adapters/heuristic.js` | The default adapter: always `unavailable` |
+| `src/judgment/log.js` | The log |
+| `src/judgment/internal.js` | Shared helpers and the fixed confidence of 0.6 |
+| `src/judgment/evaluate.js` | Policy for answers marked as dangerous; only tests use it |
+| `src/memory-domain/search-decision.js`, `src/memory-domain/context-decision.js`, `src/memory-domain/dedupe-decision.js`, `src/memory-domain/dream-decision.js` | The surfaces `recall`, `context`, `dedupe` and `dream` |
+| `src/claude-code/prompt-filter.js` | The Claude Code prompt filter |
+| `src/hooks-engine/autosave-judge.js` | `autosave` |
+| `src/token-saver/classify-decision.js` | `guard` |
+| `src/trust-sync/trust-decision.js` | `trust`, without a caller |
+| `extensions/memory-layer/hooks/decision-post-compact.ts` | The check after a compaction; its own client is `extensions/memory-layer/host/decision-client.ts` |
 
-Design spec: `docs/superpowers/specs/2026-09-26-jev-judgment-layer-design.md`.
+The [original design](superpowers/specs/2026-09-26-jev-judgment-layer-design.md) uses the old names.

@@ -1,40 +1,56 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Something in LaPis is broken or differs from the documentation
 title: ''
 labels: ''
 assignees: ''
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+<!--
+Security problem? Don't post it here. Report it privately:
+https://github.com/GeneGulanesJr/LaPis/security/advisories/new
 
-**To Reproduce**
-Steps to reproduce the behavior:
+Logs, command output and memories can hold private code, prompts, paths or keys.
+Remove those before you post.
+-->
 
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+**What happened, and what did you expect?**
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+**Steps to reproduce**
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+1.
+2.
+3.
 
-**Desktop (please complete the following information):**
+**Versions**
 
-- OS: [e.g. iOS]
-- Browser [e.g. chrome, safari]
-- Version [e.g. 22]
+- LaPis:
+- Node.js:
+- Operating system:
+- Agent and its version (Pi, Claude Code, Hermes, another MCP client, or only the terminal):
 
-**Smartphone (please complete the following information):**
+<!--
+LaPis version:
+- global install: npm ls -g @genegulanesjr/lapis
+- Pi: git -C ~/.pi/agent/git/github.com/GeneGulanesJr/LaPis log -1 --oneline
+- started through npx: write "npx" and the date of the install
+-->
 
-- Device: [e.g. iPhone6]
-- OS: [e.g. iOS8.1]
-- Browser [e.g. stock browser, safari]
-- Version [e.g. 22]
+**Output of the check**
 
-**Additional context**
-Add any other context about the problem here.
+<!--
+- Claude Code, in the project folder: npx -y @genegulanesjr/lapis claude-code doctor
+- Hermes: npx -y @genegulanesjr/lapis hermes doctor
+- Pi: what /memory-stats prints
+- anything else: npx -y @genegulanesjr/lapis stats
+-->
+
+```text
+
+```
+
+**Error messages and settings**
+
+<!--
+Errors usually go to stderr. If you changed ~/.pi/memory/config.jsonc, add the changes, without http_api_key.
+-->

@@ -1,178 +1,152 @@
 # Tutorial
 
-Step-by-step guide for working with LaPis memory in the Pi coding agent.
+A first tour of LaPis: connect your agent, let it remember something, then look at memories, code and docs from a terminal.
 
 ## Getting Started
 
-LaPis is installed as a Pi extension and auto-wires on session start:
+You need Node.js 20 or newer. Install LaPis for the agent you use:
+
+| Agent | Install | Then |
+| --- | --- | --- |
+| [Pi](PI.md) | `pi install git:github.com/GeneGulanesJr/LaPis` | Restart Pi. |
+| [Claude Code](CLAUDE_CODE.md) | In your project folder: `npx -y @genegulanesjr/lapis claude-code install` | Start `claude` there and approve the LaPis server. |
+| [Hermes Agent](HERMES.md) | `npx -y @genegulanesjr/lapis hermes install` | Change [one line](HERMES.md#quick-start) in its config and restart Hermes. |
+| [Another MCP client](MCP.md) | Add the command `npx -y @genegulanesjr/lapis mcp` to its [MCP settings](MCP.md#quick-start). | Say in its rules file when to use the memory tools. |
+
+Now let the agent remember something:
+
+1. Open the agent in a project and tell it something worth keeping: "Remember that we store dates in UTC, because the reports span time zones." It saves that with the `memory-save` tool.
+2. Start a new session in the same project and ask: "Which time zone do we use for dates?" Pi, Claude Code and Hermes get the memory together with your prompt. Another MCP client has to look it up with `memory-search`.
+
+To see what was saved, run this in a terminal:
 
 ```bash
-pi install git:github.com/GeneGulanesJr/LaPis
+npx -y @genegulanesjr/lapis search --query dates
 ```
 
-After installation, restart Pi. Memory operations are available through Pi's built-in tools (`memory-save`, `memory-search`, `memory-code`, `memory-doc`) and through the CLI.
+You can also use LaPis yourself, in a terminal. The steps below do by hand what the agent does with its tools.
+
+### The `lapis` command
+
+```bash
+npm install -g @genegulanesjr/lapis
+```
+
+Without a global install, write `npx -y @genegulanesjr/lapis` instead of `lapis` in every command below.
+
+The examples save a made-up decision. To keep it out of your real memory, use a temporary one until you close this terminal. What your agent saved is not in it:
+
+```bash
+export LAPIS_HOME="$(mktemp -d)"
+```
 
 ## Step 1: Save a Decision
 
-Use the Pi tool or CLI to persist an architectural decision:
-
 ```bash
-# Via CLI
-node memory-store.js save \
+lapis save --project my-project --type decision \
   --title "Use SQLite for storage" \
-  --content "Chose SQLite for its zero-config local setup and no cloud dependencies." \
-  --type decision
+  --content "Chose SQLite because it needs no server and keeps all data on one machine."
 ```
 
-Or through Pi's `memory-save` tool during a session — the extension auto-detects many decisions from assistant messages.
+`--project` is the name the memory is filed under. Agents take it from the [indexed repository or the folder](MCP.md#project-detection) they work in. Put the decision itself into the title, because overviews show only titles.
 
 ## Step 2: Search Memories
 
-Retrieve saved memories using keyword search:
-
 ```bash
-node memory-store.js search --query "database choice"
+lapis search --project my-project --query "sqlite storage"
 ```
 
-Search uses hybrid ranking: FTS5 relevance (40%), recency (30%), trust (15%), and recall history (15%).
+Search matches whole words, so "database choice" finds nothing here. [How search works](COMMANDS.md#how-search-works) explains the order of the results.
 
 ## Step 3: Index a Repository
 
-Index code for semantic lookup and analysis:
+Go to a git repository of yours, and build its index:
 
 ```bash
-node memory-store.js index-repo --path /path/to/my-project --name my-project
+cd /path/to/my-project
+lapis index-repo --path . --name my-project
 ```
 
-This uses web-tree-sitter (WASM) to parse JavaScript, TypeScript, TSX, Go, Python, Rust, and SQL files. The path must be a codebase: home directories, standard user content dirs (`Documents`, `Downloads`, …), the filesystem root, and non-git directories are refused (override with `LAPIS_INDEX_ALLOW_NON_GIT=1`).
+LaPis finds the functions, classes and other symbols in JavaScript, TypeScript, Python, Go, Rust, HTML, SQL, CSS, shell, JSON and YAML files. The folder must be the root of a git repository. In your real memory use the folder's own name, because LaPis also files the memories of the folder under it. [Code Indexing](code-indexing.md) says which files are left out and how to keep the index up to date.
 
 ## Step 4: Analyze Code
 
-After indexing, run analysis commands:
+```bash
+# Count commits per file; hotspots needs them
+lapis churn --repo my-project
+
+# Complex functions in files that change often
+lapis hotspots --repo my-project
+
+# The symbols that most other code depends on
+lapis importance --repo my-project --top 5
+
+# Code that fits a description
+lapis search-code --repo my-project --query "load the config file" --max-results 3
+```
+
+Take the name of a function from these results and ask who calls it:
 
 ```bash
-# Find hotspots (complexity × churn)
-node memory-store.js hotspots --repo my-project
-
-# Get dependency graph
-node memory-store.js import-graph --repo my-project
-
-# Check for dead code
-node memory-store.js dead-code --repo my-project
+lapis call-hierarchy --repo my-project --symbol NAME
 ```
+
+Your agent can do the same with its `memory-code` tool, but in its own memory, not in the temporary one of this terminal. Claude Code indexes the repository by itself; tell any other agent "Index this repository with memory-code" first. Then ask "Who calls NAME?" or "What breaks if I change NAME?". All of them: [Code Analysis](COMMANDS.md#code-analysis).
 
 ## Step 5: Index Documentation
 
-Index Markdown docs for search and intelligence:
+Index Markdown and HTML docs to search them:
 
 ```bash
-node memory-store.js index-docs --path ./docs --name my-docs
+lapis index-docs --path . --name my-project-docs
+lapis doc-search --repo my-project-docs --query "installation"
+lapis broken-links --repo my-project-docs
 ```
 
-Then search docs, find broken links, look up glossary terms, and more:
-
-```bash
-node memory-store.js doc-search --query "installation" --repo my-docs
-node memory-store.js broken-links --repo my-docs
-node memory-store.js glossary --repo my-docs --term "Dream Cycle"
-```
+More, such as a glossary and stale pages: [Documentation](COMMANDS.md#documentation).
 
 ## Step 6: Use the HTTP Server (Optional)
 
-For programmatic access, start the HTTP server:
+Other programs can ask LaPis over HTTP. The server runs until you press Ctrl+C. If port 9100 is taken, add `--port 9200` and use that number below:
 
 ```bash
-node memory-store.js serve --port 9100
+lapis serve
 ```
 
-Then make HTTP requests:
+In a second terminal:
 
 ```bash
-# Health check
 curl http://127.0.0.1:9100/health
 
-# Create a mission
-curl -X POST http://127.0.0.1:9100/missions \
+curl http://127.0.0.1:9100/memory/search \
   -H "Content-Type: application/json" \
-  -d '{"description": "Refactor auth module"}'
-
-# Search memories
-curl -X POST http://127.0.0.1:9100/memory/search \
-  -H "Content-Type: application/json" \
-  -d '{"query": "database"}'
-
-# Get code hotspots
-curl http://127.0.0.1:9100/code/hotspots/my-project
-
-# Create a todo ledger
-curl -X POST http://127.0.0.1:9100/todo-ledgers \
-  -H "Content-Type: application/json" \
-  -d '{"missionId": "mission-1"}'
-
-# Create a todo
-curl -X POST http://127.0.0.1:9100/missions/mission-1/todos \
-  -H "Content-Type: application/json" \
-  -d '{"title": "Refactor auth module"}'
+  -d '{"query": "sqlite storage", "project": "my-project"}'
 ```
+
+The server can also run most `lapis` commands, and it stores missions and todos for agents that work together: see the [HTTP API](API.md).
 
 ## How Auto-Detection Works
 
-The extension automatically captures decisions, bugfixes, and discoveries from assistant messages during Pi sessions. This means many memories are saved without explicit `memory-save` calls.
-
-Detected patterns include:
-- **Design decisions**: "I'll use X", "going with", "switching to"
-- **Bug fixes**: "root cause", "the bug was", "fix is"
-- **Discoveries**: "I discovered", "turns out", "found that"
+In Pi and Claude Code, LaPis saves a reply that contains a phrase like "going with", "root cause" or "turns out". These saves are hints: they expire after 7 days, and LaPis never adds them to a prompt. The agent finds them with `memory-search` or `memory-load-context`. For anything that should last, ask the agent to remember it. Details: [Pi](PI.md#automatic-saves), [Claude Code](CLAUDE_CODE.md#automatic-saves).
 
 ## Session Lifecycle
 
-1. **Session start** — context is auto-loaded from relevant memories
-2. **During session** — save decisions and discoveries as they happen
-   The session's summary is kept up to date as you go, so a crash does not lose it
-3. **Session end** — the final summary is saved, trust recovery runs
-4. **Dream Cycle** — runs at turn 50 of a session and every 50 turns after that (and at `session-end` if it did not run) to consolidate `session_summary` observations and clean stale memories. Use `node memory-store.js cleanup-sessions` for a one-shot retroactive cleanup of pre-#194 databases.
+What Pi and Claude Code do by themselves:
 
-## Using LaPis with Claude Code
+1. **Each prompt**: LaPis adds the memories that match it, the titles of your three newest personal ones and facts about the project, each only once per session. Claude Code also gets the project's most used memories when the session starts.
+2. **During the session**: LaPis keeps a summary of the session up to date, so a crash doesn't lose it. The agent gets it back when the conversation is compacted.
+3. **When the agent stops**: the [check gate](COMMANDS.md#check-results-everyday-projects) sends it back if it leaves failures that a check did not report before the session, or edits that the last check didn't see.
+4. **Session end**: LaPis writes the summary a last time, raises the trust of memories that were used and deletes old history.
+5. **Dream Cycle**: at turn 50 and every 50 turns after that, or at the end of a session of 10 turns or more that had none, LaPis hides memories that were replaced and automatic ones that nobody used, and merges three or more on the same topic. The exact rules are in [`DREAM_CYCLE.md`](DREAM_CYCLE.md).
 
-LaPis provides the same memory, guardrails, and session lifecycle in [Claude Code](https://code.claude.com/docs/en/overview) via MCP tools plus hooks:
+Hermes gets less: memories with each prompt, but no summaries, hints, check gate or Dream Cycle. [`MCP.md`](MCP.md#what-mcp-provides-vs-pi-claude-code-and-hermes) compares the integrations.
 
-```bash
-npx -y @genegulanesjr/lapis claude-code install
-npx -y @genegulanesjr/lapis claude-code doctor
-```
+## Clean Up
 
-This writes:
-
-- `.mcp.json` — LaPis MCP tools (`mcp__lapis__memory-save`, `memory-code`, …)
-- `.claude/settings.json` — lifecycle hooks (context injection, guardrails, passive capture)
-
-Start `claude` in the project root. Approve the MCP server on first use (`/mcp`). Memories and indexes are stored in the same `~/.pi/memory/memory.db` database Pi uses — no separate Claude Code database.
-
-Optional performance tier — keep a warm dispatch daemon instead of cold-starting Node per hook:
-
-```bash
-lapis claude-code install --daemon
-# or manage separately:
-lapis claude-code start --detached
-```
-
-Full hook mapping, install flags, troubleshooting, and deliberate Pi divergences: [`docs/CLAUDE_CODE.md`](CLAUDE_CODE.md).
-
-## Using LaPis as an MCP server (other hosts)
-
-For MCP clients that only need tools (no hooks), run:
-
-```bash
-npx -y @genegulanesjr/lapis mcp
-```
-
-See [`docs/MCP.md`](MCP.md) for capability comparison and host configuration.
+The temporary memory of this tutorial holds the text of the repository you indexed. `echo $LAPIS_HOME` shows its folder: delete it when you are done.
 
 ## See Also
 
-- [`CLAUDE_CODE.md`](CLAUDE_CODE.md) — Claude Code install and hooks
-- [`MCP.md`](MCP.md) — standalone MCP server
-- [`API.md`](API.md) — full HTTP API and CLI reference
-- [`COMMANDS.md`](COMMANDS.md) — complete CLI command reference
-- [`CONFIGURATION.md`](CONFIGURATION.md) — configuration options
-- [`SKILL.md`](SKILL.md) — extension skill documentation
+- [`COMMANDS.md`](COMMANDS.md): every command and its options
+- [`CONFIGURATION.md`](CONFIGURATION.md): settings, and [what gets stored](CONFIGURATION.md#what-gets-stored)
+- [`INDEX.md`](INDEX.md): all documentation

@@ -7,31 +7,71 @@
     <marker id="arrow-soft" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
       <polygon points="0 0, 10 3.5, 0 7" fill="#6b7280"/>
     </marker>
+    <marker id="arrow-violet" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#7653b8"/>
+    </marker>
     <style><![CDATA[
-      .bg{fill:#f8f6ef}.title{font:700 25px Georgia,serif;fill:#14213d}.subtitle{font:13px Georgia,serif;fill:#4b5563}.layer{fill:#fffdf7;stroke:#d7c9ad;stroke-width:1.5}.box{fill:#ffffff;stroke:#1b365d;stroke-width:1.4}.box2{fill:#eef6ff;stroke:#1b365d;stroke-width:1.4}.box3{fill:#f6f0ff;stroke:#7653b8;stroke-width:1.4}.box4{fill:#effaf4;stroke:#2f7d52;stroke-width:1.4}.label{font:700 14px Georgia,serif;fill:#111827}.small{font:12px Georgia,serif;fill:#374151}.mono{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;fill:#4b5563}.eyebrow{font:700 10px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;fill:#1b365d}.arrow{stroke:#1b365d;stroke-width:2;fill:none;marker-end:url(#arrow)}.soft{stroke:#6b7280;stroke-width:1.6;fill:none;marker-end:url(#arrow-soft);stroke-dasharray:5 4}.caption{font:12px Georgia,serif;fill:#6b5f4a}.note{fill:#fff8e6;stroke:#c8a64b;stroke-width:1.2}
+      .bg{fill:#f8f6ef}.title{font:700 25px Georgia,serif;fill:#14213d}.subtitle{font:13px Georgia,serif;fill:#4b5563}.layer{fill:#fffdf7;stroke:#d7c9ad;stroke-width:1.5}.box{fill:#ffffff;stroke:#1b365d;stroke-width:1.4}.box2{fill:#eef6ff;stroke:#1b365d;stroke-width:1.4}.box3{fill:#f6f0ff;stroke:#7653b8;stroke-width:1.4}.box4{fill:#effaf4;stroke:#2f7d52;stroke-width:1.4}.label{font:700 14px Georgia,serif;fill:#111827}.mono{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;fill:#4b5563}.eyebrow{font:700 10px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;fill:#1b365d}.arrow{stroke:#1b365d;stroke-width:1.6;fill:none;marker-end:url(#arrow)}.soft{stroke:#6b7280;stroke-width:1.4;fill:none;marker-end:url(#arrow-soft);stroke-dasharray:5 4}.violet{stroke:#7653b8;stroke-width:1.4;fill:none;marker-end:url(#arrow-violet);stroke-dasharray:5 4}.caption{font:12px Georgia,serif;fill:#6b5f4a}.note{fill:#fff8e6;stroke:#c8a64b;stroke-width:1.2}
     ]]></style>
   </defs>
   <rect class="bg" width="1200" height="760"/>
   <text class="title" x="600" y="44" text-anchor="middle">LaPis Memory Lifecycle</text>
-  <text class="subtitle" x="600" y="68" text-anchor="middle">How session context, saved observations, code/doc retrieval, trust, and cleanup move through one local store</text>
+  <text class="subtitle" x="600" y="68" text-anchor="middle">One session, from start to end, and what LaPis reads, saves and cleans up along the way</text>
 
-  <rect class="box2" x="70" y="125" width="175" height="58" rx="12"/><text class="label" x="157" y="149" text-anchor="middle">User + Pi</text><text class="mono" x="157" y="167" text-anchor="middle">prompt, tool call</text>
-  <rect class="box" x="310" y="125" width="190" height="58" rx="12"/><text class="label" x="405" y="149" text-anchor="middle">Extension Hooks</text><text class="mono" x="405" y="167" text-anchor="middle">capture + inject</text>
-  <rect class="box" x="565" y="125" width="190" height="58" rx="12"/><text class="label" x="660" y="149" text-anchor="middle">CLI Gateway</text><text class="mono" x="660" y="167" text-anchor="middle">route command</text>
-  <rect class="box4" x="820" y="125" width="220" height="58" rx="12"/><text class="label" x="930" y="149" text-anchor="middle">Feature Service</text><text class="mono" x="930" y="167" text-anchor="middle">memory/code/doc/trust</text>
-  <path class="arrow" d="M245 154 L310 154"/><path class="arrow" d="M500 154 L565 154"/><path class="arrow" d="M755 154 L820 154"/>
+  <rect class="layer" x="50" y="90" width="1100" height="196" rx="16"/><text class="eyebrow" x="75" y="112">ONE SESSION</text>
+  <rect class="box" x="75" y="208" width="170" height="54" rx="10"/><text class="label" x="160" y="232.5" text-anchor="middle">Session start</text><text class="mono" x="160" y="248.5" text-anchor="middle">opens a record</text>
+  <rect class="box2" x="295" y="208" width="170" height="54" rx="10"/><text class="label" x="380" y="232.5" text-anchor="middle">Your prompt</text><text class="mono" x="380" y="248.5" text-anchor="middle">memories are added</text>
+  <rect class="box" x="515" y="208" width="170" height="54" rx="10"/><text class="label" x="600" y="232.5" text-anchor="middle">Agent works</text><text class="mono" x="600" y="248.5" text-anchor="middle">tools, edits, git</text>
+  <rect class="box" x="735" y="208" width="170" height="54" rx="10"/><text class="label" x="820" y="232.5" text-anchor="middle">Turn ends</text><text class="mono" x="820" y="248.5" text-anchor="middle">capture, summary</text>
+  <rect class="box" x="955" y="208" width="170" height="54" rx="10"/><text class="label" x="1040" y="232.5" text-anchor="middle">Session end</text><text class="mono" x="1040" y="248.5" text-anchor="middle">summary, cleanup</text>
+  <rect class="box" x="515" y="126" width="170" height="46" rx="10"/><text class="label" x="600" y="146.5" text-anchor="middle">Compaction</text><text class="mono" x="600" y="162.5" text-anchor="middle">Pi and Claude Code</text>
+  <path class="arrow" d="M245 235 L295 235"/>
+  <path class="arrow" d="M465 235 L515 235"/>
+  <path class="arrow" d="M685 235 L735 235"/>
+  <path class="arrow" d="M905 235 L955 235"/>
+  <path class="soft" d="M850 208 L850 124 C850 112 842 106 830 106 L400 106 C388 106 380 112 380 124 L380 208"/>
+  <path class="soft" d="M765 208 C765 168 740 149 685 149"/>
+  <path class="soft" d="M600 172 L600 208"/>
+  <text class="mono" x="390" y="122">next prompt</text>
+  <text class="mono" x="772" y="172">when full</text>
+  <text class="mono" x="610" y="193">handoff</text>
 
-  <rect class="layer" x="80" y="250" width="1040" height="230" rx="18"/><text class="eyebrow" x="105" y="276">PRIMARY OPERATIONS</text>
-  <rect class="box4" x="120" y="310" width="190" height="70" rx="12"/><text class="label" x="215" y="334" text-anchor="middle">Write Path</text><text class="mono" x="215" y="352" text-anchor="middle">save/update/delete</text><text class="mono" x="215" y="368" text-anchor="middle">dedupe + recall</text>
-  <rect class="box4" x="380" y="310" width="190" height="70" rx="12"/><text class="label" x="475" y="334" text-anchor="middle">Read Path</text><text class="mono" x="475" y="352" text-anchor="middle">search/context/get</text><text class="mono" x="475" y="368" text-anchor="middle">rank + compact</text>
-  <rect class="box4" x="640" y="310" width="190" height="70" rx="12"/><text class="label" x="735" y="334" text-anchor="middle">Index Path</text><text class="mono" x="735" y="352" text-anchor="middle">code + docs</text><text class="mono" x="735" y="368" text-anchor="middle">symbols, sections</text>
-  <rect class="box3" x="900" y="310" width="190" height="70" rx="12"/><text class="label" x="995" y="334" text-anchor="middle">Trust Path</text><text class="mono" x="995" y="352" text-anchor="middle">changed symbols</text><text class="mono" x="995" y="368" text-anchor="middle">adjust memory trust</text>
-  <path class="arrow" d="M930 183 L930 310"/><path class="soft" d="M930 183 C650 225 215 220 215 310"/><path class="soft" d="M930 183 C720 230 475 235 475 310"/><path class="soft" d="M930 183 C780 235 735 250 735 310"/>
+  <rect class="layer" x="50" y="342" width="1100" height="112" rx="16"/><text class="eyebrow" x="75" y="364">WHAT LAPIS DOES</text>
+  <rect class="box4" x="75" y="374" width="170" height="66" rx="10"/><text class="label" x="160" y="397" text-anchor="middle">Index</text><text class="mono" x="160" y="413" text-anchor="middle">code and docs</text><text class="mono" x="160" y="428" text-anchor="middle">code-index, doc-index</text>
+  <rect class="box4" x="295" y="374" width="170" height="66" rx="10"/><text class="label" x="380" y="397" text-anchor="middle">Read</text><text class="mono" x="380" y="413" text-anchor="middle">context, search, get</text><text class="mono" x="380" y="428" text-anchor="middle">memory-domain</text>
+  <rect class="box3" x="515" y="374" width="170" height="66" rx="10"/><text class="label" x="600" y="397" text-anchor="middle">Trust</text><text class="mono" x="600" y="413" text-anchor="middle">links, changed code</text><text class="mono" x="600" y="428" text-anchor="middle">trust-sync</text>
+  <rect class="box4" x="735" y="374" width="170" height="66" rx="10"/><text class="label" x="820" y="397" text-anchor="middle">Write</text><text class="mono" x="820" y="413" text-anchor="middle">save, capture, summary</text><text class="mono" x="820" y="428" text-anchor="middle">memory-domain</text>
+  <rect class="box4" x="955" y="374" width="170" height="66" rx="10"/><text class="label" x="1040" y="397" text-anchor="middle">Dream Cycle</text><text class="mono" x="1040" y="413" text-anchor="middle">removes stale memories</text><text class="mono" x="1040" y="428" text-anchor="middle">memory-domain</text>
+  <path class="soft" d="M215 262 L215 374"/>
+  <path class="soft" d="M325 374 C325 318 232 322 232 262"/>
+  <path class="arrow" d="M380 374 L380 262"/>
+  <path class="soft" d="M435 374 C435 318 545 322 545 262"/>
+  <path class="violet" d="M600 262 L600 374"/>
+  <path class="arrow" d="M655 262 C655 322 765 318 765 374"/>
+  <path class="arrow" d="M820 262 L820 374"/>
+  <path class="arrow" d="M875 262 C875 322 985 318 985 374"/>
+  <path class="soft" d="M1040 262 L1040 374"/>
+  <text class="mono" x="207" y="318" text-anchor="end">background</text>
+  <text class="mono" x="388" y="318">context</text>
+  <text class="mono" x="524" y="318">search</text>
+  <text class="mono" x="608" y="318">git pull</text>
+  <text class="mono" x="706" y="305">save</text>
+  <text class="mono" x="828" y="318">capture</text>
+  <text class="mono" x="926" y="305">turn 50, 100</text>
+  <text class="mono" x="1048" y="318">if none ran</text>
 
-  <rect class="box" x="445" y="545" width="310" height="92" rx="16"/><text class="label" x="600" y="574" text-anchor="middle">Local SQLite Memory Store</text><text class="mono" x="600" y="594" text-anchor="middle">observations · sessions · code symbols</text><text class="mono" x="600" y="612" text-anchor="middle">doc sections · symbol links · FTS5</text>
-  <path class="arrow" d="M215 380 C215 520 445 520 510 545"/><path class="arrow" d="M475 380 L545 545"/><path class="arrow" d="M735 380 L655 545"/><path class="arrow" d="M995 380 C995 520 755 520 690 545"/>
+  <rect class="box" x="350" y="504" width="500" height="72" rx="10"/><text class="label" x="600" y="530" text-anchor="middle">One SQLite file</text><text class="mono" x="600" y="546" text-anchor="middle">memories, summaries, code and doc index, links and trust</text><text class="mono" x="600" y="561" text-anchor="middle">~/.pi/memory/memory.db</text>
+  <path class="arrow" d="M160 440 C160 530 250 530 350 530"/>
+  <path class="arrow" d="M420 504 C420 470 380 474 380 440"/>
+  <path class="violet" d="M600 440 L600 504"/>
+  <path class="arrow" d="M820 440 C820 474 780 470 780 504"/>
+  <path class="arrow" d="M1040 440 C1040 540 950 540 850 540"/>
 
-  <rect class="note" x="120" y="665" width="410" height="46" rx="10"/><text class="label" x="325" y="686" text-anchor="middle">Maintenance</text><text class="mono" x="325" y="704" text-anchor="middle">compact vacuums; dream removes stale memories</text>
-  <rect class="note" x="670" y="665" width="410" height="46" rx="10"/><text class="label" x="875" y="686" text-anchor="middle">Next Session</text><text class="mono" x="875" y="704" text-anchor="middle">context is reloaded by project relevance</text>
-  <path class="soft" d="M530 665 C545 640 555 635 570 637"/><path class="soft" d="M755 637 C825 635 855 645 875 665"/>
+  <rect class="note" x="75" y="636" width="200" height="46" rx="10"/><text class="label" x="175" y="656.5" text-anchor="middle">Next session</text><text class="mono" x="175" y="672.5" text-anchor="middle">finds what was saved</text>
+  <rect class="note" x="500" y="636" width="200" height="46" rx="10"/><text class="label" x="600" y="656.5" text-anchor="middle">lapis compact</text><text class="mono" x="600" y="672.5" text-anchor="middle">by hand: shrinks the file</text>
+  <path class="arrow" d="M350 554 C250 554 175 566 175 636"/>
+  <path class="soft" d="M600 636 L600 576"/>
+  <path class="arrow" d="M75 659 L48 659 C34 659 28 650 28 638 L28 256 C28 244 34 235 48 235 L75 235"/>
+
+  <text class="caption" x="600" y="722" text-anchor="middle">Pi and Claude Code run the whole cycle. Hermes Agent adds context to every message. Other MCP clients get the tools only.</text>
 </svg>

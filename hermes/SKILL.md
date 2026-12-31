@@ -1,6 +1,6 @@
 ---
 name: lapis
-description: "Use LaPis persistent coding memory via the 'lapis' MCP server: memory-code/doc/save/search tools, repo indexing, and retrieval protocols."
+description: "Persistent coding memory and code index (MCP server 'lapis'): recall and save decisions, ask who calls what, search code and docs."
 version: 1.0.0
 author: LaPis
 license: MIT
@@ -11,52 +11,45 @@ metadata:
     related_skills: [hermes-agent]
 ---
 
-# LaPis — Persistent Coding Memory
+# LaPis: memory and code index
 
-LaPis is a local coding-memory stack (SQLite at `$LAPIS_HOME/.pi/memory/memory.db` — or `~/.pi/memory/memory.db` when `LAPIS_HOME` is unset; no cloud, no API keys) wired into Hermes as an MCP server named `lapis`. It is a persistent memory layer shared across tools (Pi, Claude Code, Hermes). Use it for code intelligence, doc navigation, and durable cross-session memory.
+LaPis keeps memories across sessions and an index of code and docs, on this machine. Its hooks add matching memories to user messages ("Memory Context") but save nothing: save what is worth keeping yourself.
 
-## Tools (MCP server `lapis` → `mcp_lapis_*`)
+## Memory
 
-| Tool                                                     | Purpose                                                                                                                                                                                                                                                                                                                                                                             |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mcp_lapis_memory_save`                                  | Save memory: `title`, `content`, `type` (decision/bugfix/architecture/pattern/discovery/config/preference/learning/manual), `scope` (project/personal), `topic_key`, `expires_in` (e.g. `7d`), `force`                                                                                                                                                                              |
-| `mcp_lapis_memory_save_classified`                       | Atomic save through a LayaMCP classifier first: `classification` (guard/moderate/triage/email/auto, default `auto`); refuses prompt injections by default (`on_injection`)                                                                                                                                                                                                          |
-| `mcp_lapis_memory_search`                                | Search memories: `query`, optional `type`/`scope` filters, `limit`                                                                                                                                                                                                                                                                                                                  |
-| `mcp_lapis_memory_get` / `update` / `delete` / `related` | Full CRUD by ID + symbol-linked recall                                                                                                                                                                                                                                                                                                                                              |
-| `mcp_lapis_memory_load_context`                          | Deep-dive on everything memory knows about a topic                                                                                                                                                                                                                                                                                                                                  |
-| `mcp_lapis_memory_code`                                  | Code-index queries. **Modes:** `outline`, `callers`, `callees`, `blast-radius`, `dead-code`, `complexity`, `deps`, `churn`, `hotspots`, `cycles`, `importance`, `coupling`, `extractable`, `hierarchy`, `signal-chains`, `layer-violations`, `search`, `coding-context`, `preflight`, `agent-pack`, `health`, `dupes`, `audit-diff`, `enrich-symbols`, `index-repo`, `reindex-repo` |
-| `mcp_lapis_memory_doc`                                   | Doc-index queries. **Modes:** `search`, `outline`, `backlinks`, `broken-links`, `glossary`, `tutorial-path`, `code-examples`, `orphans`, `coverage`, `stale-pages`, `duplicates`, `index-docs`, `reindex-docs`                                                                                                                                                                      |
-| `mcp_lapis_memory_sync_code_trust`                       | After git pull/checkout/merge/rebase: sync trust scores with changed code                                                                                                                                                                                                                                                                                                           |
-| `mcp_lapis_index_status`                                 | Check progress of an async index job                                                                                                                                                                                                                                                                                                                                                |
-| `mcp_lapis_cancel_index`                                 | Cancel a running async index job by `job` ID                                                                                                                                                                                                                                                                                                                                        |
+- `mcp_lapis_memory_search` (`query`): before a decision, so settled questions stay settled. A hit with `partial: true` holds only a snippet.
+- `mcp_lapis_memory_get` (`id`, or `ids: [1, 2]`): the full text.
+- `mcp_lapis_memory_load_context` (`query`): everything on a topic. Without `query`: the last session and a list of the memories.
+- `mcp_lapis_memory_save` (`title`, `content`, `type`): decisions, bug fixes, constraints, patterns, discoveries. It compares the title with the 20 newest of the same type: `potential_duplicate` means nothing was saved, so update the match, or repeat with `force: true` if it is a different fact. Options: `scope: "personal"` for every project, `expires_in: "7d"`.
+- `mcp_lapis_memory_update`, `mcp_lapis_memory_delete` (`id`): only when the user says a memory is wrong or the code shows it. Correct it in place; don't save a correction entry.
+- `mcp_lapis_memory_related` (`id`): memories about the same code.
 
-## Retrieval protocol (indexed repos)
-
-- Use `read_file` / `search_files` freely for reading and exact-name searches.
-- **Reach for `mcp_lapis_memory_code`** when it answers what grep cannot: `callers`, `callees`, `blast-radius`, `deps`, `cycles`, or a semantic `search`. `mcp_lapis_memory_doc` does the same for docs.
-- Optional enforcement: with `tool_guardrails.enabled: true` (or `LAPIS_GUARDRAILS=1`) a `pre_tool_call` hook blocks whole-file reads of indexed code and broad searches. Off by default.
-- After git operations, run `memory_sync_code_trust`.
-
-## Memory content format
+`type`: decision, bugfix, architecture, pattern, discovery, config, preference or learning. `content`:
 
 ```
-**What**: <what happened / decision>
-**Why**: <reasoning>
-**Where**: <file/symbol/repo>
-**Learned**: <lesson for the future>
+**What**: …
+**Why**: …
+**Where**: file or symbol
+**Learned**: …
 ```
 
-Always `memory-search` before saving to avoid duplicates. Use `memory_update` (by ID) to correct an existing memory instead of adding a correction entry.
+A saved decision stands until the user changes it: follow it and cite it. If the code now contradicts it, say so and ask first.
 
-## Indexing a repo (first time)
+## Code and docs
 
-- Via MCP: `mcp_lapis_memory_code` with mode `index-repo` (repo = repo root path or name)
-- Via CLI: `lapis index-repo --path <absolute-path>` (or `index-repo-async` + poll `index-status`)
-- Verify: `lapis list-code-repos`
+Use `read_file` and `search_files` for reading and exact names. Ask LaPis what they cannot answer: who calls what, what a change breaks, how something works.
 
-## Scope & pitfalls
+- `mcp_lapis_memory_code` (`mode`, `repo`): `search` and `ranked-context` (`query`); `source`, `callers`, `callees`, `blast-radius`, `hierarchy` (`symbol`); `outline` (`file`); `coding-context` (`symbol` or `file`); `preflight`, `agent-pack` (`task`); `audit-diff` (`files`); `deps`, `complexity`, `churn`, `hotspots`, `cycles`, `importance`, `coupling`, `extractable`, `dead-code`, `dupes`, `signal-chains`, `layer-violations`, `enrich-symbols`, `health`, `proof-state` (latest test and lint results).
+- `mcp_lapis_memory_doc` (`mode`, `repo`): `search`, `code-examples` (`query`); `section`, `tutorial-path` (`section`: the id of a search hit); `backlinks` (`doc_path`); `outline`, `glossary`, `broken-links`, `orphans`, `coverage`, `stale-pages`, `duplicates`.
 
-- **Memories are project-scoped by cwd** — run/query from the repo root so items attach to the right project.
-- `LAPIS_HOME` pins the memory directory (set by `lapis hermes install` in the MCP server env) so the server and CLI always share one database even when the host process has a different `HOME`.
-- Nothing indexed yet → `list-code-repos` returns `{"repos": [], "total": 0}`; index before relying on guardrails.
-- Verify the install any time with: `lapis hermes doctor`.
+`repo` is the indexed name, nearly always required. Not indexed yet: mode `index-repo` with the full `path` and a `name`; for docs `index-docs`. A large repo returns a `jobId`: follow it with `mcp_lapis_index_status` (`job`), stop it with `mcp_lapis_cancel_index`.
+
+Nothing refreshes the index for you: run `reindex-repo` (docs: `reindex-docs`) after larger changes, and `mcp_lapis_memory_sync_code_trust` (`repo`) after git pull, checkout, merge or rebase.
+
+## Pitfalls
+
+- Memories belong to the project folder Hermes was started in.
+- Memories from Pi or Claude Code are missing, or a repo indexed in a terminal is "not found": the tools use another database. Tell the user to set `LAPIS_HOME` under `mcp_servers.lapis.env` in Hermes' `config.yaml` to their home directory and restart Hermes.
+- Error texts name CLI flags: `Missing --repo` means the argument `repo`.
+- LaPis refused a read or search: read with `offset` and `limit`, or use `outline` or `search`.
+- `mcp_lapis_memory_save_classified` needs a DecisionMCP service. Without one, use `mcp_lapis_memory_save`.

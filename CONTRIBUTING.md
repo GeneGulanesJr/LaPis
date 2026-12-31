@@ -1,159 +1,151 @@
 # Contributing to LaPis
 
-LaPis is a modular Node.js runtime plus Pi extension for persistent agent memory. Use this guide to decide where to make a change, which dependency boundary to respect, and which checks to run before opening a PR.
+This guide covers setup, where a change belongs, the checks, and releases. To see how the code fits together, read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first.
+
+## Setup
+
+You need git and Node.js 20 or newer.
+
+```bash
+git clone https://github.com/GeneGulanesJr/LaPis.git
+cd LaPis
+npm install
+```
+
+`npm install` downloads a prebuilt SQLite module. If there is none for your platform, npm compiles it, which needs Python 3 and a C++ compiler.
+
+Commands that you run from a checkout use your real memory database in `~/.pi/memory/`. Give them another home while you work:
+
+```bash
+export LAPIS_HOME="$(mktemp -d)"
+node memory-store.js stats
+```
+
+The tests do this on their own.
+
+To try your checkout in Pi, run `pi install /path/to/LaPis`. To try it in Claude Code, run this in the project where you want to use it:
+
+```bash
+node /path/to/LaPis/memory-store.js claude-code install --bin /path/to/LaPis/memory-store.js
+```
 
 ## Baseline verification commands
 
-Run these from a clean checkout before submitting a PR:
+Run these before you open a pull request. CI runs them too.
 
 ```bash
-# 1. Full Vitest suite
-npm test
-
-# 2. Smoke-test every CLI command as a subprocess
-node test/smoke-cli.js
-
-# 3. Lint and formatting checks
-npm run check
+npm test                            # unit and integration tests
+node test/smoke-cli.js              # most CLI commands, each in its own process
+npm run check                       # lint and format check
+npx tsc --noEmit -p tsconfig.json   # type check
 ```
 
-All three should pass before merge. Documentation-only changes may not need the full smoke suite during iteration, but extraction/refactor PRs must run every command above.
+`npm run lint:fix` and `npm run format` fix most of what `npm run check` reports. Lint warnings do not fail the check, errors do. The format check also covers Markdown files outside `docs/`, such as this one.
 
 ## Where to add a feature
 
-Start with the feature area, then add code in the owning module. If a change appears to need two feature modules directly importing each other, stop and add a small interface or route it through the owning integration module instead.
+[`docs/MODULE_MAP.md`](docs/MODULE_MAP.md) lists every module with what it owns and what it may use. Put new behavior in the module under `src/` that owns the feature, even when a neighboring file in `commands/` or `services/` still holds older code.
 
-| If you are changing...                                                                                                                                      | Add or update code in...                                       | Notes                                                                                                 |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Observation CRUD, memory search, context loading, sessions, recall, dedupe, compaction, or workspaces                                                       | `src/memory-domain/`                                           | This module owns declarative memory and must not depend on code/doc parsers.                          |
-| Repository registration, file scanning, parser selection, symbol extraction, edge extraction, incremental indexing, or source retrieval                     | `src/code-index/`                                              | This module writes/serves the code-index read model; it must not include memory ranking logic.        |
-| Import/call graphs, blast radius, dead code, complexity, hotspots, cycles, PageRank, coupling, signal chains, layer violations, query winnowing, or PR risk | `src/code-analysis/`                                           | Analysis consumes code-index read models and git metrics; it must not depend on Pi extension state.   |
-| Markdown indexing, section search, backlinks, broken links, glossary terms, tutorial paths, code examples, or doc analytics                                 | `src/doc-index/`                                               | Documentation features are independent; coverage may use only a narrow code-symbol lookup.            |
-| Trust decay/recovery or memory-to-code-symbol relationship updates                                                                                          | `src/trust-sync/`                                              | This is the integration boundary between declarative memory and indexed code.                         |
-| HTTP server, REST endpoints, Aurex domain handlers (missions, milestones, units, contracts, verdicts, broadcasts, findings, costs, settings)                | `src/http/`                                                    | Handlers should be thin — parse params, call repositories, format JSON. No business logic or raw SQL. |
-| CLI subcommand parsing/routing                                                                                                                              | `src/cli/commands/` and `src/cli/gateway.js`                   | Routers should delegate to feature services and avoid embedding business logic.                       |
-| JSON envelopes, compact output, LLM-facing transformations, or response metadata                                                                            | `src/platform/protocol/`                                       | Presentation belongs at platform/protocol boundaries, not inside feature services.                    |
-| Database access helpers or feature repositories                                                                                                             | `src/platform/storage/` and `data-access/`                     | Prefer repository interfaces over ad hoc SQL in feature modules.                                      |
-| Pi lifecycle hooks, tool schemas, repo detection, native health checks, or tool result formatting                                                           | `extensions/memory-layer/`                                     | The extension is an adapter/composition layer; keep backend behavior in feature modules.              |
-| Agent-facing coding intelligence, preflight checks, agent-pack planning, audit-diff, or symbol enrichment                                                   | `src/agent-intel/`                                             | Read-only orchestration layer. Must not mutate memory or code indexes.                                |
-| Output compression, command classification, token estimation, or savings tracking                                                                           | `src/token-saver/`                                             | Standalone module with no feature service dependencies.                                               |
-| Shared hook logic (Pi + Claude Code)                                                                                                                        | `src/hooks-engine/`                                            | Transport-agnostic pattern matching, context build, guardrails, passive capture. No SQL or Pi API.    |
-| Claude Code hooks bridge, install, daemon                                                                                                                   | `src/claude-code/`                                             | Hook router, disk-backed session state, dispatch client, installer. Consumes hooks-engine.            |
-| MCP stdio transport adapter                                                                                                                                 | `src/mcp/`                                                     | Tool catalog and MCP framing only. No hooks. Maps CallTool → gateway.dispatch.                        |
-| Cached repo/project DB reads (MCP + Claude Code)                                                                                                            | `src/platform/project-db.js`                                   | Shared getKnownRepos/getKnownProjects with in-process cache.                                          |
-| Memory observability dashboard or health statistics                                                                                                         | `src/cli/commands/dashboard.js` and `data-access/dashboard.js` | Dashboard is a CLI/router concern; depends on data-access helpers only.                               |
-| Rust code-intelligence experiments or Crosshash engine work                                                                                                 | `crosshash/`                                                   | Keep Crosshash behind a process/API boundary until it becomes the canonical backend.                  |
+| You want to                              | Change                                                                                                                                                          | And also                                                                                                                                                 |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add a CLI command                        | A router in `src/cli/commands/`, with its flags in `USAGE`. It reads the arguments and calls the feature module.                                                | Its name in `COMMAND_ROUTERS` in `src/cli/gateway.js` (a new router file is registered there too), a call in `test/smoke-cli.js`, and `docs/COMMANDS.md` |
+| Add a `memory-code` or `memory-doc` mode | `src/platform/tool-catalog.js`, which Pi and MCP both read                                                                                                      | The mode lists in `prompts/memory-layer-protocols.md` (a test compares them), `AGENTS.md` and `hermes/SKILL.md`                                          |
+| Add or change an agent tool              | `extensions/memory-layer/tools/` for Pi and `src/mcp/tools.js` for the rest. A test compares the two.                                                           | `docs/MCP.md` and the tool table in `docs/PI.md`                                                                                                         |
+| Change what a hook does                  | `src/hooks-engine/` when hosts share it, else `extensions/memory-layer/hooks/`, `src/claude-code/handlers/` or `src/hermes/hook.js`                             | The guide of that host in `docs/`                                                                                                                        |
+| Add a setting                            | `DEFAULTS` in `config.js`. A new section also goes into the list in `loadConfig()`.                                                                             | `docs/CONFIGURATION.md`                                                                                                                                  |
+| Add a table or a column                  | `schema.sql`, plus a new migration at the end of `MIGRATIONS` in `db.js`. New databases run both, so the migration must accept that the table or column exists. | A test with a temporary database                                                                                                                         |
+| Add a language                           | The parser in `parse-code.js`, and the extension lists in `utils.js`, `src/code-index/parser-registry.js` and `src/code-index/scope-builder/index.js`           | A grammar in `grammars/`, see [grammar files](docs/code-indexing.md#grammar-files)                                                                       |
 
-For the authoritative table of module ownership, entry points, and allowed dependencies, update and consult [`docs/MODULE_MAP.md`](docs/MODULE_MAP.md).
+If two feature modules seem to need each other, stop. Pass the data in from the router, or use the module that already connects the two, such as `src/trust-sync/` for memories and code.
 
 ## Project structure
 
 ```text
-memory-store.js          # CLI entry point that delegates to cli.js
-cli.js                   # Runtime command dispatch setup
-extensions/memory-layer/ # Pi extension composition root, hooks, host client, and tools
-src/cli/                 # CLI gateway and feature command routers
-src/http/                # Optional HTTP server (Aurex domain + code endpoints)
-src/memory-domain/       # Declarative memory feature module
-src/code-index/          # Code indexing and source retrieval feature module
-src/code-analysis/       # Code intelligence and analysis feature module
-src/doc-index/           # Documentation indexing and doc intelligence feature module
-src/agent-intel/         # Agent intelligence and preflight orchestration (read-only)
-src/token-saver/         # Output compression and token savings tracking (standalone)
-src/trust-sync/          # Memory/code trust integration feature module
-src/hooks-engine/        # Shared hook primitives (Pi extension + Claude Code bridge)
-src/claude-code/         # Claude Code CLI hooks bridge, install, daemon
-src/mcp/                 # MCP stdio transport adapter (tools only)
-src/platform/            # Shared storage/protocol/platform adapters and repository construction
-data-access/             # Repository-style SQL access modules used by legacy/runtime code
-test/                    # Vitest unit/integration tests and CLI smoke tests
-crosshash/               # Rust code-intelligence workspace
+extensions/memory-layer/            Pi extension
+src/                                feature modules, host adapters, CLI, HTTP server
+commands/, services/, data-access/  older live code, called from src/
+memory-store.js, cli.js             the lapis program
+db.js, schema.sql                   database and migrations
+skills/, prompts/, hermes/          text that agents load, shipped in the npm package
+grammars/                           tree-sitter parsers
+scripts/                            maintenance, package checks, pre-commit hook
+test/, bench/                       tests; benchmarks (see bench/README.md)
+docs/, website/                     documentation; landing page
+crosshash/                          CrossHash, an experimental Rust engine with its own README
 ```
-
-### Tree-sitter grammar ownership
-
-The `grammars/` directory is populated by two different paths, and the split
-matters when adding a language or debugging a missing `.wasm` (see
-[`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for the troubleshooting entry):
-
-- **JavaScript, TypeScript, SQL** — `scripts/fetch-grammars.sh` fetches the dev grammar packages and builds/copies their WASM files.
-- **HTML, Go, Python, Rust, and other bundled grammars** — the WASM artifacts are committed under `grammars/` and shipped in the package.
 
 ## Dependency boundaries
 
-LaPis is a modular monolith: one package, many independently testable feature modules. The target dependency flow is:
-
-```text
-Pi extension adapters
-  -> CLI/API command gateway
-  -> feature services
-  -> platform storage/protocol helpers
-```
-
-Follow these rules when adding or moving code:
-
-1. `extensions/*` may depend on backend clients and formatting adapters, but not raw SQL or parser internals.
-2. `memory-domain` may depend on storage, config, and ranking constants, but not code/doc parsers.
-3. `code-index` may depend on parser, filesystem, hashing, and storage helpers, but not memory observation ranking.
-4. `code-analysis` may depend on code-index read repositories and git metrics, but not Pi extension state.
-5. `doc-index` may depend on Markdown/doc storage; documentation coverage may depend only on a narrow code-symbol lookup.
-6. `trust-sync` is the only module that should coordinate memory observations with code symbol tables.
-7. `platform/protocol` owns `_meta`, compact/auto output, and LLM-facing transformations.
-8. `src/http/` may depend on platform repositories and feature services, but should not contain business logic or raw SQL.
-9. Crosshash should stay behind a command/API boundary until it fully replaces the JavaScript code-intelligence path.
-10. `agent-intel` may depend on code-index read model, memory-domain search, and doc-index, but must not mutate memory or code indexes.
-11. `token-saver` is standalone; it may not depend on feature service internals or Pi extension state.
-12. `hooks-engine` is pure JS with no transport, SQL, or Pi API dependencies.
-13. `src/mcp/` and `src/claude-code/` are transport adapters only; they delegate to `gateway.dispatch` and must not embed feature business logic.
-
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the concise architecture overview and [`docs/ARCHITECTURE_MODULARIZATION.md`](docs/ARCHITECTURE_MODULARIZATION.md) for the detailed extraction rationale.
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#dependency-rules) holds the rules and the few places that still break them. `test/import-boundaries.test.js` fails when one of five feature modules imports a module that it must not know. The other rules are up to review.
 
 ## Adding or changing modules
 
-When a PR adds, removes, renames, or changes the dependency boundary of a module:
+When a pull request adds, removes or renames a module, or changes what it may depend on:
 
 1. Update [`docs/MODULE_MAP.md`](docs/MODULE_MAP.md).
-2. Add or update the module-boundary comment in the module entry point.
-3. Add unit tests that exercise the feature module without starting the Pi extension when practical.
-4. Add integration tests against a temporary SQLite database for storage behavior.
-5. Add or update CLI/router tests only for argument mapping and command delegation.
-6. Keep user-facing formatting at extension or protocol boundaries instead of feature services.
+2. Update the module-boundary comment at the top of the module's entry point.
+3. If a dependency must never exist, add it to `FORBIDDEN_IMPORTS` in `test/import-boundaries.test.js`.
 
-## Extraction/refactor PR requirements
+## Tests
 
-PRs labeled `architecture` or `refactor`, or PRs that touch modularization code, have additional requirements:
+Tests live in `test/` and use Vitest. Some modules have their own folder there, such as `test/hooks-engine/` and `test/claude-code/`; sample files are in `test/fixtures/`. Run one file with:
 
-1. **Full test suite must pass** — no exceptions.
-2. **Smoke CLI tests must pass** — every command that moved to a new router must still work.
-3. **Lint and format checks must pass** — run `npm run check`.
-4. **Legitimate test behavior changes must be documented** — if an extraction changes expected behavior, update the test in the same PR and explain why in the PR description.
-5. **Module map must stay current** — update `docs/MODULE_MAP.md` when module ownership or boundaries change.
+```bash
+npx vitest run test/config.test.js
+```
 
-## Test commands reference
+- Every test file gets its own `LAPIS_HOME` in a temporary folder. LaPis refuses to open your real database under Vitest.
+- Test a feature module directly, without starting Pi. Test anything that touches storage against a temporary database.
+- Test a router only for how it reads arguments and what it calls.
+- When a feature can fail, test that it returns an error and leaves the other features working.
+- A failing test is retried twice, so look for `retry` in the output of a test that you suspect.
+- `npm test` lists every test, which is about 400 KB of text. `npx vitest run --reporter=dot --silent` prints little more than failures and totals. Use it in Claude Code: with longer output, the check gate never sees the result.
+- The files under `exclude` in `vitest.config.mjs` do not run: all of `test/agent-intel/` and four more. To run them, take them off that list.
+- The smoke test counts a command that answers with an `error` as passed. It finds crashes, not wrong answers.
 
-| Command                  | What it checks                                          | When to run                  |
-| ------------------------ | ------------------------------------------------------- | ---------------------------- |
-| `npm test`               | Full Vitest suite, including unit and integration tests | Every PR                     |
-| `node test/smoke-cli.js` | Every CLI subcommand via subprocess                     | Every extraction/refactor PR |
-| `npm run lint`           | oxlint static analysis                                  | Every PR                     |
-| `npm run format:check`   | oxfmt formatting check                                  | Every PR                     |
-| `npm run check`          | Lint + format combined                                  | Every PR                     |
+### Mutation tests
+
+Mutation tests change the code on purpose and check that a test notices. They are slow, optional and not part of CI.
+
+- `npm run test:mutation` covers the five files named in `stryker.config.mjs`: memory search, context, duplicates, recall and memory storage. It fails below a score of 60 and writes `reports/stryker-report.html`.
+- `npm run test:mutation:diff` covers every file in `src/` instead.
+
+Both reuse the results of the previous run. To run them before each commit that touches `src/memory-domain/` or `src/platform/storage/repositories/memory.js`, enable the hook in `scripts/hooks/`:
+
+```bash
+git config core.hooksPath scripts/hooks
+```
+
+`git commit --no-verify` skips it once.
+
+## Pull requests
+
+- Open pull requests against `main`. Every CI check should pass before the merge.
+- If a change alters what an existing test expects, change the test in the same pull request and say why in the description.
+- Add changes that users notice to `CHANGELOG.md`, under `## [Unreleased]`.
+- Commit messages start with a type and an optional scope, for example `fix(search): …`.
 
 ## CI
 
-GitHub Actions runs on pushes and PRs to `main`:
-
-- `test.yml` installs dependencies, audits production dependencies at high severity, runs lint and format check, runs the full test suite, pack-smoke-checks the tarball, runs smoke CLI tests, and runs post-smoke index-repo/index-docs verification.
-- `crosshash-ci.yml` runs Rust lint/test coverage for the `crosshash/` workspace.
+| Workflow                 | Runs on                            | What it checks                                                                                                                                                                                                  |
+| ------------------------ | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test.yml`               | Pushes and pull requests to `main` | Audit of the production dependencies, lint, format, types, tests, files in the npm package, the smoke test, and indexing this repository. On pull requests also `verify-scan`, which looks for weakened proofs. |
+| `pack-verify.yml`        | The same, and every release        | Installs the packed npm package the way a user would and runs a few commands. Locally: `bash scripts/verify-packed-package.sh`.                                                                                 |
+| `hermes-pack-verify.yml` | The same as `test.yml`             | Installs, checks, uses and uninstalls the Hermes integration from the packed package. Locally: `bash scripts/verify-hermes-packed.sh`.                                                                          |
+| `codeql.yml`             | The same as `test.yml`, and weekly | CodeQL security analysis of the JavaScript, TypeScript, Rust and workflow files, without `test/` and `bench/`.                                                                                                  |
+| `crosshash-ci.yml`       | Changes in `crosshash/`            | Rust format check, Clippy, tests and build.                                                                                                                                                                     |
 
 ## Releasing
 
-Releases are automated by `.github/workflows/auto-release.yml`: pushing a `package.json` version bump to `main` gates on lint + tests, tags `v{version}` (e.g. `v1.3.1`), creates a GitHub Release with generated notes, and publishes to npm via `publish.yml`.
+1. Set the new version in `package.json` and `package-lock.json`: `npm version 1.2.3 --no-git-tag-version`.
+2. To record the release in `CHANGELOG.md`, rename `## [Unreleased]` to `## [1.2.3] - YYYY-MM-DD` and add an empty `## [Unreleased]` above it.
+3. Update the version note under "Supported Integrations" in `README.md`, which says how the npm release differs from `main`. If nothing differs any more, remove it, and the sentences in `README.md` and `docs/INDEX.md` that link to it.
+4. Merge to `main`. The workflows do the rest.
 
-1. Bump the version in `package.json`.
-2. Cut the `CHANGELOG.md` in the same push if you want the release recorded there: rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a fresh empty `## [Unreleased]` section above it. (Optional — the workflow generates release notes from commits either way; 1.3.0 and 1.3.1 shipped without changelog cuts.)
-3. Push to `main`. The workflow does the rest — no manual `npm publish`.
+A push to `main` that changes `package.json` starts `auto-release.yml`. When the version has no tag yet, the workflow runs lint, tests and `pack-verify.yml`, pushes the tag `v1.2.3`, creates a GitHub Release with generated notes, and calls `publish.yml`. That workflow repeats the checks, stops when the tag and `package.json` disagree, and publishes to npm. When the version already has a tag, nothing is released.
+
+Both workflows can also be started by hand on GitHub, and publishing a GitHub Release by hand starts `publish.yml`. Started by hand, `publish.yml` publishes the branch or tag that you select; its `tag` field is only compared with `package.json`.
 
 ### Why OIDC trusted publishing?
 
-`publish.yml` authenticates to npmjs via OIDC trusted publishing (`id-token: write`, `npm publish --provenance --access public`) — no npm token is stored. The npmjs.com package settings must list this workflow as a Trusted Publisher, and npm >= 11.5.1 is required (the publish job runs Node 24). Tags are `v`-prefixed (`auto-release.yml` creates `v1.3.1`); the workflow strips the `v` via `${TAG_NAME#v}` when verifying the tag matches `package.json`.
+npm trusts the workflow itself, so no npm token is stored anywhere. For that, the package settings on npmjs.com must list the workflow as a trusted publisher. It also needs npm 11.5.1 or newer, which is why the publish job runs on Node 24 and updates npm first.

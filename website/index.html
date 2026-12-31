@@ -30,7 +30,7 @@
         "description": "Local, persistent AI memory for coding agents backed by SQLite.",
         "url": "https://lapis.gulanesgene.workers.dev/",
         "codeRepository": "https://github.com/GeneGulanesJr/LaPis",
-        "license": "https://opensource.org/license/isc-license-txt"
+        "license": "https://github.com/GeneGulanesJr/LaPis/blob/main/LICENSE"
       }
     </script>
   </head>
@@ -105,12 +105,12 @@
         </div>
         <div class="section-copy">
           <p>
-            Coding agents often start from scratch or rely on manually maintained context files. LaPis automatically
-            preserves structured project knowledge and retrieves it when it is relevant.
+            Coding agents often start from scratch or rely on manually maintained context files. LaPis keeps structured
+            project knowledge between sessions and brings back what matches the prompt.
           </p>
           <p>
-            Memory remains on your machine in SQLite. Trust tracking helps flag knowledge linked to changed code, while
-            the Dream Cycle cleans up superseded or never-useful memories.
+            Memory remains on your machine in SQLite. Trust tracking flags knowledge linked to changed code, while the
+            Dream Cycle cleans up replaced memories and automatic notes that nobody used.
           </p>
         </div>
       </section>
@@ -127,27 +127,34 @@
           <article>
             <span class="feature-index">ii.</span>
             <h3>Automatic recall</h3>
-            <p>Relevant memories are loaded when a session starts and can be retrieved through structured tools.</p>
+            <p>
+              In Pi, Claude Code and Hermes, each prompt brings the memories that match it. The agent looks up the rest.
+            </p>
           </article>
           <article>
             <span class="feature-index">iii.</span>
             <h3>Code and docs indexing</h3>
-            <p>Semantic code analysis and Markdown indexing make current project context directly searchable.</p>
+            <p>
+              An index of code, Markdown and HTML tells the agent who calls a function and where a topic is explained.
+            </p>
           </article>
           <article>
             <span class="feature-index">iv.</span>
             <h3>Trust-aware context</h3>
-            <p>Memories linked to changed code lose confidence so stale information is less likely to be trusted.</p>
+            <p>Memories linked to changed code lose trust, and the agent sees a note that the code has changed.</p>
           </article>
           <article>
             <span class="feature-index">v.</span>
             <h3>Memory maintenance</h3>
-            <p>Deduplication and the Dream Cycle control clutter and remove superseded or low-value memories.</p>
+            <p>
+              A save that is close to a recent memory is held back. The Dream Cycle hides replaced memories and unused
+              automatic ones.
+            </p>
           </article>
           <article>
             <span class="feature-index">vi.</span>
             <h3>Pre-coding context</h3>
-            <p>Preflight checks combine memory, code, and documentation before implementation begins.</p>
+            <p>For many coding tasks, LaPis adds existing code, past decisions and docs before the agent starts.</p>
           </article>
         </div>
       </section>
@@ -164,13 +171,13 @@
           <article>
             <span class="integration-badge">PI</span>
             <h3>Pi Coding Agent</h3>
-            <p>Native extension with automatic recall, capture, guardrails, and session lifecycle handling.</p>
-            <a href="https://github.com/GeneGulanesJr/LaPis#quick-start">Install for Pi →</a>
+            <p>Native extension with automatic recall, session summaries, a check gate, and shorter command output.</p>
+            <a href="https://github.com/GeneGulanesJr/LaPis/blob/main/docs/PI.md">Pi setup →</a>
           </article>
           <article>
             <span class="integration-badge">CC</span>
             <h3>Claude Code</h3>
-            <p>MCP tools plus lifecycle hooks for persistent memory, retrieval guardrails, and trust sync.</p>
+            <p>MCP tools plus hooks for automatic recall, background indexing, a check gate, and trust sync.</p>
             <a href="https://github.com/GeneGulanesJr/LaPis/blob/main/docs/CLAUDE_CODE.md">Claude Code setup →</a>
           </article>
           <article>
@@ -193,7 +200,7 @@
           <p class="section-label">IV. Architecture</p>
           <h2>A local backend with clear module boundaries.</h2>
           <p>
-            LaPis is a modular monolith. Pi adapters, CLI routing, feature services, and shared platform and storage
+            LaPis is a modular monolith. Agent adapters, CLI routing, feature services, and shared platform and storage
             code all connect to one SQLite database.
           </p>
           <a class="text-link" href="https://github.com/GeneGulanesJr/LaPis/blob/main/docs/ARCHITECTURE.md"
@@ -216,45 +223,50 @@
 
       <section class="section benchmark" id="benchmark">
         <div>
-          <p class="section-label">V. Paired regression benchmark</p>
-          <h2><span>92.6%</span> fewer active tokens</h2>
-          <p>with persistent memory enabled while maintaining 18/18 fact accuracy in the latest paired run.</p>
+          <p class="section-label">V. Coding tasks, with and without</p>
+          <h2><span>41%</span> fewer active tokens</h2>
+          <p>
+            in the median session: four coding tasks, each done three times with and three times without LaPis. Both
+            sides solved all of them.
+          </p>
+          <a class="text-link" href="https://github.com/GeneGulanesJr/LaPis#benchmarks">What was measured →</a>
         </div>
         <div class="benchmark-table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Metric</th>
-                <th>Memory on</th>
-                <th>Without memory</th>
+                <th>Median per session</th>
+                <th>With LaPis</th>
+                <th>Without</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Facts correct</td>
-                <td>18/18</td>
-                <td>18/18</td>
+                <td>Tasks solved</td>
+                <td>12/12</td>
+                <td>12/12</td>
               </tr>
               <tr>
                 <td>Active tokens</td>
-                <td>3,192</td>
-                <td>42,954</td>
+                <td>81,268</td>
+                <td>138,119</td>
+              </tr>
+              <tr>
+                <td>All tokens, cache reads included</td>
+                <td>1,074,757</td>
+                <td>1,636,017</td>
               </tr>
               <tr>
                 <td>Tool calls</td>
-                <td>6</td>
-                <td>49</td>
-              </tr>
-              <tr>
-                <td>Failed tools</td>
-                <td>0</td>
-                <td>4</td>
+                <td>30</td>
+                <td>34</td>
               </tr>
             </tbody>
           </table>
           <p class="caveat">
-            Internal directional and regression benchmark—not a universal real-world performance claim. Results vary
-            with prompts, repositories, models, cache state, and tool choices.
+            A small internal test in LaPis's own repository: 24 sessions with one model on December 31, 2026, and
+            memories written for each task. The saving ranged from 4% on a bug fix to 42% on the longest task. Active
+            tokens leave out what the provider read from its prompt cache.
           </p>
         </div>
       </section>
@@ -263,7 +275,7 @@
         <div>
           <p class="section-label">VI. Quick start</p>
           <h2>Keep the next session informed.</h2>
-          <p>Install the Pi extension, restart Pi, and LaPis wires itself into session startup.</p>
+          <p>Install the Pi extension and restart Pi. Memory then works by itself.</p>
         </div>
         <div class="install-command">
           <code><span>$</span> pi install git:github.com/GeneGulanesJr/LaPis</code>
@@ -276,11 +288,12 @@
       <a class="brand" href="#top"
         ><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">LaPis</span></a
       >
-      <p>Local AI memory for coding agents. ISC licensed.</p>
+      <p>Local AI memory for coding agents. MIT licensed.</p>
       <div>
         <a href="https://github.com/GeneGulanesJr/LaPis">GitHub</a>
         <a href="https://github.com/GeneGulanesJr/LaPis/blob/main/docs/INDEX.md">Documentation</a>
         <a href="https://github.com/GeneGulanesJr/LaPis/blob/main/CONTRIBUTING.md">Contribute</a>
+        <a href="https://github.com/GeneGulanesJr/LaPis/blob/main/LICENSE">License</a>
       </div>
     </footer>
   </body>

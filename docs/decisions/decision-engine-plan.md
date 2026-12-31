@@ -1,5 +1,8 @@
 # Plan: Decision Engine — Native Flywheel First
 
+> **Status on 2026-12-31: not built.** There is no `src/decision/`, no `decision_*` table and no `decision-*` command. Two parts exist: the type check in CI, and a client for
+> the external DecisionMCP service in `src/memory-domain/decision.js`, which `memory-save-classified` uses. The opt-in judgment layer is separate from this plan: see [`JUDGMENT.md`](../JUDGMENT.md).
+
 **Date:** 2026-10-01 (v2.2 — laya track retargeted to the external LayaMCP service; v2.1 round-5 amendments applied 2026-09-21; title de-branded 2026-10-13 — laya is one decision-model backend, not the engine; service renamed LayaMCP → DecisionMCP 2026-10-05)
 **Status:** Proposed — plans only; no code in this PR
 **Deciders:** Gene Gulanes Jr.

@@ -4,21 +4,20 @@
 
 Fixes #
 
-## Extraction Checklist
+## Checklist
 
-<!-- For PRs touching extraction/modularization code (labeled `architecture` or `refactor`).
-     These checks MUST pass before merge. -->
+<!-- See CONTRIBUTING.md. Strike through what does not apply, such as the tests for a change to docs only. -->
 
-- [ ] Full test suite passes locally: `npm test`
-- [ ] Smoke CLI tests pass: `node test/smoke-cli.js`
-- [ ] Lint passes: `npm run lint`
-- [ ] No regressions in existing test behavior
-- [ ] `docs/MODULE_MAP.md` updated if modules were added, removed, renamed, or dependency boundaries changed
-- [ ] If a test behavior change was legitimate, it is documented below
+- [ ] Tests pass: `npm test`
+- [ ] Smoke test passes: `node test/smoke-cli.js`
+- [ ] Lint and format check pass: `npm run check`
+- [ ] Type check passes: `npx tsc --noEmit -p tsconfig.json`
+- [ ] Docs are up to date, including `docs/MODULE_MAP.md` if a module was added, removed or renamed, or if its dependencies changed
+- [ ] If an existing test now expects something else, the reason is below
 
 ### Legitimate Test Behavior Changes
 
-<!-- If any existing test changed its expected behavior, document why here.
+<!-- If an existing test changed what it expects, say why.
      Example: "Updated test XYZ because the command now returns a typed result
      instead of a raw CLI envelope." -->
 

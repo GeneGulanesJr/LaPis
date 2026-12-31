@@ -2,47 +2,42 @@
 
 ## 1. Code & Doc Retrieval — memory-code / memory-doc
 
-LaPis is the canonical Pi memory stack. Its code/doc indexes answer structural questions that plain search cannot:
+LaPis' indexes answer structural questions that plain search cannot:
 
-- **Code** → `memory-code` tool
-  - Modes: search, ranked-context, source, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, dupes, audit-diff, enrich-symbols, index-repo, reindex-repo
-- **Docs** → `memory-doc` tool
+- **Code** → `memory-code`
+  - Modes: search, ranked-context, source, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, index-repo, reindex-repo, dupes, audit-diff, enrich-symbols, proof-state
+- **Docs** → `memory-doc`
   - Modes: search, section, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs
-
-If a repo isn't indexed yet, the tool will tell you exactly how to index it.
 
 **When to reach for which tool:**
 
-- Use native read / grep / find freely — they are the default for reading and exact-name searches.
-- Reach for `memory-code` when it answers what grep cannot: `callers`, `callees`, `blast-radius`, `deps`, `cycles`, `hotspots`, or a semantic `search` ("how does context injection work"). Use `memory-doc` the same way for docs.
-- Include `--repo` with `memory-code`/`memory-doc` when known.
-- Optional enforcement: `tool_guardrails.enabled: true` (or `LAPIS_GUARDRAILS=1`) blocks whole-file reads of indexed code and broad grep/find scans. Off by default.
+- Use native read / grep / find freely: they are the default for reading and exact-name searches.
+- Reach for `memory-code` when it answers what grep cannot: `callers`, `callees`, `blast-radius`, `deps`, `cycles`, `hotspots`, or a `search` by words from names, comments and code (it knows no synonyms: try other words before you decide that something doesn't exist). `source` returns several symbols in one call (`a,b,c`). `proof-state` shows the latest check results.
+- Use `memory-doc` the same way: `search` takes a plain question and returns snippets, `section` returns one whole section.
+- Pass `repo` when you know it. A repo without an index needs `index-repo` (code) or `index-docs` (docs) first.
+- Guardrails are off unless the user sets `tool_guardrails.enabled: true` or `LAPIS_GUARDRAILS=1`. They block whole-file reads of indexed code and broad grep/find scans.
 
 ## 2. Persistent Memory — Automatic
 
-Memory is handled automatically by the `memory-layer` extension. It:
+LaPis does this by itself, so don't do it by hand:
 
-- **Injects context** at session start (decisions, preferences, recent memories)
-- **Re-injects context after compaction** — with the session's own handoff: goal, latest work, changed files
-- **Auto-detects decisions** — pattern-matches assistant messages for decisions, bugfixes, discoveries, and auto-saves them
-- **Periodic progress checkpoints** — every `checkpoint.interval` turns (default 25) or `checkpoint.edit_trigger` edited files (default 5), saves an auto-checkpoint with the files edited last
-- **Git-triggered trust sync** — after git pull/checkout/merge/rebase, auto-syncs code trust scores
-- **Keeps one summary per session** up to date while the session runs: goal, latest prompts and last reply, files changed (also by scripts, from git), memories saved. A killed session leaves its last one
-- **Auto-recovers** incomplete sessions
-- **Detects stale indexes** and warns when code indexes are out of date
-- **Auto-dreams on a cadence** — runs the Dream Cycle at turn `dream.first_turn` (default 50), then every `dream.every_n_turns` (default 50), to clean stale memories (not just old). Targets superseded, zero-recall auto-saved, stale corrections, and replaced configs. Age alone is NOT a signal.
+- **Adds context to prompts**: matching memories, the titles of the three newest personal ones, the latest check results and, for many coding tasks, existing code that fits (`memory-code` mode `preflight` gives it on demand). After compaction also the session's own handoff: goal, latest work, changed files.
+- **Saves hints** from replies that sound like a decision, bug fix or discovery. They expire after 7 days and are never injected: save what should last with `memory-save`.
+- **Keeps one summary per session** up to date, and saves a progress checkpoint every `checkpoint.interval` turns (25) or `checkpoint.edit_trigger` newly edited files (5).
+- **Updates trust scores** after git pull, checkout, merge or rebase in your shell tool.
+- **Cleans up (Dream Cycle)** at turn `dream.first_turn` (50), then every `dream.every_n_turns` (50), or at the end of a session of 10 or more turns that had none. It hides replaced memories and automatic ones that nobody recalled, and merges three or more with the same `topic_key`. Age alone is not a reason.
+- **Checks your work**: if you stop with failures that a check didn't report before the session, or with edits that the last tsc, ESLint or test run didn't see, it tells you to go on. Run checks without a pipe, or a clean run doesn't count.
 
 ### When to use the tools
 
-- **`memory-save`** — Decisions, bugfixes, architecture constraints, patterns, discoveries. It checks for duplicates itself.
-- **`memory-update`** — Correct or refine an existing memory in-place by ID. Use instead of saving a correction entry, and only when the user says the memory is wrong or the code shows it no longer holds.
+- **`memory-search`**: before making decisions, to avoid repeating past mistakes or re-deciding settled questions. Hits carry their text; a partial one matches only most of the words.
+- **`memory-save`**: decisions, bug fixes, architecture constraints, patterns, discoveries. It holds back a title that is close to one of the 20 newest of its type. Don't start a title with `Correction:` or `Architecture choice:`: the cleanup can hide such memories.
 - **Saved decisions stand** until the user changes them. Being asked about a decision, or its age, does not make it stale: follow it and cite it. If the code now contradicts it, say so and ask before going against it.
-- **`memory-delete`** — Remove stale, incorrect, or duplicate memories by ID (soft-delete, recoverable).
-- **`memory-search`** — Before making decisions, to avoid repeating past mistakes or re-deciding settled questions.
-- **`memory-get`** — To read the full content of a memory, or of several at once with `ids`.
-- **`memory-related`** — To find all memories linked to the same code symbol.
-- **`memory-load-context`** — Deep-dive into everything memory knows about a specific topic. Without a topic: the project brief (last session, decisions, an index of every memory).
-- **`memory-sync-code-trust`** — After git pulls / branch switches, to sync trust scores with changed symbols. Compares stored HEAD vs current HEAD automatically using the built-in code index.
+- **`memory-update`**, **`memory-delete`**: fix or remove a memory in place instead of saving a correction, and only when the user says it is wrong or the code shows it no longer holds. Exact duplicates may go too.
+- **`memory-get`**: one memory in full, or several with `ids`.
+- **`memory-related`**: memories linked to the same code symbol.
+- **`memory-load-context`**: everything on one topic. Without a topic: the project brief (last session, decisions, an index of every memory).
+- **`memory-sync-code-trust`**: only after git changes made outside your shell tool.
 
 ### Content format
 
@@ -55,48 +50,19 @@ Use **What/Why/Where/Learned** in the content field:
 **Learned**: …
 ```
 
-### No manual protocol needed
+More: [`skills/memory-layer/SKILL.md`](skills/memory-layer/SKILL.md). Sections 1 and 2 are also shipped as `prompts/memory-layer-protocols.md`: change both together.
 
-The extension handles session start, context loading, and session shutdown automatically. No bash calls to memory-store.js needed during sessions.
+## 3. Two Different "Cache" Systems
 
-Full feature docs: `~/.pi/agent/skills/memory-layer/SKILL.md`
-
-## 3. Important: Two Different "Cache" Systems
-
-Pi's footer shows `cache` usage — but this is **NOT** the persistent memory layer. There are two separate systems:
-
-### API Prompt Cache (what the footer shows)
-
-- Controlled by: `PI_CACHE_RETENTION` environment variable
-- Purpose: LLM provider's own token reuse to **save cost**
-- Scope: **Per-session, time-limited** (Anthropic: 5min default / 1h with `long`; OpenAI: in-memory / 24h with `long`)
-- The `cache` number in the footer = tokens served from this short-lived cache
-- This is purely an API-level optimization you generally don't need to think about
-
-### Memory Layer (persistent across all sessions)
-
-- Stored in: `~/.pi/memory/memory.db` (SQLite)
-- Purpose: **Permanent knowledge** — stores decisions, code index, docs across all your projects forever
-- Scope: **All sessions, all time** (only cleaned by Dream Cycle if stale/superseded)
-- Accessed via: the `memory-search` tool, auto-saved decisions, symbol links
-- **This is the "real" cache** — your persistent assistant memory
-
-**Why the confusion?** The `PI_CACHE_RETENTION` name suggests it controls Pi's memory retention, but it only controls the LLM API's prompt cache (a cost-saving feature). The memory layer has no retention setting — it's permanent by design.
-
-> **Bottom line:** The `cache` stat in the footer is transient API optimization. The memory layer (`memory-*` tools) is your permanent knowledge base that grows across sessions.
+- **Prompt cache**: the `R`, `W` and `CH` numbers in Pi's footer. The LLM provider reuses tokens for a few minutes to save cost. `PI_CACHE_RETENTION=long` stretches that to 1 hour at Anthropic and 24 hours at OpenAI. It stores no knowledge.
+- **LaPis memory**: the SQLite database `~/.pi/memory/memory.db`. It keeps memories and indexes for all projects and sessions. `PI_CACHE_RETENTION` doesn't touch it.
 
 ## 4. Claude Code CLI — Same rules, different transport
 
-When working in [Claude Code](https://code.claude.com/docs/en/overview) with LaPis installed (`lapis claude-code install`), the same retrieval and memory protocols apply. Tools arrive as `mcp__lapis__*` (or `mcp__<custom-name>__*` if renamed at install):
+After `lapis claude-code install` the same rules hold in [Claude Code](https://code.claude.com/docs/en/overview), with the same database:
 
-- **Code** → `mcp__lapis__memory-code` (same modes as Pi's `memory-code`)
-- **Docs** → `mcp__lapis__memory-doc`
-- **Memory** → `mcp__lapis__memory-save`, `memory-search`, `memory-get`, etc.
+- The tools are called `mcp__lapis__memory-code`, `mcp__lapis__memory-save` and so on (`mcp__<name>__*` if the server was renamed at install).
+- The automatic part (section 2) runs in hooks.
+- A git repo without an index gets one in the background, and each session start refreshes it. `LAPIS_AUTO_INDEX=0` turns that off.
 
-The optional guardrails (off by default, `LAPIS_GUARDRAILS=1`) run via Claude Code `PreToolUse` hooks (not MCP): whole-file `Read` blocks, `Grep`/`Glob` search redirects, and secondary `Bash` search detection.
-
-In an **unindexed git repo** the hooks don't skip silently: `SessionStart` / `PreToolUse` start a detached background `index-repo` and tell the agent (on by default; opt out with `auto_index.enabled: false` or `LAPIS_AUTO_INDEX=0`). Each session start also refreshes the repo's code and doc index in the background. See [Auto-indexing](docs/CLAUDE_CODE.md#auto-indexing).
-
-Claude Code spawns a **fresh process per hook**, so session state (`turnCount`, `editedFiles`, recall feedback) lives on disk at `~/.pi/memory/claude-sessions/`, not in-process. The SQLite database at `~/.pi/memory/memory.db` is **shared** with Pi — same memories and indexes.
-
-Full setup: [`docs/CLAUDE_CODE.md`](docs/CLAUDE_CODE.md). Verify with `lapis claude-code doctor`.
+Setup and troubleshooting: [`docs/CLAUDE_CODE.md`](docs/CLAUDE_CODE.md). Check an install with `lapis claude-code doctor`.
