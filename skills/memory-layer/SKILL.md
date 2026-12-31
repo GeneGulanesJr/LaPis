@@ -41,8 +41,9 @@ Optional HTTP server for programmatic access to the Aurex domain (missions, mile
   - Hybrid ranking: FTS5 relevance × recency × trust × recall history.
   - **Recall auto-logged** when `--session-id` is provided.
   - Results include `_score` for transparency.
+  - Beside full matches, memories with more than half of the words follow with `partial: true` and a snippet instead of the content.
   - `--include-code` flag returns both memories AND indexed code symbols.
-- `get --id ID` — Read full memory details. In the Pi tool, `memory-get` rejects project-scoped memories from another project unless `allow_cross_project=true` is set, to avoid accidentally pulling stale or unrelated context.
+- `get --id ID[,ID…]` — Read full memory details; several ids return `{ memories, errors }`. Old values in the edit history are shortened unless `--full-history true`. In the Pi tool, `memory-get` rejects project-scoped memories from another project unless `allow_cross_project=true` is set, to avoid accidentally pulling stale or unrelated context.
 - `context --project NAME [--limit N] [--session-id ID] [--topic-key KEY] [--query TEXT] [--deep true]`
   - Priority-weighted: decisions/architecture first, then bugfixes/patterns, then discoveries.
   - Includes cross-project personal-scope observations.
@@ -54,7 +55,7 @@ Optional HTTP server for programmatic access to the Aurex domain (missions, mile
 - `reindex-repo --repo NAME [--mode full|incremental]` — Incremental reindex via mtime.
 - `search-code --query TEXT [--repo NAME] [--kind TYPE] [--max-results N]` — FTS5 BM25 over code symbols.
 - `ranked-code-context --query TEXT [--repo NAME] [--token-budget N] [--max-results N]` — Token-budgeted ranked code context for injection.
-- `get-code-source --repo NAME --file PATH --name SYMBOL` — Byte-accurate source retrieval.
+- `get-code-source --repo NAME --symbol A,B [--file PATH] [--token-budget N]` — Source of several symbols in one call (`memory-code source`), checked against the file on disk. `--file PATH --name SYMBOL` returns one.
 - `list-code-repos` / `remove-code-repo --repo NAME` — Manage indexed repos.
 - `list-doc-repos` / `remove-doc-repo --repo NAME` — Manage indexed doc repos.
 

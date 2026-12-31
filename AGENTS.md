@@ -5,9 +5,9 @@
 LaPis is the canonical Pi memory stack. Its code/doc indexes answer structural questions that plain search cannot:
 
 - **Code** → `memory-code` tool
-  - Modes: search, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, dupes, audit-diff, enrich-symbols, index-repo, reindex-repo
+  - Modes: search, ranked-context, source, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, dupes, audit-diff, enrich-symbols, index-repo, reindex-repo
 - **Docs** → `memory-doc` tool
-  - Modes: search, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs
+  - Modes: search, section, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs
 
 If a repo isn't indexed yet, the tool will tell you exactly how to index it.
 
@@ -39,7 +39,7 @@ Memory is handled automatically by the `memory-layer` extension. It:
 - **Saved decisions stand** until the user changes them. Being asked about a decision, or its age, does not make it stale: follow it and cite it. If the code now contradicts it, say so and ask before going against it.
 - **`memory-delete`** — Remove stale, incorrect, or duplicate memories by ID (soft-delete, recoverable).
 - **`memory-search`** — Before making decisions, to avoid repeating past mistakes or re-deciding settled questions.
-- **`memory-get`** — To read the full content of a specific memory.
+- **`memory-get`** — To read the full content of a memory, or of several at once with `ids`.
 - **`memory-related`** — To find all memories linked to the same code symbol.
 - **`memory-load-context`** — Deep-dive into everything memory knows about a specific topic. Without a topic: the project brief (last session, decisions, an index of every memory).
 - **`memory-sync-code-trust`** — After git pulls / branch switches, to sync trust scores with changed symbols. Compares stored HEAD vs current HEAD automatically using the built-in code index.
@@ -95,7 +95,7 @@ When working in [Claude Code](https://code.claude.com/docs/en/overview) with LaP
 
 The optional guardrails (off by default, `LAPIS_GUARDRAILS=1`) run via Claude Code `PreToolUse` hooks (not MCP): whole-file `Read` blocks, `Grep`/`Glob` search redirects, and secondary `Bash` search detection.
 
-In an **unindexed git repo** the hooks don't skip silently: `SessionStart` / `PreToolUse` start a detached background `index-repo` and tell the agent (on by default; opt out with `auto_index.enabled: false` or `LAPIS_AUTO_INDEX=0`). Each session start also keeps the repo's doc index current. See [Auto-indexing](docs/CLAUDE_CODE.md#auto-indexing).
+In an **unindexed git repo** the hooks don't skip silently: `SessionStart` / `PreToolUse` start a detached background `index-repo` and tell the agent (on by default; opt out with `auto_index.enabled: false` or `LAPIS_AUTO_INDEX=0`). Each session start also refreshes the repo's code and doc index in the background. See [Auto-indexing](docs/CLAUDE_CODE.md#auto-indexing).
 
 Claude Code spawns a **fresh process per hook**, so session state (`turnCount`, `editedFiles`, recall feedback) lives on disk at `~/.pi/memory/claude-sessions/`, not in-process. The SQLite database at `~/.pi/memory/memory.db` is **shared** with Pi — same memories and indexes.
 

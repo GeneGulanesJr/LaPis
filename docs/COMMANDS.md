@@ -17,7 +17,7 @@ Results are returned as JSON to stdout.
 | `save`                  | Save an observation such as a decision, bugfix, or pattern. |
 | `update --id`           | Update an existing observation in-place by ID.        |
 | `delete --id`           | Soft-delete an observation by ID.                     |
-| `get --id`              | Retrieve a single observation by ID.                  |
+| `get --id`              | Retrieve one observation by ID, or several (`--id 1,2,3`). `--full-history true` gives old values in full. |
 | `search`                | FTS5 full-text search with hybrid ranking.            |
 | `context`               | Load session context by project.                      |
 | `brief`                 | Project brief: last session plus ranked memories.     |
@@ -48,7 +48,7 @@ Results are returned as JSON to stdout.
 | `health-code-repo --repo`              | Report freshness, diagnostics, and index quality. |
 | `search-code --query`                  | FTS5 BM25 search over code symbols.          |
 | `ranked-code-context --query`          | Token-budgeted ranked code context for injection. |
-| `get-code-source --repo --file --name` | Byte-accurate source retrieval.              |
+| `get-code-source --repo --symbol A,B` | Source of several symbols, checked against the file on disk (`--file --name` for one). |
 | `list-code-repos`                      | List indexed code repos.                     |
 | `remove-code-repo --repo`              | Remove an indexed code repo.                 |
 

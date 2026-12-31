@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Search finds partial matches beside full ones.** Memory and doc search showed
+  partial matches only when nothing matched every word, so one weak hit could hide
+  better ones. Memories and doc sections with more than half of the words now
+  follow the full matches. A partial memory carries a snippet, not its text.
+- **Code results use paths relative to the repo** and name the root once
+  (`paths_relative_to` on MCP).
+- **Pi prints what the engine returned.** `coding-context`, `preflight` and
+  `agent-pack` left out callers, callees, outline, docs and memory ids;
+  `ranked-context` was a cut JSON dump; `memory-load-context` listed titles only.
+  Every cut is now marked `… (+N more)`.
+- **Decisions and architecture notes respect the token budget** like every other
+  type. A memory that does not fit is shortened to its What/Why/Learned.
+- **An oversized MCP result drops whole rows** and says how many. It was cut in the
+  middle, which left broken JSON.
+- `coding-context` lists 25 rows by default, as documented (it was 10).
 - **Tool guardrails are now opt-in (`tool_guardrails.enabled` defaults to
   `false`).** Blocking native Read/Grep/Glob and `grep`/`find` cost agents a
   turn per block, since models are trained on those tools, and the redirect to
@@ -75,6 +90,20 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Doc search accepts plain questions.** A `?`, quote, dot or hyphen was an FTS
+  syntax error, so preflight never found a doc for a normal prompt.
+- **`memory-doc section` returns the whole section** (it was cut at 1,200
+  characters), and MCP no longer advertises `top: 20` for it, which means characters.
+- **Search snippets show the text around the match,** not the title. The HTTP API
+  returned that snippet as `content`; it now returns the content.
+- **Incremental reindexing no longer stalls.** One query compared every caller with
+  every changed name: 79s for 360 files, now 0.1s. It also blocked every other
+  write to the database for that long.
+- **The prompt hook is about 40% faster on large repos** (2.7s to 1.6s with 360,000
+  symbols): preflight scanned all symbols for each code match.
+- **`memory-get` shortens old values in the edit history,** which could be 20 times
+  the memory itself.
+- Pi showed `?` for every callee, and `index-docs` / `reindex-docs` as raw JSON.
 - **Doc indexing leaves out files that git ignores**, as the code index does.
   `index-docs` used to copy ignored exports and notes into the memory database.
   Naming an ignored folder still indexes it.
@@ -130,6 +159,13 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Added
 
+- **`memory-code source`** (Pi and MCP) returns the code of one or more symbols by
+  name or `Class.method` in one call, within the token budget. Line numbers follow
+  the file on disk, and code that changed since it was indexed is marked.
+- **`memory-get` reads several memories in one call** (`ids`).
+- **The code index refreshes itself.** Claude Code built an index once and never
+  updated it. Each session start now runs `reindex-repo --mode incremental` in the
+  background. `auto_index.enabled` switches it off.
 - **LaPis uses the guide files a repo keeps for agents** (Claude Code, Pi and
   MCP). For a file with a card in the repo's system map (the `icm-architect`
   skill), `coding-context` and the block injected before an edit show the card:

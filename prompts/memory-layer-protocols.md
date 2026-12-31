@@ -5,7 +5,7 @@
 LaPis is the canonical Pi memory stack. Its code/doc indexes answer structural questions that plain search cannot:
 
 - **Code** → `memory-code` tool
-  - Modes: search, ranked-context, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, index-repo, reindex-repo, dupes, audit-diff, enrich-symbols, proof-state
+  - Modes: search, ranked-context, source, callers, callees, blast-radius, dead-code, complexity, deps, outline, churn, hotspots, cycles, importance, coupling, extractable, hierarchy, signal-chains, layer-violations, coding-context, preflight, agent-pack, health, index-repo, reindex-repo, dupes, audit-diff, enrich-symbols, proof-state
 - **Docs** → `memory-doc` tool
   - Modes: search, section, outline, backlinks, broken-links, glossary, tutorial-path, code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs
 
@@ -14,7 +14,7 @@ If a repo isn't indexed yet, the tool will tell you exactly how to index it.
 **When to reach for which tool:**
 
 - Use native read / grep / find freely — they are the default for reading and exact-name searches.
-- Reach for `memory-code` when it answers what grep cannot: `callers`, `callees`, `blast-radius`, `deps`, `cycles`, `hotspots`, `proof-state`, or a semantic `search` ("how does context injection work"). Use `memory-doc` the same way for docs (`search` returns snippets; `section` reads one section's body).
+- Reach for `memory-code` when it answers what grep cannot: `callers`, `callees`, `blast-radius`, `deps`, `cycles`, `hotspots`, `proof-state`, or a semantic `search` ("how does context injection work"). `source` returns the code of several symbols in one call (`--symbol a,b,c`). Use `memory-doc` the same way for docs (`search` takes a plain question and returns snippets; `section` reads one whole section).
 - Include `--repo` with `memory-code`/`memory-doc` when known.
 - Optional enforcement: `tool_guardrails.enabled: true` (or `LAPIS_GUARDRAILS=1`) blocks whole-file reads of indexed code and broad grep/find scans. Off by default.
 
@@ -37,8 +37,8 @@ Memory is handled automatically by the `memory-layer` extension. It:
 - **`memory-save`** — Decisions, bugfixes, architecture constraints, patterns, discoveries. It checks for duplicates itself.
 - **`memory-update`** — Correct or refine an existing memory in-place by ID. Use instead of saving a correction entry.
 - **`memory-delete`** — Remove stale, incorrect, or duplicate memories by ID (soft-delete, recoverable).
-- **`memory-search`** — Before making decisions, to avoid repeating past mistakes or re-deciding settled questions. Results already carry their content (capped by `search.content_chars`), so one call is usually enough.
-- **`memory-get`** — Only when you need a memory's full body past the search excerpt, or a specific ID you already know from current context; do not fetch arbitrary IDs from stale or unrelated context before searching the current project.
+- **`memory-search`** — Before making decisions, to avoid repeating past mistakes or re-deciding settled questions. Results already carry their content (capped by `search.content_chars`), so one call is usually enough. A hit marked partial matches only most of the words and carries a snippet.
+- **`memory-get`** — Only when you need a memory's full body past the search excerpt, or a specific ID you already know from current context; pass `ids` to read several in one call; do not fetch arbitrary IDs from stale or unrelated context before searching the current project.
 - **`memory-related`** — To find all memories linked to the same code symbol.
 - **`memory-load-context`** — Deep-dive into everything memory knows about a specific topic. Without a topic: the project brief (last session, decisions, an index of every memory).
 - **`memory-sync-code-trust`** — After git pulls / branch switches, to sync trust scores with changed symbols. Compares stored HEAD vs current HEAD automatically using the built-in code index.
