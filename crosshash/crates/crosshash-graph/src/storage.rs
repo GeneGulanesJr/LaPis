@@ -137,15 +137,29 @@ impl GraphStorage {
     }
 
     pub fn insert_entity(&self, entity: &Entity) -> Result<()> {
+        // Not INSERT OR REPLACE: it deletes the old row first, and ON DELETE
+        // CASCADE then takes every edge of the entity with it.
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO entities (
+                "INSERT INTO entities (
                     id, repo_id, file_path, language, kind, name, qualified_name, signature,
                     start_line, end_line, start_byte, end_byte,
                     signature_hash, content_hash, structural_hash, identity_hash, context_hash,
                     visibility, is_exported, is_async, is_test,
                     first_seen_commit, last_seen_commit, deleted_at_commit
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+                 ON CONFLICT(id) DO UPDATE SET
+                    repo_id = excluded.repo_id, file_path = excluded.file_path,
+                    language = excluded.language, kind = excluded.kind, name = excluded.name,
+                    qualified_name = excluded.qualified_name, signature = excluded.signature,
+                    start_line = excluded.start_line, end_line = excluded.end_line,
+                    start_byte = excluded.start_byte, end_byte = excluded.end_byte,
+                    signature_hash = excluded.signature_hash, content_hash = excluded.content_hash,
+                    structural_hash = excluded.structural_hash, identity_hash = excluded.identity_hash,
+                    context_hash = excluded.context_hash, visibility = excluded.visibility,
+                    is_exported = excluded.is_exported, is_async = excluded.is_async,
+                    is_test = excluded.is_test, last_seen_commit = excluded.last_seen_commit,
+                    deleted_at_commit = excluded.deleted_at_commit",
                 params![
                     entity.id.to_string(),
                     entity.repo_id.to_string(),
@@ -547,14 +561,13 @@ impl GraphStorage {
     }
 
     pub fn remove_edges_for_repo(&self, repo_id: Uuid) -> Result<()> {
-        // Only re-index-derived (Static) edges are removed. AI-inferred edges
-        // — including user-accepted ones — and other repos' cross-repo edges
-        // must survive a re-index (#318).
+        // Only what a re-index of this repo adds again: Static edges that start
+        // in it. AI-inferred edges — including user-accepted ones — and other
+        // repos' cross-repo edges must survive a re-index (#318).
         self.conn
             .execute(
                 "DELETE FROM edges WHERE source = ?1 \
-                 AND (source_entity_id IN (SELECT id FROM entities WHERE repo_id = ?2) \
-                 OR target_entity_id IN (SELECT id FROM entities WHERE repo_id = ?2))",
+                 AND source_entity_id IN (SELECT id FROM entities WHERE repo_id = ?2)",
                 // '"Static"' is the serde encoding of EdgeSource::Static,
                 // matching how insert_edge stores the column.
                 params!["\"Static\"".to_string(), repo_id.to_string()],
@@ -859,6 +872,48 @@ mod tests {
         // Only the Static edge is re-index-derived; the user-facing
         // AiInferred edge must survive (issue #318).
         assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn test_reindex_keeps_edges_from_other_repos() {
+        let storage = GraphStorage::open_in_memory().unwrap();
+        let library = test_repo();
+        let mut app = test_repo();
+        app.name = "app".to_string();
+        storage.insert_repo(&library).unwrap();
+        storage.insert_repo(&app).unwrap();
+
+        let mut exported = test_entity(library.id);
+        let inside = test_entity(library.id);
+        let user = test_entity(app.id);
+        for entity in [&exported, &inside, &user] {
+            storage.insert_entity(entity).unwrap();
+        }
+        let mk = |source: Uuid| Edge {
+            id: Uuid::now_v7(),
+            source_entity_id: source,
+            target_entity_id: exported.id,
+            kind: EdgeKind::Calls,
+            confidence: 1.0,
+            source: EdgeSource::Static,
+            metadata: None,
+            created_at: chrono::Utc::now(),
+            validated_at: None,
+        };
+        storage.insert_edge(&mk(user.id)).unwrap();
+        storage.insert_edge(&mk(inside.id)).unwrap();
+
+        // What index does with a library that changed.
+        exported.signature = "fn hello(name: &str) -> String".to_string();
+        storage.insert_entity(&exported).unwrap();
+        assert_eq!(storage.get_edges_all().unwrap().len(), 2);
+        storage.remove_edges_for_repo(library.id).unwrap();
+
+        let edges = storage.get_edges_all().unwrap();
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].source_entity_id, user.id);
+        let stored = storage.get_entity_by_id(exported.id).unwrap().unwrap();
+        assert_eq!(stored, exported);
     }
 
     #[test]

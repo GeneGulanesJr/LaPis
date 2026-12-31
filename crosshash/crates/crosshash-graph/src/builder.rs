@@ -32,9 +32,12 @@ impl GraphBuilder {
     }
 
     pub fn from_all_repos(storage: &GraphStorage) -> Result<DependencyGraph> {
-        let entities = storage.get_entities_all()?;
-        let edges = storage.get_edges_all()?;
-        Self::from_parts(entities, edges)
+        let repo_ids = storage
+            .list_repos()?
+            .iter()
+            .map(|repo| repo.id)
+            .collect::<Vec<_>>();
+        Self::from_repos(storage, &repo_ids)
     }
 
     pub fn from_repos(storage: &GraphStorage, repo_ids: &[Uuid]) -> Result<DependencyGraph> {
@@ -120,7 +123,9 @@ impl GraphBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crosshash_core::{EdgeKind, EdgeSource, EntityKind, Language, Visibility};
+    use crosshash_core::{
+        EdgeKind, EdgeSource, EntityKind, Language, Repo, Visibility, WorkspaceType,
+    };
 
     fn entity(name: &str) -> Entity {
         Entity {
@@ -176,6 +181,36 @@ mod tests {
         assert_eq!(metrics.edges, 1);
         assert_eq!(metrics.max_out_degree, 1);
         assert_eq!(metrics.max_in_degree, 1);
+    }
+
+    #[test]
+    fn all_repos_graph_skips_edges_to_deleted_entities() {
+        let storage = GraphStorage::open_in_memory().unwrap();
+        storage
+            .insert_repo(&Repo {
+                id: Uuid::NAMESPACE_DNS,
+                name: "r".into(),
+                root_path: "/tmp/r".into(),
+                git_remote: None,
+                default_branch: "main".into(),
+                languages: vec![Language::Rust],
+                workspace_type: WorkspaceType::None,
+                last_indexed_at: chrono::Utc::now(),
+                commit_hash: "a".into(),
+            })
+            .unwrap();
+        let a = entity("a");
+        let b = entity("b");
+        storage.insert_entity(&a).unwrap();
+        storage.insert_entity(&b).unwrap();
+        storage.insert_edge(&edge(a.id, b.id)).unwrap();
+        storage
+            .mark_entities_deleted(a.repo_id, &[b.id], "b")
+            .unwrap();
+
+        let graph = GraphBuilder::from_all_repos(&storage).unwrap();
+        let metrics = GraphBuilder::metrics(&graph);
+        assert_eq!((metrics.nodes, metrics.edges), (1, 0));
     }
 
     #[test]

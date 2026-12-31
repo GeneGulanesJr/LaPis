@@ -619,11 +619,12 @@ fn extract_contains_edges(entities: &[Entity]) -> Vec<(Uuid, Uuid)> {
         )
     };
     // Walk each child's qualified-name ancestor chain instead of testing
-    // every (parent, child) pair — linear in names×segments (#321).
-    let containers: std::collections::HashMap<&str, &Entity> = entities
+    // every (parent, child) pair — linear in names×segments (#321). The file is
+    // part of the key: `mod tests` or `impl User` can be in several files.
+    let containers: std::collections::HashMap<(&str, &str), &Entity> = entities
         .iter()
         .filter(|e| is_container(e.kind))
-        .map(|e| (e.qualified_name.as_str(), e))
+        .map(|e| ((e.file_path.as_str(), e.qualified_name.as_str()), e))
         .collect();
 
     let mut results = Vec::new();
@@ -631,7 +632,7 @@ fn extract_contains_edges(entities: &[Entity]) -> Vec<(Uuid, Uuid)> {
         let mut qualified = child.qualified_name.as_str();
         while let Some(idx) = qualified.rfind("::") {
             qualified = &qualified[..idx];
-            if let Some(parent) = containers.get(qualified) {
+            if let Some(parent) = containers.get(&(child.file_path.as_str(), qualified)) {
                 if parent.id != child.id {
                     results.push((parent.id, child.id));
                 }
@@ -1562,5 +1563,29 @@ mod tests {
         assert!(edges.contains(&(grand.id, mid.id)));
         assert!(edges.contains(&(grand.id, child.id)));
         assert!(edges.contains(&(mid.id, child.id)));
+    }
+
+    #[test]
+    fn contains_edges_stay_inside_a_file() {
+        // `impl User` in two files: each method belongs to the block next to it.
+        let pair = |file: &str| {
+            let mut block = entity(&format!("block {file}"), file, Language::Rust);
+            block.kind = EntityKind::Impl;
+            block.qualified_name = "impl User".into();
+            let mut method = entity(&format!("method {file}"), file, Language::Rust);
+            method.qualified_name = "impl User::save".into();
+            (block, method)
+        };
+        let (block_a, method_a) = pair("src/a.rs");
+        let (block_b, method_b) = pair("src/b.rs");
+        let edges = extract_contains_edges(&[
+            block_a.clone(),
+            method_a.clone(),
+            block_b.clone(),
+            method_b.clone(),
+        ]);
+        assert_eq!(edges.len(), 2);
+        assert!(edges.contains(&(block_a.id, method_a.id)));
+        assert!(edges.contains(&(block_b.id, method_b.id)));
     }
 }
