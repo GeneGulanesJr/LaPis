@@ -2,6 +2,7 @@
 const path = require('path'),
   os = require('os'),
   fs = require('fs'),
+  { execFileSync } = require('child_process'),
   Database = require('better-sqlite3'),
   TMP_DB = path.join(os.tmpdir(), 'cochange-test.db');
 
@@ -81,5 +82,70 @@ describe('storeCochangePairs', () => {
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => r.co_commit_count === 5)).toBe(true);
     expect(rows.every((r) => r.strength === 1.0)).toBe(true);
+  });
+});
+
+describe('buildCochangeEdges', () => {
+  it('links indexed files of a package inside a monorepo, and blast-radius lists them as a hint', () => {
+    const { buildCochangeEdges } = require('../src/code-analysis/cochange-builder'),
+      { getAffectedGraph } = require('../src/code-analysis/propagation-impl'),
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-cochange-')),
+      pkg = path.join(root, 'packages', 'web app'),
+      git = (...args) =>
+        execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: root, stdio: 'pipe' }),
+      commit = (n, ...files) => {
+        for (const file of files) {
+          fs.mkdirSync(path.dirname(path.join(pkg, file)), { recursive: true });
+          fs.writeFileSync(path.join(pkg, file), `${n}\n`);
+        }
+        git('add', '-A');
+        git('commit', '-q', '-m', `commit ${n}`);
+      };
+    db = new Database(':memory:');
+    db.exec(fs.readFileSync(path.resolve(__dirname, '..', 'schema.sql'), 'utf8'));
+    try {
+      git('init', '-q');
+      commit(0, 'src/größe.js', 'src/a b.js', 'src/once.js', 'src/importer.js', '../other/x.js');
+      commit(1, 'src/größe.js', 'src/a b.js', '../other/x.js');
+      commit(2, 'src/größe.js', 'src/a b.js', '../other/x.js');
+      for (let n = 3; n < 8; n++) {
+        commit(n, 'README.md', 'CHANGELOG.md');
+      }
+
+      const rid = db.prepare('INSERT INTO code_repos (name, path) VALUES (?, ?)').run('mono', pkg).lastInsertRowid,
+        ids = Object.fromEntries(
+          ['größe', 'a b', 'once', 'importer'].map((name) => [
+            name,
+            db
+              .prepare(
+                "INSERT INTO code_files (repo_id, path, language, content, content_hash) VALUES (?, ?, 'javascript', '', '')",
+              )
+              .run(rid, path.join(pkg, 'src', `${name}.js`)).lastInsertRowid,
+          ]),
+        );
+      db.prepare(
+        "INSERT INTO code_imports (repo_id, source_file_id, target_module, target_file_id) VALUES (?, ?, './a b', ?)",
+      ).run(rid, ids.importer, ids['a b']);
+
+      expect(buildCochangeEdges(db, rid)).toEqual({ success: true, count: 1 });
+      // Full strength, although the docs changed together more often; one shared commit is no link.
+      expect(db.prepare('SELECT file_a_id, file_b_id, co_commit_count, strength FROM file_cochange').all()).toEqual([
+        { file_a_id: ids['a b'], file_b_id: ids['größe'], co_commit_count: 3, strength: 1 },
+        { file_a_id: ids['größe'], file_b_id: ids['a b'], co_commit_count: 3, strength: 1 },
+      ]);
+      // The importer of `a b.js` does not depend on größe.js.
+      expect(getAffectedGraph(db, rid, { file: path.join(pkg, 'src', 'größe.js') }).affected_files).toEqual([
+        { path: path.join(pkg, 'src', 'a b.js'), reachability: expect.any(Number), signals: ['cochange'], depth: 1 },
+      ]);
+
+      // A later run replaces the rows, also when nothing changed together anymore.
+      git('checkout', '-q', '--orphan', 'fresh');
+      git('rm', '-rq', '--cached', '.');
+      git('commit', '-q', '--allow-empty', '-m', 'empty');
+      expect(buildCochangeEdges(db, rid)).toEqual({ success: true, count: 0 });
+      expect(db.prepare('SELECT COUNT(*) AS n FROM file_cochange').get().n).toBe(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
