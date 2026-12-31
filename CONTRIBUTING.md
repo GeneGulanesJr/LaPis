@@ -100,7 +100,6 @@ npx vitest run test/config.test.js
 - When a feature can fail, test that it returns an error and leaves the other features working.
 - A failing test is retried twice, so look for `retry` in the output of a test that you suspect.
 - `npm test` lists every test, which is about 400 KB of text. `npx vitest run --reporter=dot --silent` prints little more than failures and totals. Use it in Claude Code: with longer output, the check gate never sees the result.
-- The files under `exclude` in `vitest.config.mjs` do not run: all of `test/agent-intel/` and four more. To run them, take them off that list.
 - The smoke test counts a command that answers with an `error` as passed. It finds crashes, not wrong answers.
 
 ### Mutation tests
@@ -142,7 +141,7 @@ git config core.hooksPath scripts/hooks
 3. Update the version note under "Supported Integrations" in `README.md`, which says how the npm release differs from `main`. If nothing differs any more, remove it, and the sentences in `README.md` and `docs/INDEX.md` that link to it.
 4. Merge to `main`. The workflows do the rest.
 
-A push to `main` that changes `package.json` starts `auto-release.yml`. When the version has no tag yet, the workflow runs lint, tests and `pack-verify.yml`, pushes the tag `v1.2.3`, creates a GitHub Release with generated notes, and calls `publish.yml`. That workflow repeats the checks, stops when the tag and `package.json` disagree, and publishes to npm. When the version already has a tag, nothing is released.
+A push to `main` that changes `package.json` starts `auto-release.yml`. When the version has no tag yet, the workflow runs the [baseline checks](#baseline-verification-commands) and `pack-verify.yml`, pushes the tag `v1.2.3`, creates a GitHub Release with generated notes, and calls `publish.yml`. That workflow repeats the checks, stops when the tag and `package.json` disagree, and publishes to npm. When the version already has a tag, nothing is released.
 
 Both workflows can also be started by hand on GitHub, and publishing a GitHub Release by hand starts `publish.yml`. Started by hand, `publish.yml` publishes the branch or tag that you select; its `tag` field is only compared with `package.json`.
 

@@ -87,6 +87,18 @@ export function batchProcess(items) {
     expect(result.runtime.traffic).toBe('hot');
   });
 
+  it('hot-symbols and cold-symbols commands work', () => {
+    const hotResult = run(`hot-symbols --repo ${repoName}`),
+      coldResult = (() => {
+        expect(hotResult.error).toBeUndefined();
+        expect(hotResult.hot_symbols.some((s) => s.function_name === 'processPayment')).toBe(true);
+
+        return run(`cold-symbols --repo ${repoName}`);
+      })();
+    expect(coldResult.error).toBeUndefined();
+  });
+
+  // Last, because indexing again deletes the coverage data that the tests above read.
   it('stale-flags command works', () => {
     // Add stale flag to repo
     const flagFile = path.join(tmpRepo, 'src', 'flags.js'),
@@ -99,16 +111,5 @@ export function batchProcess(items) {
     expect(result.stale_flags.length).toBeGreaterThanOrEqual(1);
 
     fs.unlinkSync(flagFile);
-  });
-
-  it('hot-symbols and cold-symbols commands work', () => {
-    const hotResult = run(`hot-symbols --repo ${repoName}`),
-      coldResult = (() => {
-        expect(hotResult.error).toBeUndefined();
-        expect(hotResult.hot_symbols.some((s) => s.function_name === 'processPayment')).toBe(true);
-
-        return run(`cold-symbols --repo ${repoName}`);
-      })();
-    expect(coldResult.error).toBeUndefined();
   });
 });
