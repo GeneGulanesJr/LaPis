@@ -47,9 +47,6 @@ function makeStateStore() {
     clearState: (id) => {
       map.delete(id);
     },
-    clearStateLocked: async (id) => {
-      map.delete(id);
-    },
     sweepStaleSessions: () => ({ swept: 0 }),
     // Test-only inspection
     _peek: (id) => map.get(id),
@@ -257,7 +254,7 @@ describe('claude-code handlers: UserPromptSubmit', () => {
     expect(hasCall(calls, 'preflight')).toBe(false);
   });
 
-  test('sets hasInjectedContext and persists state', async () => {
+  test('records what it injected in the session state', async () => {
     const stateStore = makeStateStore(),
       { dispatch } = (() => {
         stateStore.saveState('claude-7', { ...realStateStore.defaultState(), sessionId: 1 });
@@ -271,7 +268,7 @@ describe('claude-code handlers: UserPromptSubmit', () => {
       stateStore,
     });
 
-    expect(stateStore._peek('claude-7').hasInjectedContext).toBe(true);
+    expect(stateStore._peek('claude-7').injected).toHaveProperty('s:project');
   });
 
   test('skips a prompt that is only a background task notification (#370)', async () => {
@@ -313,6 +310,165 @@ describe('claude-code handlers: UserPromptSubmit', () => {
     });
 
     expect(hasCall(calls, 'context', (a) => a.query === 'fix the login bug')).toBe(true);
+  });
+});
+
+// =====================================================================
+// Injection size and dedupe across hooks
+// =====================================================================
+
+describe('claude-code handlers: what reaches the model', () => {
+  const memory = (id, extra = {}) => ({
+      id,
+      type: 'decision',
+      title: `Decision ${id}`,
+      content: `**What**: choice ${id} ${'detail '.repeat(150)}\n**Learned**: lesson ${id}`,
+      ...extra,
+    }),
+    repo = { name: 'myapp', path: '/p', file_count: 1, symbol_count: 2, indexed_at: new Date().toISOString() },
+    setup = (observations) => {
+      const box = { observations },
+        { dispatch, calls } = makeFakeDispatch({
+          'session-start': () => ({ sessionId: 1, sessionCount: 0 }),
+          context: (args) => ({
+            observations: args.query ? box.observations : [],
+            personal: [{ id: 900, title: 'Prefers tabs' }],
+            stats: { total_memories: 5, total_personal: 1 },
+            topic: args.query || null,
+          }),
+          preflight: () => ({
+            likely_existing_code: Array.from({ length: 10 }, (_, i) => ({
+              symbol: `fn${i}`,
+              file: `/p/src/${'deep/'.repeat(30)}f${i}.js`,
+              line: 1,
+            })),
+            similar_past_tasks: [
+              { id: 1, type: 'decision', title: 'Decision 1' },
+              { id: 77, type: 'bugfix', title: 'Older fix' },
+              { id: 78, type: 'session_summary', title: 'Session Summary' },
+              { id: 79, type: 'decision', title: 'Unreviewed capture', auto_captured: true },
+            ],
+            risk: 'high',
+          }),
+        }),
+        common = { dispatch, getKnownRepos: () => [repo], stateStore: makeStateStore() },
+        text = (out) => (out ? out.hookSpecificOutput.additionalContext : null);
+      return {
+        box,
+        calls,
+        prompt: async (prompt) =>
+          text(await handleUserPromptSubmit({ ...common, payload: { session_id: 's', prompt, cwd: '/p' } })),
+        start: async (source, autoIndex = () => null) =>
+          text(await handleSessionStart({ ...common, autoIndex, payload: { session_id: 's', source, cwd: '/p' } })),
+        end: () =>
+          handleSessionEnd({
+            ...common,
+            dispatchClient: { countSessionMemories: () => 0 },
+            payload: { session_id: 's', cwd: '/p', transcript_path: '' },
+          }),
+      };
+    };
+
+  test('a 50,000-character prompt stays under the host cap and keeps every memory', async () => {
+    const s = setup([1, 2, 3, 4, 5].map((id) => memory(id))),
+      out = await s.prompt(`fix the login bug ${'pasted log '.repeat(4600)}`);
+    expect(out.length).toBeLessThanOrEqual(9500);
+    for (const id of [1, 2, 3, 4, 5]) {
+      expect(out).toContain(`Decision ${id}`);
+      expect(out).toContain(`Learned: lesson ${id}`);
+    }
+  });
+
+  test('the auto-index note counts towards the session-start cap', async () => {
+    const out = await setup([]).start('startup', () => ({
+      status: 'started',
+      repoRoot: '/p',
+      name: 'n'.repeat(20000),
+      logFile: '/l',
+    }));
+    expect(out.length).toBeLessThanOrEqual(9500);
+  });
+
+  test('the same prompt twice injects nothing the second time', async () => {
+    const s = setup([memory(1), memory(2)]);
+    expect(await s.prompt('fix the login bug')).toContain('Decision 1');
+    expect(await s.prompt('fix the login bug')).toBeNull();
+  });
+
+  test('a later prompt sends only the new memory, without the static sections', async () => {
+    const s = setup([memory(1)]);
+    await s.prompt('fix the login bug');
+    s.box.observations = [memory(1), memory(2)];
+    const out = await s.prompt('fix the logout bug');
+    expect(out).toContain('Decision 2');
+    expect(out).not.toContain('Decision 1');
+    expect(out).not.toContain('### Project Context');
+    expect(out).not.toContain('Prefers tabs');
+  });
+
+  test('an edited memory is sent again; a token-budget cut of the same memory is not', async () => {
+    const { memoryHash } = require('../../src/hooks-engine/injection'),
+      s = setup([memory(1)]);
+    await s.prompt('fix the login bug');
+    s.box.observations = [memory(1, { content: '**What**: cut…', _hash: memoryHash(memory(1)) })];
+    expect(await s.prompt('fix the login bug')).toBeNull();
+    s.box.observations = [memory(1, { content: '**What**: changed my mind' })];
+    expect(await s.prompt('fix the login bug')).toContain('changed my mind');
+  });
+
+  test('exit and resume keeps the record; compact, clear and startup reset it', async () => {
+    const s = setup([memory(1)]);
+    await s.start('startup');
+    await s.prompt('fix the login bug');
+    await s.end();
+    expect(await s.start('resume')).toBeNull();
+    expect(await s.prompt('fix the login bug')).toBeNull();
+    for (const source of ['compact', 'clear', 'startup']) {
+      expect(await s.start(source)).toContain('### Project Context');
+      expect(await s.prompt('fix the login bug')).toContain('Decision 1');
+    }
+  });
+
+  test('two prompt hooks at once do not both send the same memory', async () => {
+    const store = realStateStore,
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-injected-')),
+      stateStore = { ...store, mutateState: (id, fn) => store.mutateState(id, fn, { dir }), loadState: () => ({}) },
+      { dispatch } = makeFakeDispatch({ context: () => ({ ...EMPTY_CONTEXT, observations: [memory(1)] }) }),
+      run = () =>
+        handleUserPromptSubmit({
+          dispatch,
+          stateStore,
+          getKnownRepos: () => [],
+          payload: { session_id: 'race', prompt: 'hello', cwd: '/p' },
+        }),
+      outs = await Promise.all([run(), run()]);
+    expect(outs.filter(Boolean)).toHaveLength(1);
+  });
+
+  test.each(['agent-message', 'cross-session-message', 'task-notification', 'system-reminder'])(
+    'a prompt that is only <%s> injects nothing and searches nothing',
+    async (tag) => {
+      const s = setup([memory(1)]);
+      expect(await s.prompt(`<${tag} from="x">\nfix the login bug\n</${tag}>`)).toBeNull();
+      expect(s.calls).toHaveLength(0);
+    },
+  );
+
+  test('a prompt that only mentions a notification tag keeps all of its text', async () => {
+    const s = setup([]),
+      prompt = 'handle `<agent-message>` and </agent-message> in the login code';
+    await s.prompt(prompt);
+    expect(hasCall(s.calls, 'context', (a) => a.query === prompt)).toBe(true);
+  });
+
+  test('preflight memories come as openable titles, without the ones already shown in full', async () => {
+    const out = await setup([memory(1)]).prompt('fix the login bug');
+    expect(out).toContain('- [bugfix] Older fix (#77)');
+    expect(out).not.toContain('Decision 1 (#1)');
+    // Session logs and auto-captures are searchable, never injected.
+    expect(out).not.toContain('Session Summary');
+    expect(out).not.toContain('Unreviewed capture');
+    expect(out).toContain('`fn9`');
   });
 });
 
@@ -563,7 +719,7 @@ describe('claude-code handlers: SessionEnd', () => {
     return file;
   }
 
-  test('runs session-summary + session-end awaited, with DB-derived count, clears state', async () => {
+  test('runs session-summary + session-end awaited, with DB-derived count, resets state', async () => {
     const stateStore = makeStateStore();
     stateStore.saveState('claude-11', { ...realStateStore.defaultState(), sessionId: 88, currentProject: 'p' });
     const transcript = writeTranscript([JSON.stringify({ message: { role: 'user', content: 'do work' } })]),
@@ -587,8 +743,8 @@ describe('claude-code handlers: SessionEnd', () => {
     expect(hasCall(calls, 'session-end')).toBe(true);
     expect(countedWith).toBe(88);
     expect(hasCall(calls, 'session-end', (a) => a.memories === '13' && a.id === '88')).toBe(true);
-    // State file cleared
-    expect(stateStore._peek('claude-11')).toBeUndefined();
+    // Back to defaults: a later SessionEnd must not close the same session again.
+    expect(stateStore._peek('claude-11')).toEqual(realStateStore.defaultState());
   });
 
   test('uses the DB count, not the in-process counter', async () => {

@@ -4,8 +4,8 @@
 const path = require('node:path'),
   {
     getContextBudget,
-    capInjectedContext,
     buildContextBlock,
+    buildContextSections,
     CONTEXT_BUDGET_FLOOR,
   } = require('../src/hooks-engine/context-builder'),
   { DEFAULTS } = require('../config');
@@ -164,18 +164,20 @@ describe('navigation limit and explicit window override', () => {
   });
 });
 
-describe('capInjectedContext honors the budget', () => {
-  test('default cap is the configured max_injected_chars', () => {
-    const long = 'x'.repeat(20000),
-      capped = capInjectedContext(long);
+describe('renderInjection honors the budget', () => {
+  const { renderInjection } = require('../src/hooks-engine/injection'),
+    render = (text, limit) => renderInjection({ sections: [{ key: 'a', keep: 1, lines: [text] }], limit });
+
+  test('a single oversized section is cut at the limit and marked', () => {
+    const { max_injected_chars: limit } = getContextBudget({ config: {} }),
+      capped = render('x'.repeat(20000), limit);
+    expect(limit).toBe(12000);
     expect(capped.length).toBe(12000);
     expect(capped.endsWith('…')).toBe(true);
   });
 
-  test('an explicit budget sets the ceiling and short blocks pass through', () => {
-    const small = { max_injected_chars: 50 };
-    expect(capInjectedContext('x'.repeat(500), small).length).toBe(50);
-    expect(capInjectedContext('short', small)).toBe('short');
+  test('short blocks pass through', () => {
+    expect(render('short', 50)).toBe('short');
   });
 });
 
@@ -255,7 +257,7 @@ describe('transports share one budget accessor', () => {
     registerBeforeAgentStart(
       { on: (_e, cb) => (handler = cb) },
       {
-        state: { currentProject: 'p', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'p', injected: {}, sessionId: 1 },
         mem,
         getKnownRepos: vi
           .fn()
@@ -304,40 +306,39 @@ describe('transports share one budget accessor', () => {
   });
 });
 
-describe('preflight block survives capInjectedContext', () => {
+describe('preflight block survives the cap', () => {
   test('a long memory block does not push a large preflight block out', () => {
-    const { appendPreflightBlock } = require('../src/hooks-engine/preflight-assembly'),
-      lines = buildContextBlock({
-        promptQuery: 'add duplicate notification prefs',
-        currentProject: 'p',
-        projectDir: '/tmp/p',
-        cwdRepo: null,
-        isStale: false,
-        isNewProject: false,
-        effectiveObservations: Array.from({ length: 5 }, (_, i) => ({
-          id: i + 1,
-          title: `Memory ${i}`,
-          type: 'decision',
-          content: `**What**: ${'details '.repeat(200)}`,
-          trust_score: 0.8,
-        })),
-        personal: [],
-        effectiveStats: { total_memories: 9, total_personal: 0 },
-        topic: null,
-      });
-    appendPreflightBlock(lines, {
-      risk: 'high',
-      recommended_action: 'Reuse the existing notification-prefs module.',
-      duplicate_warnings: [{ symbol: 'notificationPrefs', file: 'src/prefs.js' }],
-      likely_existing_code: [{ symbol: 'notificationPrefs', kind: 'function', file: 'src/prefs.js', line: 12 }],
-      related_files: ['src/prefs.js', 'test/prefs.test.js'],
-    });
-
-    const rendered = lines.join('\n'),
-      capped = capInjectedContext(rendered, getContextBudget({ config: {} }));
-    expect(rendered).toContain('### Preflight — Before Coding');
+    const { preflightSections } = require('../src/hooks-engine/preflight-assembly'),
+      { renderInjection } = require('../src/hooks-engine/injection'),
+      sections = [
+        ...buildContextSections({
+          promptQuery: 'add duplicate notification prefs',
+          currentProject: 'p',
+          projectDir: '/tmp/p',
+          cwdRepo: null,
+          isStale: false,
+          isNewProject: false,
+          effectiveObservations: Array.from({ length: 5 }, (_, i) => ({
+            id: i + 1,
+            title: `Memory ${i}`,
+            type: 'decision',
+            content: `**What**: ${'details '.repeat(200)}`,
+            trust_score: 0.8,
+          })),
+          personal: [],
+          effectiveStats: { total_memories: 9, total_personal: 0 },
+          topic: null,
+        }),
+        ...preflightSections({
+          risk: 'high',
+          recommended_action: 'Reuse the existing notification-prefs module.',
+          duplicate_warnings: [{ symbol: 'notificationPrefs', file: 'src/prefs.js' }],
+          likely_existing_code: [{ symbol: 'notificationPrefs', kind: 'function', file: 'src/prefs.js', line: 12 }],
+          related_files: ['src/prefs.js', 'test/prefs.test.js'],
+        }),
+      ],
+      capped = renderInjection({ sections, limit: getContextBudget({ config: {} }).max_injected_chars });
     expect(capped).toContain('### Preflight — Before Coding');
-    // The ceiling is still enforced.
     expect(capped.length).toBeLessThanOrEqual(12000);
   });
 });

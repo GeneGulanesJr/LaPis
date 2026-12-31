@@ -43,7 +43,8 @@ const fs = require('node:fs'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   { loadState, saveState, sessionStateDir } = require('./state-store'),
   { verificationEnabled } = require('../verification'),
-  { capInjectedContext, buildContextBlock, getContextBudget } = require('../hooks-engine/context-builder');
+  { buildContextSections, getContextBudget } = require('../hooks-engine/context-builder'),
+  { renderInjection } = require('../hooks-engine/injection');
 
 /** Absolute path to this repo's `memory-store.js` entry point. */
 function lapisEntry() {
@@ -316,8 +317,8 @@ function injectContext(payload) {
       parsed = !(res.status !== 0 || !res.stdout) ? JSON.parse(res.stdout) : undefined,
       repos = !(res.status !== 0 || !res.stdout) ? indexedRepos() : undefined,
       cwdRepo = !(res.status !== 0 || !res.stdout) ? resolveIndexedRepo(payload.cwd, repos, null) : undefined,
-      lines = !(res.status !== 0 || !res.stdout)
-        ? buildContextBlock({
+      sections = !(res.status !== 0 || !res.stdout)
+        ? buildContextSections({
             promptQuery: userMessage.slice(0, 500),
             currentProject: parsed.project || payload.cwd,
             projectDir: payload.cwd,
@@ -340,13 +341,7 @@ function injectContext(payload) {
     if (res.status !== 0 || !res.stdout) {
       return null;
     }
-    if (!Array.isArray(lines) || lines.length === 0) {
-      return null;
-    }
-    {
-      const block = capInjectedContext(lines.join('\n'), budget);
-      return { context: block };
-    }
+    return { context: renderInjection({ sections, limit: budget.max_injected_chars }) };
   } catch {
     return null;
   }

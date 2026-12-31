@@ -11,7 +11,7 @@ import { registerBeforeAgentStart } from '../extensions/memory-layer/hooks/conte
 
 function buildDeps(overrides = {}) {
   return {
-    state: { currentProject: 'TestProject', hasInjectedContext: false, sessionId: 1 },
+    state: { currentProject: 'TestProject', injected: {}, sessionId: 1 },
     mem: vi.fn().mockResolvedValue({
       observations: [],
       personal: [],

@@ -131,7 +131,8 @@ export const state = {
   // Edited files at the last checkpoint, so the edit-count trigger can fire.
   editedAtLastCheckpoint: 0 as number,
   lastAutoDecisionSave: 0 as number,
-  hasInjectedContext: false as boolean,
+  /** What this session already received (src/hooks-engine/injection.js). */
+  injected: {} as Record<string, string>,
   editedFiles: new Set<string>(),
   pendingRecallFeedback: new Map<number, { sessionId: number; query: string }>(),
   compressionStats: {

@@ -40,7 +40,7 @@ describe('claude-code state-store', () => {
         turnCount: 5,
         dreamTriggeredThisSession: false,
         lastAutoDecisionSave: 2000,
-        hasInjectedContext: true,
+        injected: { 'm:1': 'abc' },
         pendingRecallFeedback: [[11, { sessionId: 42, query: 'q' }]],
         nativeChecked: true,
       },

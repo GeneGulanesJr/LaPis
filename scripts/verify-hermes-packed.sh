@@ -89,6 +89,7 @@ for f in \
     src/hooks-engine/guardrail-utils.js \
     src/hooks-engine/project.js \
     src/hooks-engine/context-builder.js \
+    src/hooks-engine/injection.js \
     src/code-index/scanner.js \
     hermes/SKILL.md; do
   test -f "$EXTRACT/$f" || { echo "MISSING: $f" >&2; exit 1; }

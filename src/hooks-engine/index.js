@@ -15,6 +15,7 @@ module.exports = {
   ...require('./pattern-matcher'),
   ...require('./prompt-classifiers'),
   ...require('./context-builder'),
+  ...require('./injection'),
   ...require('./preflight-assembly'),
   ...require('./passive-capture'),
   ...require('./session-summary'),

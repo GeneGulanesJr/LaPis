@@ -75,6 +75,29 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Injected memory reaches the model in Claude Code.** Claude Code swaps any
+  injected text above 10,000 characters for a preview the model is not told to
+  open, and LaPis allowed 12,000. The block, including the auto-index note, now
+  stays under 9,500 characters and drops whole low-value sections instead of
+  cutting off the end, where the memories were. The header shows at most 120
+  characters of the prompt instead of all of it.
+- **A long pasted prompt no longer kills the hook.** Preflight searched code for
+  every word of the prompt (44s for 50,000 characters, over the 30s hook
+  timeout, so nothing was injected). It now uses the first 500 characters.
+- **Nothing is injected twice in a session** (Claude Code and Pi). Memories are
+  tracked by id and content, so an edited memory is sent again; static sections
+  are sent again only when they change; a prompt with nothing new injects
+  nothing. Compaction, `/clear` and a new session reset the record; a resumed
+  Claude Code session keeps it.
+- **Subagent and cross-session messages are not treated as prompts.** Only
+  `<task-notification>` was recognised before.
+- **`Learned` is part of the injected memory summary**, and long fields share the
+  snippet length so `What` cannot push the others out.
+- **Preflight shows what it fetched:** all code matches, related docs, and
+  related memories as titles with ids (it fetched 10/5/3 and showed 2/0/0). Docs
+  come only from the current project's doc index, never another project's.
+- **Forked Claude Code sessions start a LaPis session.** Re-run
+  `lapis claude-code install` to add the `fork` matcher to existing settings.
 - `audit-diff` reports `files_checked` (audited) and `files_skipped`, the Pi and
   Claude Code checkpoints batch up to `AUDIT_DIFF.MAX_FILES` instead of skipping
   the audit past 20 edited files, and the Claude Code checkpoint resolves the

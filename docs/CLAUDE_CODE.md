@@ -94,7 +94,7 @@ Re-install is idempotent: LaPis hook handlers are identified by a sentinel (`cla
 
 | Claude Code event | LaPis behavior |
 | --- | --- |
-| `SessionStart` (`startup` \| `resume` \| `clear`) | `session-start` dispatch + inject context + [auto-index](#auto-indexing) an unindexed git repo |
+| `SessionStart` (`startup` \| `resume` \| `clear` \| `fork`) | `session-start` dispatch + inject context + [auto-index](#auto-indexing) an unindexed git repo |
 | `SessionStart` (`compact`) | Re-inject only (no new session-start) |
 | `UserPromptSubmit` | Prompt-matched context + preflight (30s budget) |
 | `PreToolUse` `Read` | Block whole-file reads of indexed code |
@@ -148,6 +148,9 @@ Opt out with `"auto_index": { "enabled": false }` in `~/.pi/memory/config.jsonc`
 
 - **Guardrails** (Read/Grep/Glob/Bash redirects to `memory-code`) are **off by default**; turn them on with `"tool_guardrails": { "enabled": true }` or `LAPIS_GUARDRAILS=1` (env wins). They also stand down on their own in a repo whose index has zero parsed files (an unsupported language), where `memory-code` has nothing to offer.
 - **Auto-saves** from the Stop hook (regex-matched "decisions" and "fixes" in the assistant's reply) are hints, not facts: they expire after 7 days and are never injected into prompts or cross-project suggestions. They stay searchable with `memory-search`.
+- **Injected text is sent once.** Each session records the memories and sections it already received, and a prompt gets only what is new or edited since; if nothing is new, nothing is injected. Compaction, `/clear` and a new session start over; a resumed session does not, because Claude Code replays the earlier text. A forked session gets one repeat: its payload does not name the parent.
+- **Size limit.** Claude Code replaces any injected text above 10,000 characters with a short preview, so LaPis stops at 9,500 and drops whole low-value sections first.
+- **Notifications are not prompts.** A prompt that holds only a subagent, cross-session or background-task message injects nothing.
 
 ## State storage
 

@@ -8,16 +8,16 @@ import { mem } from '../host/memory-client';
 // Engine delegation (pure transport-agnostic core).
 import {
   appendExtensionHint,
-  buildContextBlock,
+  buildContextSections,
   buildSourceLookupGuidance,
-  capInjectedContext,
   getContextBudget,
 } from '../../../src/hooks-engine/context-builder.js';
+import { renderInjection, sectionOf } from '../../../src/hooks-engine/injection.js';
 import { isAutoCaptured } from '../../../src/hooks-engine/passive-capture.js';
 import {
-  appendCodingContextBlock,
-  appendPreflightBlock,
   chooseCodingContextTarget,
+  codingContextSection,
+  preflightSections,
   unwrapAnalysisData,
 } from '../../../src/hooks-engine/preflight-assembly.js';
 import {
@@ -38,8 +38,6 @@ export {
   isNavigationPrompt,
   isPreflightWorthyPrompt,
 } from '../../../src/hooks-engine/prompt-classifiers.js';
-// AppendPreflightBlock/appendCodingContextBlock/chooseCodingContextTarget/
-// UnwrapAnalysisData are used internally only; not re-exported today.
 
 interface ContextDeps {
   state: typeof state;
@@ -62,20 +60,22 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       budget = getContextBudget({
         contextWindow: (ctx as any)?.model?.contextWindow,
         config: deps.getConfig ? deps.getConfig() : undefined,
-      });
+      }),
+      // Pi keeps every injected message in the session, so nothing is sent twice.
+      inject = (customType: string, sections: any[]) => {
+        const content = renderInjection({
+          sections,
+          limit: budget.max_injected_chars,
+          record: (deps.state.injected ||= {}),
+        });
+        return content ? { message: { customType, content, display: false } } : undefined;
+      };
     if (isSourceAuthoritativePrompt(promptQuery)) {
       const repos = await deps.getKnownRepos(),
         guidance = buildSourceLookupGuidance(repos, ctx.cwd, deps.state.currentProject);
-      if (guidance) {
-        return {
-          message: {
-            customType: 'memory-code-guidance',
-            content: guidance,
-            display: false,
-          },
-        };
-      }
-      return;
+      return guidance
+        ? inject('memory-code-guidance', [{ key: 'code-guidance', keep: 100, lines: [guidance] }])
+        : undefined;
     }
 
     const defaultContextLimit = promptQuery ? budget.prompt_inject_limit : CONTEXT.PROJECT_SUMMARY_LIMIT,
@@ -155,15 +155,13 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
         effectiveObservations = matched.filter((o) => o && !isAutoCaptured(o));
       const effectiveStats = isNewProject ? (crossProjectResult!.stats as any) : stats;
 
-      deps.state.hasInjectedContext = true;
-
       {
         const topic = effectiveContext.topic as string | null,
           projectDir = cwdRepo?.path || ctx.cwd,
           checkState = deps.getConfig
             ? await fetchCheckState({ mem: deps.mem, getConfig: deps.getConfig }, resolvedCwd)
             : null,
-          lines = buildContextBlock({
+          sections: any[] = buildContextSections({
             promptQuery,
             currentProject: deps.state.currentProject,
             projectDir,
@@ -181,13 +179,19 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
           });
 
         if (!cwdRepo) {
-          lines.push('');
-          lines.push(
-            `⚠️ **Code not indexed:** Project "${deps.state.currentProject}" has no code index yet. Index it first: \`memory-code index-repo --path ${ctx.cwd} --name ${deps.state.currentProject}\``,
-          );
+          sections.push({
+            key: 'not-indexed',
+            keep: 45,
+            lines: [
+              `⚠️ **Code not indexed:** Project "${deps.state.currentProject}" has no code index yet. Index it first: \`memory-code index-repo --path ${ctx.cwd} --name ${deps.state.currentProject}\``,
+            ],
+          });
         } else if (isStale && !isHistoricalMemoryPrompt(promptQuery) && effectiveObservations.length === 0) {
-          lines.push('');
-          lines.push(CONTEXT.STALE_GUIDANCE.replace('{repo}', cwdRepo.name));
+          sections.push({
+            key: 'stale-index',
+            keep: 45,
+            lines: [CONTEXT.STALE_GUIDANCE.replace('{repo}', cwdRepo.name)],
+          });
         }
 
         // Auto-inject preflight intelligence for coding tasks when an indexed repo exists
@@ -202,7 +206,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
               'doc-limit': String(budget.preflight.docs),
             });
             if (preflightResult && !preflightResult.error) {
-              appendPreflightBlock(lines, preflightResult);
+              sections.push(...preflightSections(preflightResult));
             }
           } catch {
             // Preflight is best-effort; never block context injection on failure
@@ -220,7 +224,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
                 top: String(Math.max(1, budget.prompt_inject_limit) * 5),
               });
               if (codingContextResult && !codingContextResult.error) {
-                appendCodingContextBlock(lines, unwrapAnalysisData(codingContextResult));
+                sections.push(codingContextSection(unwrapAnalysisData(codingContextResult)));
               }
             }
           } catch {
@@ -228,15 +232,8 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
           }
         }
 
-        appendExtensionHint(lines, ctx.cwd);
-
-        return {
-          message: {
-            customType: 'memory-context',
-            content: capInjectedContext(lines.join('\n'), budget),
-            display: false,
-          },
-        };
+        sections.push(sectionOf('extension-hint', 10, appendExtensionHint, ctx.cwd));
+        return inject('memory-context', sections);
       }
     }
   });

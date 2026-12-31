@@ -91,7 +91,7 @@ tools) through `getContextBudget()` in `src/hooks-engine/context-builder.js`.
 
 | Key | Default (large window) | Small-window floor | Meaning |
 | --- | --- | --- | --- |
-| `context.max_injected_chars` | `12000` | `1800` | Ceiling on the auto-injected memory block (`capInjectedContext`). |
+| `context.max_injected_chars` | `12000` | `1800` | Ceiling on the auto-injected memory block. Over it, whole low-value sections are dropped first. Claude Code never gets more than 9,500, because the host hides longer text from the model. |
 | `context.token_budget` | `8000` | `500` | Tokens the `context` command may spend. |
 | `context.prompt_inject_limit` | `5` | `1` | Memories rendered per prompt (also the default `context` fetch limit). |
 | `context.navigation_inject_limit` | `8` | `2` | Memories rendered for a "where is X" navigation prompt (the old 2-vs-1 ratio, scaled). |

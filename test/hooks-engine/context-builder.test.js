@@ -3,7 +3,6 @@ const {
     buildSourceLookupGuidance,
     summarizeMemoryContent,
     extractFilePaths,
-    capInjectedContext,
   } = require('../../src/hooks-engine/context-builder'),
   {
     appendPreflightBlock,
@@ -36,6 +35,31 @@ describe('hooks-engine context-builder: summarizeMemoryContent', () => {
     expect(out).toContain('Where: src/db.js');
   });
 
+  test('keeps Learned, even behind a long What', () => {
+    const out = summarizeMemoryContent(
+      `**What**: ${'w'.repeat(900)}\n**Why**: short\n**Where**: src/db.js\n**Learned**: VACUUM needs a lock`,
+      600,
+    );
+    expect(out).toContain('Learned: VACUUM needs a lock');
+    expect(out).toContain('Where: src/db.js');
+    expect(out.length).toBeLessThanOrEqual(600);
+  });
+
+  test('leaves out a label that has no text on its line', () => {
+    expect(summarizeMemoryContent('**What**: Use SQLite\n**Where**:\n- src/db.js')).toBe('What: Use SQLite');
+  });
+
+  test('a small snippet spends its room on What and Why', () => {
+    const long = 'word '.repeat(60),
+      out = summarizeMemoryContent(
+        `**What**: ${long}\n**Why**: ${long}\n**Where**: ${long}\n**Learned**: ${long}`,
+        180,
+      );
+    expect(out).toMatch(/^What: .*Why: /);
+    expect(out).not.toContain('Learned:');
+    expect(out.length).toBeLessThanOrEqual(180);
+  });
+
   test('returns null for non-string', () => {
     expect(summarizeMemoryContent(undefined)).toBeNull();
     expect(summarizeMemoryContent(123)).toBeNull();
@@ -55,23 +79,15 @@ describe('hooks-engine context-builder: extractFilePaths', () => {
   });
 });
 
-describe('hooks-engine context-builder: capInjectedContext', () => {
-  test('preserves content under limit', () => {
-    const short = 'a'.repeat(100);
-    expect(capInjectedContext(short)).toBe(short);
-  });
-
-  test('truncates over limit with ellipsis', () => {
-    // The configured ceiling (config.context.max_injected_chars) is 12000.
-    const long = 'a'.repeat(20000),
-      out = capInjectedContext(long);
-    expect(out.length).toBeLessThan(long.length);
-    expect(out.length).toBe(12000);
-    expect(out.endsWith('…')).toBe(true);
-  });
-});
-
 describe('hooks-engine context-builder: buildContextBlock', () => {
+  test('the topic echo is one short line, whatever the prompt', () => {
+    const line = buildContextBlock({ ...baseBag, topic: `first\nsecond ${'x'.repeat(50000)}` }).find((l) =>
+      l.includes('topic:'),
+    );
+    expect(line).toContain('topic: first second');
+    expect(line.length).toBeLessThan(250);
+  });
+
   test('produces Memory Context heading + project line (uncapped lines array)', () => {
     const lines = buildContextBlock(baseBag),
       content = (() => {
@@ -202,7 +218,7 @@ describe('hooks-engine preflight-assembly', () => {
         appendPreflightBlock(lines, {
           likely_existing_code: [{ symbol: 'saveUser', file: 'src/users.js', line: 4, kind: 'function' }],
           duplicate_warnings: [{ symbol: 'dup', file: 'src/d.js' }],
-          related_files: ['src/users.js'],
+          related_files: ['src/users.js', 'src/routes.js'],
           risk: 'high',
           recommended_action: 'Review first.',
         });
@@ -212,7 +228,7 @@ describe('hooks-engine preflight-assembly', () => {
     expect(content).toContain('### Preflight — Before Coding');
     expect(content).toContain('Duplicate risk: high');
     expect(content).toContain('`dup` in `src/d.js`');
-    expect(content).toContain('Related files: `src/users.js`');
+    expect(content).toContain('Related files: `src/routes.js`');
     expect(content).toContain('→ Review first.');
   });
 
@@ -225,6 +241,24 @@ describe('hooks-engine preflight-assembly', () => {
     });
     expect(lines.join('\n')).toContain('Risk: **medium**');
     expect(lines.join('\n')).toContain('`saveUser` (function)');
+  });
+
+  test('appendPreflightBlock renders every fetched code item, related file and doc once', () => {
+    const lines = [],
+      code = Array.from({ length: 10 }, (_, i) => ({ symbol: `fn${i}`, file: `src/f${i}.js`, line: i + 1 }));
+    appendPreflightBlock(lines, {
+      likely_existing_code: code,
+      duplicate_warnings: [{ symbol: 'fn0', file: 'src/f0.js' }],
+      related_files: ['src/f0.js', 'src/other.js'],
+      relevant_docs: [{ title: 'Setup', file: 'docs/setup.md' }],
+      risk: 'high',
+    });
+    const content = lines.join('\n');
+    for (const c of code) {
+      expect(content.split(`\`${c.symbol}\``)).toHaveLength(2);
+    }
+    expect(content).toContain('Related files: `src/other.js`');
+    expect(content).toContain('Related docs: Setup (`docs/setup.md`)');
   });
 
   test('appendPreflightBlock skips when nothing notable', () => {

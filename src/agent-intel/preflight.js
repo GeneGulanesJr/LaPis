@@ -7,6 +7,7 @@ const codeSearch = require('../code-index/source-retrieval'),
   memorySearch = require('../memory-domain/search'),
   path = require('path'),
   docIndex = require('../doc-index'),
+  { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   DEFAULT_LIMITS = {
     // Large-context defaults (preflight block is injected into a 200k+ window);
     // the ceilings below are the safety net, not a 15-row policy.
@@ -15,7 +16,9 @@ const codeSearch = require('../code-index/source-retrieval'),
     docs: 5,
     relatedFiles: 8,
   },
-  LIMIT_CEILING = 200;
+  LIMIT_CEILING = 200,
+  // Code search costs about 1s per 1,000 characters: a pasted log would outlast the hook timeout.
+  TASK_CHARS = 500;
 
 function clampInt(value, fallback, min, max) {
   const n = Number(value);
@@ -80,20 +83,16 @@ function getRepoRow(db, repoName) {
   return rows[0] || null;
 }
 
-function listDocRepos(db, preferredName) {
-  const rows = db.prepare('SELECT id, name FROM doc_repos ORDER BY name').all();
-  if (!preferredName) {
-    return rows;
-  }
-  return rows.sort((a, b) => {
-    if (a.name === preferredName) {
-      return -1;
-    }
-    if (b.name === preferredName) {
-      return 1;
-    }
-    return 0;
-  });
+/** Doc indexes of this repo: same name, or indexed from a folder inside it. Never another project's. */
+function listDocRepos(db, repo) {
+  const root = path.resolve(repo.path);
+  return db
+    .prepare('SELECT id, name, path FROM doc_repos ORDER BY name')
+    .all()
+    .filter((doc) => {
+      const docPath = path.resolve(doc.path);
+      return doc.name === repo.name || docPath === root || docPath.startsWith(`${root}${path.sep}`);
+    });
 }
 
 function mapCodeResult(result) {
@@ -211,11 +210,13 @@ function getMemoryMatches(deps, task, repoName, limit) {
     confidence: Number(memory._score || 0),
     snippet: memory.snippet || '',
     trust_score: memory.trust_score ?? null,
+    // An unreviewed regex capture, not a decision someone saved.
+    ...(isAutoCaptured(memory) ? { auto_captured: true } : {}),
   }));
 }
 
-function getDocMatches(db, task, repoName, limit) {
-  const docRepos = listDocRepos(db, repoName).slice(0, 2),
+function getDocMatches(db, task, codeRepo, limit) {
+  const docRepos = listDocRepos(db, codeRepo),
     out = [];
   for (const repo of docRepos) {
     const result = docIndex.searchDocs(db, repo.id, task, {});
@@ -283,7 +284,7 @@ function recommendedAction(risk, warnings, codeItems) {
 }
 
 function preflight(deps, args) {
-  const task = args.task || args.query || args._?.[0];
+  const task = String(args.task || args.query || args._?.[0] || '').slice(0, TASK_CHARS);
   if (!task) {
     return deps.jsonErrNoExit
       ? deps.jsonErrNoExit('Usage: preflight --task <task> --repo <repo>')
@@ -318,7 +319,7 @@ function preflight(deps, args) {
     relatedFiles = getRelatedFiles(db, repo.id, symbolRows, codeItems, DEFAULT_LIMITS.relatedFiles),
     likelyTests = getLikelyTests(db, repo.id, relatedFiles, DEFAULT_LIMITS.relatedFiles),
     memories = memoryLimit > 0 ? getMemoryMatches(deps, task, repoName, memoryLimit) : [],
-    docs = docLimit > 0 ? getDocMatches(db, task, repoName, docLimit) : [],
+    docs = docLimit > 0 ? getDocMatches(db, task, repo, docLimit) : [],
     warnings = duplicateWarnings(task, codeItems),
     risk = riskLevel({ codeItems, memories, warnings, relatedFiles });
   let duplicateRisk = 'low',

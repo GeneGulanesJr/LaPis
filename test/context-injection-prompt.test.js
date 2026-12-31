@@ -51,7 +51,7 @@ describe('context injection prompt extraction', () => {
         }),
       },
       deps = {
-        state: { currentProject: 'PiMemoryExtension', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn(),
         getKnownRepos: vi.fn().mockResolvedValue([
           {
@@ -79,7 +79,7 @@ describe('context injection prompt extraction', () => {
     );
 
     expect(deps.mem).not.toHaveBeenCalled();
-    expect(deps.state.hasInjectedContext).toBe(false);
+    expect(deps.state.injected).toEqual({});
     expect(result.message.content).toContain('## Code Lookup Guidance');
     expect(result.message.content).toContain('targeted current-source lookup');
     expect(result.message.content).toContain('rg -n "<symbol>" <narrow-path>');
@@ -99,7 +99,7 @@ describe('context injection prompt extraction', () => {
         }),
       },
       deps = {
-        state: { currentProject: 'PiMemoryExtension', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
           observations: [{ type: 'decision', title: 'Noisy prior decision', trust_score: 0.95 }],
           personal: [{ title: 'Personal preference' }],
@@ -142,7 +142,7 @@ describe('context injection prompt extraction', () => {
         }),
       },
       deps = {
-        state: { currentProject: 'PiMemoryExtension', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
           observations: [
             {
@@ -199,7 +199,7 @@ describe('context injection prompt extraction', () => {
         }),
       },
       deps = {
-        state: { currentProject: 'PiMemoryExtension', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
           observations: [
             {
@@ -250,7 +250,7 @@ describe('context injection prompt extraction', () => {
         }),
       },
       deps = {
-        state: { currentProject: 'PiMemoryExtension', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn().mockResolvedValue({
           observations: [
             {
@@ -294,7 +294,7 @@ describe('context injection prompt extraction', () => {
         }),
       },
       deps = {
-        state: { currentProject: 'PiMemoryExtension', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'PiMemoryExtension', injected: {}, sessionId: 1 },
         mem: vi.fn(async (cmd) => {
           if (cmd === 'context') {
             return {

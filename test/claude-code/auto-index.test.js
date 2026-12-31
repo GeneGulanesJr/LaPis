@@ -70,7 +70,6 @@ function makeStateStore() {
       map.set(id, s);
       return r;
     },
-    clearStateLocked: async (id) => map.delete(id),
     sweepStaleSessions: () => ({ swept: 0 }),
   };
 }

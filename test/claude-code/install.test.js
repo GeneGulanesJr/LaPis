@@ -58,10 +58,10 @@ describe('claude-code install: default (npx, project scope)', () => {
     expect(fs.existsSync(path.join(io.home, '.claude', 'settings.json'))).toBe(false);
   });
 
-  test('SessionStart has separate startup|resume|clear and compact matcher groups', async () => {
+  test('SessionStart has separate startup|resume|clear|fork and compact matcher groups', async () => {
     const settings = readJson(path.join(io.cwd, '.claude', 'settings.json')),
       matchers = settings.hooks.SessionStart.map((g) => g.matcher);
-    expect(matchers).toEqual(['startup|resume|clear', 'compact']);
+    expect(matchers).toEqual(['startup|resume|clear|fork', 'compact']);
   });
 
   test('every handler is exec-form (command + args array) invoking claude-code hook <Event>', async () => {
