@@ -134,8 +134,16 @@ function getSectionContent(db, repoId, sectionId, opts = {}) {
   };
 }
 
+// The number in `setup/02-configure.md`, and the path before it: another folder is another tutorial.
+function tutorialStep(filePath) {
+  const m = filePath.match(/(\d+)-/);
+  return m && { number: parseInt(m[1]), series: filePath.slice(0, m.index) };
+}
+
 function getTutorialPath(db, repoId, sectionId) {
-  const section = db.prepare('SELECT id, title, file_id, content FROM doc_sections WHERE id = ?').get(sectionId);
+  const section = db
+    .prepare('SELECT id, title, level, file_id, content FROM doc_sections WHERE id = ? AND repo_id = ?')
+    .get(sectionId, repoId);
   if (!section) {
     return { error: `Section ${sectionId} not found` };
   }
@@ -144,39 +152,39 @@ function getTutorialPath(db, repoId, sectionId) {
     nextMatch = (section.content || '').match(/[Nn]ext:?\s*\[([^\]]+)\]\(([^)]+)\)/),
     file = (() => {
       if (nextMatch) {
+        // The linked section if it has the same level, else the first one that has on its page.
         const targetSection = db
           .prepare(`
-        SELECT ds.id, ds.title FROM doc_sections ds JOIN doc_files df ON df.id = ds.file_id
-        WHERE df.repo_id = ? AND df.path LIKE ? AND ds.level = ? LIMIT 1
+        SELECT ds.id, ds.title FROM doc_links dl
+        JOIN doc_sections target ON target.id = dl.target_section_id
+        JOIN doc_sections ds ON ds.file_id = target.file_id
+        WHERE dl.source_section_id = ? AND (dl.link_text = ? OR dl.target_path = ?) AND ds.level = ?
+        ORDER BY ds.id = target.id DESC, ds.id LIMIT 1
       `)
-          .get(repoId, `%${nextMatch[2]}%`, section.level);
+          .get(section.id, nextMatch[1], nextMatch[2], section.level);
         if (targetSection) {
           chain.push({ section_id: targetSection.id, title: targetSection.title });
         }
       }
 
       return db.prepare('SELECT path FROM doc_files WHERE id = ?').get(section.file_id);
-    })();
-  if (file) {
-    const numMatch = file.path.match(/(\d+)-/);
-    if (numMatch) {
-      const currentNum = parseInt(numMatch[1]),
-        files = db.prepare('SELECT path FROM doc_files WHERE repo_id = ? ORDER BY path').all(repoId),
-        ordered = files
-          .filter((f) => {
-            const m = f.path.match(/(\d+)-/);
-            return m && parseInt(m[1]) > currentNum;
-          })
-          .slice(0, 5);
-      for (const nextFile of ordered) {
-        const nextSection = db
-          .prepare(
-            'SELECT id, title FROM doc_sections WHERE file_id = (SELECT id FROM doc_files WHERE repo_id = ? AND path = ?) AND level = ? LIMIT 1',
-          )
-          .get(repoId, nextFile.path, section.level);
-        if (nextSection) {
-          chain.push({ section_id: nextSection.id, title: nextSection.title });
-        }
+    })(),
+    step = file && tutorialStep(file.path);
+  if (step) {
+    const files = db.prepare('SELECT path FROM doc_files WHERE repo_id = ? ORDER BY path').all(repoId),
+      ordered = files
+        .map((f) => ({ path: f.path, ...tutorialStep(f.path) }))
+        .filter((f) => f.series === step.series && f.number > step.number)
+        .sort((a, b) => a.number - b.number)
+        .slice(0, 5);
+    for (const nextFile of ordered) {
+      const nextSection = db
+        .prepare(
+          'SELECT id, title FROM doc_sections WHERE file_id = (SELECT id FROM doc_files WHERE repo_id = ? AND path = ?) AND level = ? LIMIT 1',
+        )
+        .get(repoId, nextFile.path, section.level);
+      if (nextSection && !chain.some((c) => c.section_id === nextSection.id)) {
+        chain.push({ section_id: nextSection.id, title: nextSection.title });
       }
     }
   }
