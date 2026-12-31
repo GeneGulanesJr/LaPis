@@ -149,6 +149,7 @@ describe('claude-code install: default (npx, project scope)', () => {
     expect(md).toContain('<!-- lapis:end -->');
     expect(md).toContain('**What**');
     expect(md).toContain('memory-code');
+    expect(md).toContain('`search` by words'); // not a semantic one
   });
 
   test('output surfaces the project .mcp.json first-use approval requirement', async () => {
