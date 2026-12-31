@@ -89,6 +89,8 @@ describe('code-audit #8: winnow sort axis selects its sort column', () => {
         prepare(sql) {
           const n = sql.replace(/\s+/g, ' ').trim();
           return {
+            // State of the index, and the row that says that repo-wide churn was read
+            get: () => ({}),
             all(...params) {
               // PageRank call edges query → none for this test
               if (n.includes('FROM code_calls cc JOIN code_symbols cs')) {
