@@ -119,13 +119,13 @@ Code the whole block stays under 9,500 characters, so the brief is shorter there
 and points to `memory-load-context`, which returns it without a topic.
 `LAPIS_CONTEXT_BRIEF` overrides the setting.
 
-It is off because its benefit is not proven yet: in a first benchmark round both
-styles kept 25 of 26 earlier project decisions, against 20 without a brief, but
-one run per task is too few to be sure
-([results](benchmarks/2026-12-31-session-brief.md)). `index` did as well as
-`full` at a third of the size, so start with that one. Titles decide what the
-model opens: a title that states the decision ("a limit above 500 is an error")
-helps more than one that names the topic ("limits").
+It is off because its benefit is not proven: over 45 benchmark sessions the model
+kept 65 of 78 earlier project decisions without a brief, 72 with `index` and 77
+with `full`, and neither gap passed the rule fixed beforehand
+([results](benchmarks/2026-12-31-session-brief.md)). Neither cost extra tokens.
+To try one on a 1M window, start with `full`; smaller windows were not tested.
+Titles decide what the model opens: a title that states the decision ("a limit
+above 500 is an error") helps more than one that names the topic ("limits").
 
 **Scaling from the model window.** When a transport knows the model's context
 window (Pi `ctx.model.contextWindow`, MCP `contextWindow`), the token budget is

@@ -232,9 +232,9 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   tokens). Pi attaches it to the first prompt and again after compaction; Claude
   Code gets a shorter one at session start. `memory-load-context` without a topic
   returns it on demand (MCP and Pi), and so does the new `brief` command.
-  It stays off because the benefit is not proven: in a first round of 15 sessions
-  both styles kept 25 of 26 needed decisions, against 20 without a brief, but one
-  run per task is too few
+  It stays off because the benefit is not proven: over 45 sessions the model kept
+  77 of 78 needed decisions with `full`, 72 with `index` and 65 without a brief,
+  short of the rule fixed beforehand
   (`docs/benchmarks/2026-12-31-session-brief.md`).
 - **Benchmark for the brief** (`bench-pi-realworld.js --brief`): five tasks whose
   hidden checks test earlier decisions that the prompt does not mention, in a
