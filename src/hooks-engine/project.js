@@ -11,7 +11,9 @@
  * Claude Code bridge and MCP agree on the project key.
  */
 
-const path = require('node:path');
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path');
 
 /**
  * Resolve the effective working directory. Claude Code sets
@@ -46,6 +48,35 @@ function projectFromCwd(cwd) {
  */
 function normalizeRepoPath(p) {
   return path.resolve(p).toLowerCase().replace(/\\/g, '/');
+}
+
+/** Directories that are never the root of a repo to index. */
+function excludedRoots(env = process.env) {
+  const dirs = [os.homedir(), env.HOME, env.USERPROFILE, env.LAPIS_HOME, os.tmpdir()];
+  return new Set(dirs.filter(Boolean).map(normalizeRepoPath));
+}
+
+/**
+ * Walk up from `start` to the nearest directory containing `.git` (dir or
+ * worktree/submodule file). Returns null outside a git work tree, or when the
+ * walk reaches an excluded directory first ($HOME, tmp, fs root).
+ */
+function findRepoRoot(start, env = process.env) {
+  const excluded = excludedRoots(env);
+  let dir = path.resolve(start);
+  for (;;) {
+    if (excluded.has(normalizeRepoPath(dir)) || dir === path.parse(dir).root) {
+      return null;
+    }
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
+  }
 }
 
 /**
@@ -191,6 +222,7 @@ module.exports = {
   projectFromCwd,
   findMatchingRepo,
   findRepoForAnyFile,
+  findRepoRoot,
   findMatchingProject,
   normalizeRepoPath,
   resolveIndexedRepo,

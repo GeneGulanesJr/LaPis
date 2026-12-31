@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   normalizeToolResult,
@@ -639,6 +641,48 @@ describe('memory tool renderer safety', () => {
     // Matched the indexed repo and the file was already outlined: allowed, no re-index.
     expect(result).toBeUndefined();
     expect(memStreaming).not.toHaveBeenCalled();
+  });
+
+  it('indexes an unindexed repo under its folder name, and stands down when another folder has that name', async () => {
+    const root = process.cwd(),
+      name = path.basename(root),
+      calls = [
+        { toolName: 'bash', input: { command: "grep -rn 'Pre =>' src/" } },
+        { toolName: 'read', input: { path: 'parse-code.js' } },
+      ];
+    for (const [repos, indexed] of [
+      [[], [['index-repo', { path: root, name }]]],
+      [[{ name, path: os.tmpdir() }], []],
+    ]) {
+      for (const call of calls) {
+        const memStreaming = vi.fn().mockResolvedValue({ summary: 'done' }),
+          toolCall = captureHook(
+            registerToolGuardrails,
+            {
+              // LAPIS_PROJECT_KEY names a person, not the repo.
+              state: { currentProject: 'user:alice', exploredFiles: new Set() },
+              getKnownRepos: vi.fn().mockResolvedValue(repos),
+              isCodeFile: vi.fn(() => true),
+              memStreaming,
+              invalidateRepoCache: vi.fn(),
+            },
+            'tool_call',
+          ),
+          result = await toolCall(call, { ui: { notify: vi.fn() } });
+        expect(memStreaming.mock.calls).toEqual(indexed);
+        expect(result?.block).toBe(indexed.length > 0 ? true : undefined);
+      }
+    }
+  });
+
+  it('a wrong repo name is not suggested as the name of a new index', async () => {
+    const tool = captureTool(registerCodeTools, {
+        mem: vi.fn(),
+        getKnownRepos: vi.fn().mockResolvedValue([{ name: 'other', path: os.tmpdir() }]),
+      }),
+      result = await tool.execute('id', { mode: 'search', repo: 'tpyo', query: 'x' }, undefined, vi.fn(), {});
+    expect(result.content[0].text).toContain('Repo "tpyo" is not indexed');
+    expect(result.content[0].text).toContain(`--path ${process.cwd()} --name ${path.basename(process.cwd())}\``);
   });
 
   it('syncs trust for the repo of the folder, whatever the project is called', async () => {

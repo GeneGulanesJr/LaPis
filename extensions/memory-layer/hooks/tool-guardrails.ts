@@ -12,6 +12,8 @@ import {
 } from './guardrail-utils';
 import { findRepoForFile, getKnownRepos, invalidateRepoCache } from '../host/project-detector';
 import { memStreaming } from '../host/memory-client';
+import { findRepoRoot } from '../../../src/hooks-engine/project.js';
+import { nameOwner } from '../../../src/platform/repo-names.js';
 import path from 'node:path';
 
 interface GuardrailsDeps {
@@ -58,6 +60,13 @@ function ensureIndexed(deps: GuardrailsDeps, resolvedCwd: string, projectName: s
     activeIndexing.set(key, promise);
     return promise;
   }
+}
+
+/** The unindexed repo around `cwd` and its name. Null when another folder has the name: then the user has to choose one. */
+function repoToIndex(cwd: string, repos: Array<{ name: string; path: string }>) {
+  const root = findRepoRoot(cwd) || cwd,
+    name = path.basename(root);
+  return nameOwner(name, root, repos) ? null : { root, name };
 }
 
 export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
@@ -127,9 +136,13 @@ export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
               `• \`memory-code importance --repo ${matchedRepo.name}\` — hotspots & churn`,
           };
         }
-        const projectName = deps.state.currentProject || path.basename(resolvedCwd),
+        const target = repoToIndex(resolvedCwd, repos);
+        if (!target) {
+          return;
+        }
+        const { root, name: projectName } = target,
           searchHint = CODE_PATH_HINT_RE.test(cmd) ? 'Code search' : 'Raw repository search',
-          indexResult = await ensureIndexed(deps, resolvedCwd, projectName);
+          indexResult = await ensureIndexed(deps, root, projectName);
         if (indexResult?.ok) {
           return {
             block: true,
@@ -146,7 +159,7 @@ export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
           block: true,
           reason:
             `${searchHint} in an unindexed project. Auto-indexing failed: ${indexResult?.summary || 'unknown error'}.\n` +
-            `Try indexing manually: \`memory-code index-repo --path ${resolvedCwd} --name ${projectName}\``,
+            `Try indexing manually: \`memory-code index-repo --path ${root} --name ${projectName}\``,
         };
       }
     }
@@ -185,8 +198,11 @@ export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
       if (!matchedRepo) {
         // Prefer cwd (project root) to match the bash guardrail behavior.
         // Fall back to the file's directory only when the file lives outside cwd.
-        const projectDir = absPath.startsWith(cwd) ? cwd : path.dirname(absPath),
-          projectName = deps.state.currentProject || path.basename(projectDir),
+        const target = repoToIndex(absPath.startsWith(cwd) ? cwd : path.dirname(absPath), repos);
+        if (!target) {
+          return;
+        }
+        const { root: projectDir, name: projectName } = target,
           indexResult = await ensureIndexed(deps, projectDir, projectName);
         if (indexResult?.ok) {
           return {

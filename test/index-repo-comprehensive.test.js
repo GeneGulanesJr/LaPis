@@ -404,6 +404,10 @@ describe('index-repo (comprehensive)', () => {
       expect(find('fromWork', 'api')).toHaveLength(1);
     });
 
+    it('reindex-repo takes the repo from --name too, as the tools of Pi and MCP describe it', () => {
+      expect(run('reindex-repo --name api')).toMatchObject({ success: true, repo: 'api' });
+    });
+
     it('a moved repo keeps its name', () => {
       const moved = at('moved', 'api');
       move(at('work', 'api'), moved);

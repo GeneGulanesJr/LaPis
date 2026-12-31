@@ -7,8 +7,10 @@ import { getKnownRepos } from '../host/project-detector';
 import path from 'node:path';
 import { renderCompactToolResult } from './render';
 import { getContextBudget } from '../../../src/hooks-engine/context-builder.js';
+import { findRepoRoot } from '../../../src/hooks-engine/project.js';
 import { CODE_MODES, CODE_MODE_TO_COMMAND, codeHelpBody } from '../../../src/platform/tool-catalog.js';
 import { relativePaths } from '../../../src/platform/relative-paths.js';
+import { howToIndex } from '../../../src/platform/repo-names.js';
 
 interface CodeDeps {
   mem: typeof mem;
@@ -250,12 +252,12 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
             const repoMatch = codeRepos.find((r) => r.name.toLowerCase() === params.repo?.toLowerCase());
             if (!repoMatch) {
               const available = codeRepos.map((r) => r.name).join(', ') || 'none',
-                cwd = process.cwd();
+                root = findRepoRoot(process.cwd()) || process.cwd();
               return normalizeToolResult({
                 content: [
                   {
                     type: 'text',
-                    text: `❌ Repo \"${params.repo}\" is not indexed. Available repos: ${available}\n\nTo index this repo, run:\n\`memory-code index-repo --path ${cwd} --name ${params.repo}\``,
+                    text: `❌ Repo \"${params.repo}\" is not indexed. Available repos: ${available}\n\nTo index the repo you work in, run:\n${howToIndex(root, codeRepos)}`,
                   },
                 ],
                 details: {},

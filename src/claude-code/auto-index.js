@@ -29,7 +29,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto'),
   { spawn } = require('node:child_process'),
   { makePrivate } = require('../../config'),
-  { findMatchingRepo, normalizeRepoPath } = require('../hooks-engine/project'),
+  { findMatchingRepo, findRepoRoot, normalizeRepoPath } = require('../hooks-engine/project'),
   { nameOwner, repoAt } = require('../platform/repo-names'),
   // A live indexer younger than this is treated as still running.
   IN_PROGRESS_MS = 30 * 60 * 1000,
@@ -56,35 +56,6 @@ function lapisHome(env = process.env) {
 
 function defaultMarkerDir(env = process.env) {
   return path.join(lapisHome(env), '.pi', 'memory', 'auto-index');
-}
-
-/** Directories that must never be auto-indexed as a repo root. */
-function excludedRoots(env = process.env) {
-  const dirs = [os.homedir(), env.HOME, env.USERPROFILE, env.LAPIS_HOME, os.tmpdir()];
-  return new Set(dirs.filter(Boolean).map(normalizeRepoPath));
-}
-
-/**
- * Walk up from `start` to the nearest directory containing `.git` (dir or
- * worktree/submodule file). Returns null outside a git work tree, or when the
- * walk reaches an excluded directory first ($HOME, tmp, fs root).
- */
-function findRepoRoot(start, env = process.env) {
-  const excluded = excludedRoots(env);
-  let dir = path.resolve(start);
-  for (;;) {
-    if (excluded.has(normalizeRepoPath(dir)) || dir === path.parse(dir).root) {
-      return null;
-    }
-    if (fs.existsSync(path.join(dir, '.git'))) {
-      return dir;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      return null;
-    }
-    dir = parent;
-  }
 }
 
 function isEnabled(config) {

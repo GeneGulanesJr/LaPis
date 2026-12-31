@@ -76,7 +76,8 @@ function listIndexJobs(args) {
 }
 
 function reindexRepo(args) {
-  const repo = args.repo;
+  // The tools of Pi and MCP describe `name` for index-repo and reindex-repo alike.
+  const repo = args.repo || args.name;
   if (!repo) {
     const { jsonErrNoExit } = require('../db');
     return jsonErrNoExit('Usage: reindex-repo --repo <repo-name> [--mode full|incremental]');

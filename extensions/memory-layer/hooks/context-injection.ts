@@ -26,7 +26,8 @@ import {
   isPreflightWorthyPrompt,
   isSourceAuthoritativePrompt,
 } from '../../../src/hooks-engine/prompt-classifiers.js';
-import { resolveIndexedRepo } from '../../../src/hooks-engine/project.js';
+import { findMatchingRepo, findRepoRoot } from '../../../src/hooks-engine/project.js';
+import { notIndexedHint, repoForFolder } from '../../../src/platform/repo-names.js';
 import { fetchCheckState } from './checks';
 
 // Re-exported for existing tests that import from this file.
@@ -133,7 +134,9 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       // Resolve repo staleness (anchored, deepest path match — mirrors detectProject)
       repos = await deps.getKnownRepos(),
       resolvedCwd = path.resolve(ctx.cwd),
-      cwdRepo = resolveIndexedRepo(resolvedCwd, repos, deps.state.currentProject),
+      repoRoot = findRepoRoot(resolvedCwd) || resolvedCwd,
+      // By folder, not by name: another repo with the project's name is not this one.
+      cwdRepo = findMatchingRepo(resolvedCwd, repos) || repoForFolder(repoRoot, repos) || null,
       isStale = cwdRepo ? deps.isRepoStale(cwdRepo) : false,
       isNewProject = (() => {
         // Self-heal stale session-start project key when path-resolved repo name differs.
@@ -195,9 +198,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
           sections.push({
             key: 'not-indexed',
             keep: 45,
-            lines: [
-              `⚠️ **Code not indexed:** Project "${deps.state.currentProject}" has no code index yet. Index it first: \`memory-code index-repo --path ${ctx.cwd} --name ${deps.state.currentProject}\``,
-            ],
+            lines: [notIndexedHint(deps.state.currentProject, repoRoot, repos)],
           });
         } else if (isStale && !isHistoricalMemoryPrompt(promptQuery) && effectiveObservations.length === 0) {
           sections.push({

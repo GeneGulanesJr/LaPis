@@ -356,6 +356,28 @@ describe('rich context injection', () => {
     expect(content).toContain('What: Use FTS5');
   });
 
+  test('does not take a repo with the same name for this one, and says how to index this one', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-same-name-')),
+      first = path.join(tmp, 'work', 'api'),
+      second = path.join(tmp, 'home', 'api');
+    fs.mkdirSync(first, { recursive: true });
+    fs.mkdirSync(path.join(second, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(second, 'src'));
+    try {
+      const repo = { name: 'api', path: first, file_count: 1, symbol_count: 1 },
+        deps = buildDeps({
+          state: { currentProject: 'api', injected: {}, sessionId: 1 },
+          getKnownRepos: vi.fn().mockResolvedValue([repo]),
+        }),
+        { content } = (await extractHandler(deps)({}, { cwd: path.join(second, 'src') })).message;
+      expect(content).toContain('Code index: not indexed for this project');
+      expect(content).toContain(`index-repo --path ${second} --name home-api\``);
+      expect(content).toContain('ask the user first');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test('self-heals stale currentProject when path-resolved repo name differs', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-self-heal-rename-')),
       deps = buildDeps({
