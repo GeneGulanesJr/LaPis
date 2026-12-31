@@ -9,6 +9,7 @@ const fs = require('fs'),
   path = require('path'),
   { execFileSync } = require('child_process'),
   dbModule = require('../db'),
+  { resetConfigCache } = require('../config'),
   { parseCheckOutput, isCheckCommand } = require('../src/verification/checkers'),
   { captureCheckOutput } = require('../src/verification/capture'),
   { proofState, gateEnabled, verificationEnabled } = require('../src/verification'),
@@ -567,6 +568,74 @@ describe('capture, staleness, rendering and the gate', () => {
       );
       expect(await handleVerifyGate({ payload, dispatch, stateStore: st })).toBeNull();
       expect(st.s.gateBlocks).toBe(3);
+    });
+
+    describe('long output, which Claude Code cuts at its end and saves to a file', () => {
+      let file, outputs;
+      const clean = ' Test Files  1 passed (1)\n      Tests  10000 passed (10000)\n',
+        npmTest = async (st, summary, response) => {
+          const text = `> app@1.0.0 test\n> vitest run\n\n${' ✓ test/vmath.test.mjs > math > adds 1ms\n'.repeat(10000)}\n${summary}`;
+          fs.writeFileSync(file, text);
+          await handlePostToolUse({
+            payload: {
+              session_id: 's1',
+              tool_name: 'Bash',
+              tool_input: { command: 'npm test' },
+              tool_response: { stdout: text.slice(0, 30000), stderr: '', persistedOutputPath: file, ...response },
+              cwd: dir,
+            },
+            dispatch: async (cmd, args) => {
+              outputs.push(args.output);
+              return captureCheckOutput(dbModule, { cwd: args.path, ...args, ok: args.ok === 'true' });
+            },
+            stateStore: st,
+          });
+        },
+        gate = (st) =>
+          handleVerifyGate({
+            payload: { session_id: 's1', cwd: dir },
+            dispatch: async (_cmd, args) => proofState(dbModule, { cwd: args.path }),
+            stateStore: st,
+          });
+
+      beforeEach(() => {
+        file = `${dir}-output.txt`;
+        outputs = [];
+      });
+      afterEach(() => fs.rmSync(file, { force: true }));
+
+      it('satisfies the gate when it is clean, and not when Vitest caught an error', async () => {
+        const st = store();
+        capture('npx vitest run', 'vitest-clean');
+        st.s.checkBaseline = gateBaseline(state());
+        st.s.editedFiles = [path.join(dir, 'src', 'ok.ts')];
+        write('src/ok.ts', '// edited\n');
+        expect((await gate(st)).reason).toMatch(/Re-run vitest/);
+
+        await npmTest(st, clean);
+        expect(outputs[0].length).toBeGreaterThan(400 * 1024);
+        expect(run('vitest').totals).toMatchObject({ proved: 10000, unproved: 0 });
+        expect(await gate(st)).toBeNull();
+
+        await npmTest(st, `${clean}     Errors  1 error\n`);
+        expect((await gate(st)).reason).toMatch(/New failures since the session started:\n {2}- vitest/);
+      });
+
+      it('reads only the end of the file, and falls back to the visible part without one', async () => {
+        vi.stubEnv('LAPIS_VERIFY_MAX_OUTPUT_CHARS', '1000');
+        resetConfigCache();
+        try {
+          await npmTest(store(), clean);
+          await npmTest(store(), clean, { stdout: clean, persistedOutputPath: `${file}.gone` });
+          await npmTest(store(), clean, { stdout: clean, persistedOutputPath: dir });
+        } finally {
+          vi.unstubAllEnvs();
+          resetConfigCache();
+        }
+        expect(outputs[0].length).toBeLessThanOrEqual(1000);
+        expect(outputs[0].endsWith(clean)).toBe(true);
+        expect(outputs.slice(1)).toEqual([clean, clean]);
+      });
     });
 
     it('PostToolUseFailure captures a failing check run', async () => {

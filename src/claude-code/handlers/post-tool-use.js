@@ -21,7 +21,8 @@
  * or clobber each other. git-trust is read-only and never writes back.
  */
 
-const path = require('node:path'),
+const fs = require('node:fs'),
+  path = require('node:path'),
   {
     parseSearchResultIds,
     parseMemoryIds,
@@ -35,7 +36,7 @@ const path = require('node:path'),
   { postToolRole } = require('../tool-map'),
   { matchesGitTrustOperation, GIT_TRUST_OP_RE } = require('../../hooks-engine/git-trust'),
   { isCheckCommand } = require('../../verification/checkers'),
-  { capOutput } = require('../../verification/capture'),
+  { capOutput, maxOutputChars } = require('../../verification/capture'),
   { verificationEnabled } = require('../../verification'),
   { getConfig } = require('../../../config'),
   // Harvest relative code paths from a memory-code response (parity with the Pi
@@ -122,19 +123,43 @@ async function gitTrustSync({ input, dispatch, repos, state, cwd }) {
   }
 }
 
+/** The end of a file, as much as the check parsers take; '' when it can't be read. */
+function readEnd(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const { size } = fs.fstatSync(fd),
+      buffer = Buffer.alloc(Math.min(size, maxOutputChars()));
+    fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    return buffer.toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) {
+      fs.closeSync(fd);
+    }
+  }
+}
+
 /**
  * Record a check command's results (tsc, ESLint, Vitest, Jest, pytest) from
  * the Bash tool's output. Shared by PostToolUse (success) and
- * PostToolUseFailure (non-zero exit: `ok` is false). `cwd` is the shell's folder,
- * not the project's: in a git worktree the result belongs to that work tree.
- * Best-effort, never throws.
+ * PostToolUseFailure (non-zero exit: `ok` is false). `outputFile` holds all of an
+ * output that Claude Code cut after 30,000 characters: the totals are at its end.
+ * `cwd` is the shell's folder, not the project's: in a git worktree the result
+ * belongs to that work tree. Best-effort, never throws.
  */
-async function captureChecks({ command, output, dispatch, cwd, ok }) {
+async function captureChecks({ command, output, outputFile, dispatch, cwd, ok }) {
   if (!isCheckCommand(command) || typeof output !== 'string' || !verificationEnabled(getConfig())) {
     return;
   }
   try {
-    await dispatch('capture-checks', { command, output: capOutput(output), path: cwd, ok: String(ok) });
+    await dispatch('capture-checks', {
+      command,
+      output: (outputFile && readEnd(outputFile)) || capOutput(output),
+      path: cwd,
+      ok: String(ok),
+    });
   } catch {
     // Capture is best-effort.
   }
@@ -179,6 +204,7 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
       await captureChecks({
         command: input.command,
         output: bashOutputText(toolResponse),
+        outputFile: toolResponse?.persistedOutputPath,
         dispatch,
         cwd: path.resolve(payload.cwd || resolvedCwd),
         ok: true,
