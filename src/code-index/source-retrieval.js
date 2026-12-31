@@ -1,6 +1,7 @@
+const fs = require('fs');
 const path = require('path');
 const { ensureDb, sqlJson, sqlRaw } = require('../../db');
-const { estimateTokens } = require('../../utils');
+const { CHARS_PER_TOKEN, estimateTokens } = require('../../utils');
 const { getConfig } = require('../../config');
 const { getContextBudget } = require('../hooks-engine/context-builder');
 const { createCodeIndexRepository } = require('./repos');
@@ -59,6 +60,79 @@ function getCodeSource(repoName, filePath, symbolName, repository = null) {
     end_line: row.end_line,
     source: sourceSliceFromRow(row),
   };
+}
+
+/** Where the indexed source is in the file as it is now; `stale` when that code changed or is gone. */
+function currentPlace(symbol, content, source) {
+  const indexed = { start_line: symbol.start_line, end_line: symbol.end_line };
+  let now;
+  try {
+    now = fs.readFileSync(symbol.file_path, 'utf8');
+  } catch {
+    return { ...indexed, stale: true };
+  }
+  if (now === content) {
+    return indexed;
+  }
+  const at = now.indexOf(source);
+  if (at < 0) {
+    return { ...indexed, stale: true };
+  }
+  const start_line = now.slice(0, at).split('\n').length;
+  return { start_line, end_line: start_line + source.split('\n').length - 1 };
+}
+
+/**
+ * Source of several symbols in one call, by name or `Class.method`. What does not
+ * fit the token budget is listed with its place instead of cut without a word.
+ */
+function getCodeSources(repoName, names, { filePath = null, tokenBudget = 0 } = {}, repository = null) {
+  ensureDb();
+  const repo = repository || createCodeIndexRepository(require('../../db')),
+    repoRow = repo.findRepoByName(repoName);
+  if (!repoRow) {
+    return { error: `Repo "${repoName}" not found` };
+  }
+  const budget = tokenBudget > 0 ? tokenBudget : getContextBudget().token_budget,
+    result = { repo: repoName, sources: [], omitted: [], not_found: [] };
+  let used = 0;
+  for (const name of names) {
+    const [symbol, ...others] = repo.findSymbolsByName({
+      repoId: repoRow.id,
+      symbolName: name,
+      filePath: filePath && path.resolve(repoRow.path, filePath),
+    });
+    if (!symbol) {
+      result.not_found.push(name);
+      // oxlint-disable-next-line no-continue
+      continue;
+    }
+    const content = repo.getFileContent(symbol.file_id),
+      source = sourceSliceFromRow({ ...symbol, content }),
+      sameName = others.filter((o) => o.kind === symbol.kind).map((o) => `${o.file_path}:${o.start_line}`),
+      place = {
+        symbol: symbol.qualified_name || symbol.name,
+        kind: symbol.kind,
+        file: symbol.file_path,
+        ...currentPlace(symbol, content, source),
+      },
+      room = Math.floor((budget - used) * CHARS_PER_TOKEN);
+    if (source.length > room && result.sources.length > 0) {
+      result.omitted.push({ ...place, tokens: estimateTokens(source) });
+      // oxlint-disable-next-line no-continue
+      continue;
+    }
+    // Only the first can be too long on its own: give its start, up to a whole line.
+    const shown = source.length > room ? source.slice(0, Math.max(source.lastIndexOf('\n', room), 0)) : source;
+    result.sources.push({
+      ...place,
+      source: shown,
+      ...(shown.length < source.length ? { omitted_lines: source.slice(shown.length + 1).split('\n').length } : {}),
+      ...(sameName.length > 0 ? { same_name: sameName.slice(0, 10), same_name_total: sameName.length } : {}),
+    });
+    used += estimateTokens(shown);
+  }
+  return result;
 }
 
 function tokenize(text) {
@@ -511,6 +585,7 @@ function removeCodeRepo(name, repository = null) {
 module.exports = {
   sourceSliceFromRow,
   getCodeSource,
+  getCodeSources,
   rankedContext,
   searchCodeLike,
   searchCode,

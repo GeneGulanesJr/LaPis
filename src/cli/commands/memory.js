@@ -11,7 +11,7 @@ const searchCmd = require('../../../commands/search'),
     save: '--title <title> --content <content> [--type TYPE] [--project NAME] [--scope SCOPE] [--topic-key KEY] [--force] [--expires-in DUR] [--session-id ID]',
     'save-classified':
       '--title <title> --content <content> [--classification guard|moderate|triage|email|auto] [--on-injection refuse|save_as_security_block] [--type TYPE] [--project NAME] [--scope SCOPE] [--topic-key KEY] [--force] [--expires-in DUR]',
-    get: '--id ID',
+    get: '--id ID[,ID…] [--full-history true]',
     update:
       '--id ID [--title T] [--content C] [--type T] [--project P] [--scope S] [--topic-key K] [--expires-in DUR] [--expires-at TS] [--clear-expiry]',
     delete: '--id ID [--hard]',

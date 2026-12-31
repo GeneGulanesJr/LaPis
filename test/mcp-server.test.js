@@ -184,6 +184,85 @@ describe('translate-result', () => {
   });
 });
 
+describe('MCP results over the size limit', () => {
+  const { toCallToolResult, fitJson } = require('../src/mcp/translate-result');
+
+  it('drops whole rows from the longest list and says how many', () => {
+    const rows = Array.from({ length: 500 }, (_, id) => ({ id, text: 'x'.repeat(1000) })),
+      result = toCallToolResult({ query: 'q', results: rows, notes: ['a', 'b'] }),
+      parsed = JSON.parse(result.content[0].text);
+    expect(result.content[0].text.length).toBeLessThanOrEqual(100000);
+    expect(parsed.results.length).toBeGreaterThan(80);
+    expect(parsed.results[0]).toEqual(rows[0]);
+    expect(parsed.notes).toEqual(['a', 'b']);
+    expect(parsed._truncated).toContain(`${500 - parsed.results.length} more results`);
+    expect(parsed._truncated).toContain('pass top/limit');
+    expect(rows).toHaveLength(500);
+  });
+
+  it('shortens a text only when no list is left to shorten, and stays valid JSON', () => {
+    const one = JSON.parse(fitJson({ memories: [{ id: 1, content: 'y'.repeat(5000) }] }, 2000));
+    expect(one.memories[0].content.endsWith('…')).toBe(true);
+    expect(one._truncated).toMatch(/^\d+ more characters of memories\[\]\.content/);
+    const nested = JSON.parse(fitJson({ data: { groups: [{ files: Array(400).fill('src/a/file.js') }] } }, 1000));
+    expect(nested._truncated).toMatch(/^\d+ more data\.groups\[\]\.files/);
+  });
+
+  it('leaves a result that fits exactly as it was', () => {
+    expect(fitJson({ results: [1, 2] })).toBe('{"results":[1,2]}');
+  });
+});
+
+describe('MCP arguments and paths', () => {
+  const { tools } = require('../src/mcp/tools'),
+    command = (name, params) => tools.find((t) => t.name === name).toCommand(params, { project: 'p' });
+
+  it('memory-get takes one id, several, or neither', () => {
+    expect(command('memory-get', { id: 4 }).args.id).toBe('4');
+    expect(command('memory-get', { ids: [4, 7] }).args.id).toBe('4,7');
+    expect(command('memory-get', { id: 1, ids: [4] }).args.id).toBe('1,4');
+    expect(command('memory-get', {}).error).toContain('id or ids');
+    expect(tools.find((t) => t.name === 'memory-get').inputSchema.required || []).toEqual([]);
+  });
+
+  it('source passes several symbols and a budget', () => {
+    expect(command('memory-code', { mode: 'source', repo: 'r', symbol: 'a,b', token_budget: 900 })).toEqual({
+      cmd: 'get-code-source',
+      args: { repo: 'r', symbol: 'a,b', 'token-budget': '900' },
+    });
+  });
+
+  it('advertises no default for memory-doc top: a client that fills it in would cut a section to 20 characters', () => {
+    expect(tools.find((t) => t.name === 'memory-doc').inputSchema.properties.top).not.toHaveProperty('default');
+  });
+
+  it('names the repo root once and makes the code paths relative to it', async () => {
+    vi.resetModules();
+    const db = require('../db');
+    db.ensureDb();
+    db.sqlRun("INSERT INTO code_repos (name, path) VALUES ('rooted', '/repo/rooted')");
+    const { createServer } = require('../src/mcp/server'),
+      { Client } = require('@modelcontextprotocol/sdk/client/index.js'),
+      { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js'),
+      server = createServer({
+        dispatch: async () => ({ callers: [{ file_path: '/repo/rooted/src/a.js' }] }),
+        project: 'rooted',
+      }),
+      client = new Client({ name: 't', version: '0' }),
+      [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([client.connect(a), server.connect(b)]);
+    const call = (repo) => client.callTool({ name: 'memory-code', arguments: { mode: 'callers', repo, symbol: 'x' } });
+    expect(JSON.parse((await call('rooted')).content[0].text)).toEqual({
+      paths_relative_to: '/repo/rooted',
+      callers: [{ file_path: 'src/a.js' }],
+    });
+    expect(JSON.parse((await call('unknown')).content[0].text)).toEqual({
+      callers: [{ file_path: '/repo/rooted/src/a.js' }],
+    });
+    await client.close();
+  });
+});
+
 // --- end-to-end through SDK InMemoryTransport ---
 
 describe('MCP server end-to-end (InMemoryTransport)', () => {

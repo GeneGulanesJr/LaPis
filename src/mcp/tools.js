@@ -173,7 +173,9 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
     // ============ memory-search ============
     {
       name: 'memory-search',
-      description: 'Search persistent memory for decisions, bugfixes, patterns, and discoveries.',
+      description:
+        'Search persistent memory for decisions, bugfixes, patterns, and discoveries. A hit with partial: true ' +
+        'matches only most of the words and carries just a snippet: open the relevant ones with memory-get (ids).',
       inputSchema: obj({
         query: { schema: str('Search query') },
         type: { schema: opt(str('Optional type filter')), optional: true },
@@ -192,16 +194,23 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
     // ============ memory-get ============
     {
       name: 'memory-get',
-      description: 'Get full memory details by ID.',
+      description: 'Get full memory details by ID: one with id, or several at once with ids.',
       inputSchema: obj({
-        id: { schema: num('Memory ID') },
+        id: { schema: opt(num('Memory ID')), optional: true },
+        ids: {
+          schema: opt({ type: 'array', items: { type: 'number' }, description: 'Several memory IDs in one call' }),
+          optional: true,
+        },
         allow_cross_project: {
           schema: opt(bool('Return full content even when the memory belongs to a different project.')),
           optional: true,
         },
       }),
       toCommand(p, ctx) {
-        const args = { id: String(p.id) };
+        const args = { id: [p.id, ...(p.ids || [])].filter((id) => id !== undefined && id !== null).join(',') };
+        if (!args.id) {
+          return { cmd: null, error: 'memory-get requires id or ids.' };
+        }
         setIfPresent(args, 'current-project', ctx?.project);
         if (p.allow_cross_project) {
           args[kebab('allow_cross_project')] = 'true';
@@ -329,15 +338,16 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
       name: 'memory-code',
       description:
         'Structural questions about indexed code (callers, callees, blast-radius, deps, cycles, hotspots, ' +
-        'search, coding-context, preflight, agent-pack, outline, health, index-repo, reindex-repo, proof-state). ' +
+        'search, source, coding-context, preflight, agent-pack, outline, health, index-repo, reindex-repo, proof-state). ' +
         'Use when grep cannot answer: who calls what, what breaks, what has changed. ' +
-        'top defaults to 20 for search; ranked-context takes token_budget (default: the context budget, 8000). ' +
+        'source returns the code of one or more symbols (symbol: "a,b,c") in one call. ' +
+        'top defaults to 20 for search; ranked-context and source take token_budget (default: the context budget, 8000). ' +
         'proof-state returns the latest tsc/ESLint/test/prover runs with stale flags. ' +
         'Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
       inputSchema: obj({
         mode: { schema: opt(strEnum('Analysis mode', CODE_MODES)), optional: true },
         repo: { schema: opt(str('Indexed repo name')), optional: true },
-        symbol: { schema: opt(str('Symbol name')), optional: true },
+        symbol: { schema: opt(str('Symbol name; several separated by commas for source')), optional: true },
         query: { schema: opt(str('Search query')), optional: true },
         task: { schema: opt(str('Agent task for preflight or agent-pack')), optional: true },
         file: { schema: opt(str('File path; also picks one of several same-named symbols')), optional: true },
@@ -348,7 +358,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         refresh: { schema: opt(bool('Refresh cache', false)), optional: true },
         top: { schema: opt(num('Max results (default 20 for search)', 20)), optional: true },
         token_budget: {
-          schema: opt(num('Token budget for ranked-context (default: the context budget)', 8000)),
+          schema: opt(num('Token budget for ranked-context and source (default: the context budget)', 8000)),
           optional: true,
         },
         scope: { schema: opt(str('Subdirectory scope')), optional: true },
@@ -404,7 +414,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
             args.top = String(top);
           }
         }
-        if (cmd === 'search-code' || cmd === 'ranked-code-context') {
+        if (cmd === 'search-code' || cmd === 'ranked-code-context' || cmd === 'get-code-source') {
           // --token-budget is exposed on the tool; the default comes from the
           // shared context budget (scaled by ctx.contextWindow when known).
           const budget = getContextBudget({ contextWindow: ctx?.contextWindow });
@@ -443,7 +453,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
       description:
         'Search and read indexed documentation (search, section, outline, backlinks, glossary, tutorial-path, ' +
         'code-examples, orphans, coverage, stale-pages, duplicates, index-docs, reindex-docs). ' +
-        'search returns a section snippet (top defaults to 20); section reads one section body by id.',
+        'search takes a plain question and returns section snippets (top defaults to 20); section reads one whole section by id.',
       inputSchema: obj({
         mode: { schema: opt(strEnum('Query mode', DOC_MODES)), optional: true },
         repo: { schema: opt(str('Indexed doc repo name')), optional: true },
@@ -461,7 +471,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         name: { schema: opt(str('Doc repo name (index-docs/reindex-docs)')), optional: true },
         ignore: { schema: opt(str('Ignore glob')), optional: true },
         top: {
-          schema: opt(num('Max results (doc search) / content chars (section)', 20)),
+          schema: opt(num('search: max results (default 20). section: max characters (default: the whole section)')),
           optional: true,
         },
         content: {

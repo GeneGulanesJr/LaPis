@@ -58,11 +58,6 @@ describe('CONTEXT.TOKEN_BUDGET constants', () => {
     expect(CONTEXT.TOKEN_BUDGET_MIN).toBe(500);
   });
 
-  test('NEVER_TRUNCATE_TYPES contains decision and architecture', () => {
-    expect(CONTEXT.NEVER_TRUNCATE_TYPES).toContain('decision');
-    expect(CONTEXT.NEVER_TRUNCATE_TYPES).toContain('architecture');
-  });
-
   test('TRUNCATE_CONTENT_CHARS is defined', () => {
     expect(typeof CONTEXT.TRUNCATE_CONTENT_CHARS).toBe('number');
     expect(CONTEXT.TRUNCATE_CONTENT_CHARS).toBeGreaterThan(0);
@@ -114,29 +109,25 @@ describe('context() with token-budget', () => {
     expect(result.stats.total_count).toBe(3);
   });
 
-  test('never truncates decision type even when over budget', () => {
-    const observations = [
-        makeObs(1, 'decision', 5000, 'Critical decision'),
-        makeObs(2, 'discovery', 5000, 'Discovery'),
-      ],
-      deps = makeDeps(observations),
-      result = context(deps, { project: 'TestProject', 'token-budget': '800' }),
-      decision = result.observations.find((o) => o.type === 'decision');
-    expect(decision).toBeDefined();
-    expect(decision.content).toBe('x'.repeat(5000));
-    expect(decision._truncated).not.toBe(true);
+  test('decisions and architecture notes respect the budget like every other type', () => {
+    const observations = Array.from({ length: 10 }, (_, i) =>
+        makeObs(i + 1, i % 2 ? 'architecture' : 'decision', 2000),
+      ),
+      result = context(makeDeps(observations), { project: 'TestProject', 'token-budget': '2000' });
+    expect(result.stats.budget_used).toBeLessThanOrEqual(2000);
+    expect(result.observations[0].content).toBe('x'.repeat(2000));
+    expect(result.observations.filter((o) => o._truncated).length).toBeGreaterThan(0);
   });
 
-  test('never truncates architecture type even when over budget', () => {
-    const observations = [
-        makeObs(1, 'architecture', 5000, 'Critical architecture'),
-        makeObs(2, 'learning', 5000, 'Learning'),
-      ],
-      deps = makeDeps(observations),
-      result = context(deps, { project: 'TestProject', 'token-budget': '800' }),
-      arch = result.observations.find((o) => o.type === 'architecture');
-    expect(arch).toBeDefined();
-    expect(arch.content).toBe('x'.repeat(5000));
+  test('a memory that does not fit keeps the point of each field, not just its first characters', () => {
+    const big = {
+        ...makeObs(1, 'decision'),
+        content: `**What**: ${'a'.repeat(5000)}\n**Why**: speed\n**Learned**: measure`,
+      },
+      [cut] = context(makeDeps([big]), { project: 'TestProject', 'token-budget': '600' }).observations;
+    expect(cut._truncated).toBe(true);
+    expect(cut.content).toContain('Why: speed Learned: measure');
+    expect(cut.content.length).toBeLessThanOrEqual(300);
   });
 
   test('returns headers only when budget is below TOKEN_BUDGET_MIN', () => {

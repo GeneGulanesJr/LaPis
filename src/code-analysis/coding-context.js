@@ -455,14 +455,18 @@ function compactOutline(outline, top) {
   if (outline.directory || outline.not_found) {
     return outline;
   }
-  return {
-    file: outline.file,
-    classes: (outline.classes || []).slice(0, top).map((cls) => ({
-      name: cls.name,
-      methods: (cls.methods || []).slice(0, top),
-    })),
-    standalone: (outline.standalone || []).slice(0, top),
-  };
+  const size = ({ classes, standalone }) =>
+      classes.reduce((n, cls) => n + 1 + cls.methods.length, 0) + standalone.length,
+    full = {
+      classes: (outline.classes || []).map((cls) => ({ name: cls.name, methods: cls.methods || [] })),
+      standalone: outline.standalone || [],
+    },
+    shown = {
+      classes: full.classes.slice(0, top).map((cls) => ({ ...cls, methods: cls.methods.slice(0, top) })),
+      standalone: full.standalone.slice(0, top),
+    },
+    omitted = size(full) - size(shown);
+  return { file: outline.file, ...shown, ...(omitted > 0 ? { omitted } : {}) };
 }
 
 function compactCallHierarchy(result, key, top) {

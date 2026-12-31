@@ -814,60 +814,6 @@ describe('context.js applyTokenBudget', () => {
       r = context(mockDeps({ sqlJson }), { project: 'p', 'token-budget': '200' });
     expect(r.observations.some((o) => o._truncated)).toBe(true);
   });
-
-  it('never-truncate types preserved over budget', () => {
-    const nt = (CONTEXT.NEVER_TRUNCATE_TYPES || [])[0],
-      excluded = nt ? new Set(CONTEXT.EXCLUDED_TYPES || []) : undefined;
-    if (!nt) {
-      return;
-    }
-    if (excluded.has(nt)) {
-      return;
-    }
-    const sqlJson = vi.fn((q) => {
-        if (q.includes('session_log') || q.includes("scope = 'personal'")) {
-          return [];
-        }
-        // Large content that would normally be truncated
-        return [
-          {
-            id: 1,
-            title: 't1',
-            type: 'observation',
-            content: 'Y'.repeat(2000),
-            scope: 'project',
-            topic_key: null,
-            created_at: new Date().toISOString().replace('Z', ''),
-            trust_score: 0.5,
-            recall_count: 0,
-          },
-          {
-            id: 2,
-            title: 't2',
-            type: nt,
-            content: 'Z'.repeat(2000),
-            scope: 'project',
-            topic_key: null,
-            created_at: new Date().toISOString().replace('Z', ''),
-            trust_score: 0.5,
-            recall_count: 0,
-          },
-        ];
-      }),
-      // Budget >= 500 enters full mode where never-truncate is honored
-      // Use 550 — enough for the never-truncate obs but tight for others
-      r = context(mockDeps({ sqlJson }), { project: 'p', 'token-budget': '550' }),
-      ntObs = r.observations.find((o) => o.type === nt),
-      normalObs = r.observations.find((o) => o.type !== nt);
-    // Never-truncate type should be present and not truncated
-    if (ntObs) {
-      expect(ntObs._truncated).not.toBe(true);
-    }
-    // Normal type should be truncated or absent
-    if (normalObs) {
-      expect(normalObs.content.length).toBeLessThan(2000);
-    }
-  });
 });
 
 // ═══════════════════════════════════════════════
@@ -1136,22 +1082,6 @@ describe('context.js applyTokenBudget (direct)', () => {
       })),
       result = applyTokenBudget(obs, 600);
     expect(result.length).toBeLessThan(10);
-  });
-
-  it('never-truncate types are included even over budget', () => {
-    const nt = (CONTEXT.NEVER_TRUNCATE_TYPES || [])[0],
-      obs = nt
-        ? [{ id: 1, title: 't', type: nt, content: 'X'.repeat(1000), trust_score: 0.5, created_at: ts() }]
-        : undefined,
-      result = nt ? applyTokenBudget(obs, 2000) : undefined;
-    if (!nt) {
-      return;
-    }
-    if (result.length > 0) {
-      expect(result[0].type).toBe(nt);
-      // Content preserved (not truncated) for never-truncate types
-      expect(result[0].content.length).toBe(1000);
-    }
   });
 
   it('returns empty for empty input', () => {
@@ -2038,40 +1968,6 @@ describe('context.js exact SQL verification', () => {
 // ═══════════════════════════════════════════════
 // ApplyTokenBudget — never-truncate overflow branch
 // ═══════════════════════════════════════════════
-describe('context.js applyTokenBudget never-truncate overflow', () => {
-  const ts = () => new Date().toISOString().replace('Z', ''),
-    CONTEXT_CONST = require('../constants').CONTEXT;
-
-  it('never-truncate type: _truncated=false even when overflowing budget', () => {
-    const nt = (CONTEXT_CONST.NEVER_TRUNCATE_TYPES || [])[0],
-      normal = nt
-        ? {
-            id: 1,
-            title: 'big',
-            type: 'observation',
-            content: 'X'.repeat(2000),
-            trust_score: 0.5,
-            created_at: ts(),
-          }
-        : undefined,
-      ntItem = nt
-        ? { id: 2, title: 'nt', type: nt, content: 'Y'.repeat(500), trust_score: 0.5, created_at: ts() }
-        : undefined,
-      result = nt ? applyTokenBudget([normal, ntItem], 600) : undefined;
-    if (!nt) {
-      return;
-    }
-    // First, consume budget with a normal item
-    if (result.length > 1) {
-      const ntResult = result.find((o) => o.type === nt);
-      if (ntResult) {
-        expect(ntResult._truncated).toBe(false);
-        expect(ntResult.content.length).toBe(500);
-      }
-    }
-  });
-});
-
 // ═══════════════════════════════════════════════
 // Search.js — ranking formula exact verification
 // ═══════════════════════════════════════════════
@@ -3343,45 +3239,6 @@ describe('context.js cross-project supplement SQL exact', () => {
 // ═══════════════════════════════════════════════
 // Context.js — applyTokenBudget never-truncate overflow (L284-285)
 // ═══════════════════════════════════════════════
-describe('context.js applyTokenBudget never-truncate overflow', () => {
-  const ts = () => new Date().toISOString().replace('Z', '');
-
-  it('never-truncate type overflows budget: _truncated=false, full content preserved', () => {
-    const nt = (CONTEXT.NEVER_TRUNCATE_TYPES || [])[0],
-      normal = nt
-        ? {
-            id: 1,
-            title: 'normal item',
-            type: 'observation',
-            content: 'X'.repeat(1500),
-            trust_score: 0.5,
-            created_at: ts(),
-          }
-        : undefined,
-      ntItem = nt
-        ? {
-            id: 2,
-            title: 'never truncate',
-            type: nt,
-            content: 'Y'.repeat(300),
-            trust_score: 0.5,
-            created_at: ts(),
-          }
-        : undefined,
-      result = nt ? applyTokenBudget([normal, ntItem], 500) : undefined;
-    if (!nt) {
-      return;
-    }
-    if (result.length > 1) {
-      const ntResult = result.find((o) => o.type === nt);
-      if (ntResult) {
-        expect(ntResult._truncated).toBe(false);
-        expect(ntResult.content.length).toBe(300);
-      }
-    }
-  });
-});
-
 // ═══════════════════════════════════════════════
 // Search.js — FTS try/catch L253-282
 // ═══════════════════════════════════════════════

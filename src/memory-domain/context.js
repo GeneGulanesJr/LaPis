@@ -1,6 +1,6 @@
 const { getConfig } = require('../../config');
 const { RESULT_LIMITS, RANKING, CONTEXT } = require('../../constants');
-const { getContextBudget } = require('../hooks-engine/context-builder');
+const { getContextBudget, summarizeMemoryContent } = require('../hooks-engine/context-builder');
 const { memoryHash } = require('../hooks-engine/injection');
 const { estimateTokens } = require('../../utils');
 const { TRUST_RECALL_SUBQ, TYPE_PRIORITY_CASE, _extractFtsTerms } = require('./search');
@@ -357,7 +357,6 @@ ${TRUST_RECALL_COLUMNS}
 }
 
 function applyTokenBudget(observations, budget, truncateChars) {
-  const neverTruncate = new Set(CONTEXT.NEVER_TRUNCATE_TYPES || []);
   const result = [];
   let used = 0;
 
@@ -379,12 +378,8 @@ function applyTokenBudget(observations, budget, truncateChars) {
     const fullText = `${obs.title}\n${obs.content || ''}`;
     const fullTokens = estimateTokens(fullText);
 
-    if (used + fullTokens <= budget || neverTruncate.has(obs.type)) {
-      result.push(
-        neverTruncate.has(obs.type) && used + fullTokens > budget
-          ? { ...obs, _tokens: fullTokens, _truncated: false }
-          : { ...obs, _tokens: fullTokens },
-      );
+    if (used + fullTokens <= budget) {
+      result.push({ ...obs, _tokens: fullTokens });
       used += fullTokens;
       // oxlint-disable-next-line no-continue
       continue;
@@ -394,14 +389,14 @@ function applyTokenBudget(observations, budget, truncateChars) {
     // truncation grows with the model window instead of being pinned to 100.
     const truncChars =
       truncateChars || getContextBudget().truncate_content_chars || CONTEXT.TRUNCATE_CONTENT_CHARS || 100;
-    const truncContent = (obs.content || '').slice(0, truncChars);
-    const truncText = `${obs.title}\n${truncContent}…`;
-    const truncTokens = estimateTokens(truncText);
+    // What/Why/Learned in short says more than the first characters of the text.
+    const truncContent = summarizeMemoryContent(obs.content, truncChars) || '';
+    const truncTokens = estimateTokens(`${obs.title}\n${truncContent}`);
 
     if (used + truncTokens <= budget) {
       result.push({
         ...obs,
-        content: `${truncContent}…`,
+        content: truncContent,
         _truncated: true,
         _tokens: truncTokens,
         _hash: memoryHash(obs),

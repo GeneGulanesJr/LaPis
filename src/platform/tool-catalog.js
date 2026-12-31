@@ -21,6 +21,11 @@ const CODE_MODE_META = {
     command: 'ranked-code-context',
     summary: 'Code search with full source per hit, bounded by --token-budget (default: context budget, 8000 tokens).',
   },
+  source: {
+    command: 'get-code-source',
+    summary:
+      'Source of one or more symbols by name or Class.method (--symbol a,b,c), bounded by --token-budget; --file picks one of several same-named symbols.',
+  },
   callers: { command: 'call-hierarchy', summary: 'Who calls this symbol, by depth.' },
   callees: { command: 'call-hierarchy', summary: 'What this symbol calls, by depth.' },
   'blast-radius': { command: 'blast-radius', summary: 'Files and symbols reachable if this symbol or file changes.' },

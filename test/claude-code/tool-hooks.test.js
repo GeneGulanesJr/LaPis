@@ -456,6 +456,31 @@ afterEach(() => vi.unstubAllEnvs());
       expect(stateStore._peek('s').pendingRecallFeedback.map(([id]) => id)).toEqual([2]);
     });
 
+    test('memory-get with several ids marks each one useful', async () => {
+      const stateStore = makeStateStore({
+          s: {
+            ...realStateStore.defaultState(),
+            sessionId: 7,
+            pendingRecallFeedback: [1, 2, 3].map((id) => [id, { sessionId: 7, query: 'q' }]),
+          },
+        }),
+        { dispatch, calls } = dispatchOf();
+      await handlePostToolUse({
+        payload: {
+          session_id: 's',
+          tool_name: 'mcp__lapis__memory-get',
+          tool_input: { ids: [1, 3] },
+          tool_response: '{"memories":[]}',
+          cwd: '/proj/app',
+        },
+        dispatch,
+        getKnownRepos: reposFn,
+        stateStore,
+      });
+      expect(stateStore._peek('s').pendingRecallFeedback.map(([id]) => id)).toEqual([2]);
+      expect(calls).toContainEqual({ cmd: 'get', args: { id: '1,3', 'session-id': '7' } });
+    });
+
     test('memory-code harvests file paths into exploredFiles', async () => {
       const stateStore = makeStateStore(),
         { dispatch } = dispatchOf();

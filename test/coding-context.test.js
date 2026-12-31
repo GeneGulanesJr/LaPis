@@ -116,6 +116,26 @@ test('saves a user', () => {
     expect(result.likely_tests.some((testFile) => toPosix(testFile.file).includes('test/users.test.js'))).toBe(true);
   });
 
+  it('lists 25 rows by default and says how many outline rows it left out', () => {
+    const name = `${repoName}-many`,
+      dir = `${tmpRepo}-many`;
+    writeTmpRepo(dir, {
+      'src/many.js': Array.from({ length: 40 }, (_, i) => `export function f${i}() {}\n`).join(''),
+      'src/few.js': 'export function g() {}\n',
+    });
+    run(`index-repo --path "${dir}" --name ${name}`);
+    try {
+      const outline = (args) => unwrap(run(`coding-context --repo ${name} ${args}`)).outline;
+      expect(outline('--file src/many.js').standalone).toHaveLength(25);
+      expect(outline('--file src/many.js').omitted).toBe(15);
+      expect(outline('--file src/many.js --top 3')).toMatchObject({ omitted: 37 });
+      expect(outline('--file src/few.js')).not.toHaveProperty('omitted');
+    } finally {
+      run(`remove-code-repo --repo ${name}`);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("adds what the repo's map says about the file, and changes nothing else", () => {
     const command = `coding-context --repo ${repoName} --symbol saveUser --top 5`,
       without = unwrap(run(command));

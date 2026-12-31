@@ -166,6 +166,46 @@ describe('memory-get includes version history', () => {
     expect(result.versions).toEqual([]);
   });
 
+  it('shortens long old and new values, and gives all of them on request', () => {
+    const [{ id }] = insertObservation(deps, {
+      sessionId: '1',
+      type: 'decision',
+      title: 'Long',
+      content: 'a'.repeat(5000),
+      project: 'test',
+      scope: 'project',
+      topicKey: null,
+    });
+    updateObservation(deps, { id, content: 'b'.repeat(5000) });
+    const short = get(deps, { id }),
+      full = get(deps, { id, 'full-history': 'true' });
+    expect(short.content).toHaveLength(5000);
+    expect(short.versions[0]).toMatchObject({ old_value: `${'a'.repeat(200)}…`, new_value: `${'b'.repeat(200)}…` });
+    expect(full.versions[0].old_value).toHaveLength(5000);
+  });
+
+  it('returns several memories at once, with an error per id it cannot give', () => {
+    const save = (title, project = 'test') =>
+        insertObservation(deps, {
+          sessionId: '1',
+          type: 'decision',
+          title,
+          content: title,
+          project,
+          scope: 'project',
+          topicKey: null,
+        })[0].id,
+      one = save('One'),
+      two = save('Two'),
+      foreign = save('Foreign', 'elsewhere'),
+      result = get(deps, { id: `${two}, ${one},999,${foreign},${two}`, 'current-project': 'test' });
+    expect(result.memories.map((m) => m.title)).toEqual(['Two', 'One']);
+    expect(result.errors).toMatchObject([{ id: 999, error: 'Observation not found' }, { id: foreign }]);
+    expect(result.errors[1].error).toContain('belongs to project "elsewhere"');
+    expect(get(deps, { id: `${one},${two}` })).not.toHaveProperty('errors');
+    expect(get(deps, { id: ' , ' })).toEqual({ error: 'Missing --id' });
+  });
+
   it('returns version entries after an update', () => {
     const inserted = insertObservation(deps, {
         sessionId: '1',

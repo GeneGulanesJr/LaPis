@@ -222,13 +222,15 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
             recordSearchRecall(state, parseSearchResultIds(toolResponse), input.query);
             return;
           case 'memory-get-mirror': {
-            // Memory-get / memory-delete both take a single `id`; prefer it, fall
-            // Back to parsing the response for robustness.
-            const targetId = Number(input.id),
-              ids = Number.isFinite(targetId) ? [targetId] : parseMemoryIds(toolResponse);
-            consumeRecall(state, ids);
-            if (state.sessionId && Number.isFinite(targetId) && /memory-get$/.test(toolName)) {
-              usefulRecall = { id: String(targetId), 'session-id': String(state.sessionId) };
+            // Memory-get / memory-delete take an `id` (memory-get also `ids`); prefer
+            // Those, fall back to parsing the response for robustness.
+            const asked = [input.id, ...(Array.isArray(input.ids) ? input.ids : [])]
+              .filter((id) => id !== undefined && id !== null)
+              .map(Number)
+              .filter(Number.isFinite);
+            consumeRecall(state, asked.length > 0 ? asked : parseMemoryIds(toolResponse));
+            if (state.sessionId && asked.length > 0 && /memory-get$/.test(toolName)) {
+              usefulRecall = { id: asked.join(','), 'session-id': String(state.sessionId) };
             }
             return;
           }
