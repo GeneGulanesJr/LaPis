@@ -254,6 +254,8 @@ describe('auto-index: maybeRefreshDocIndex', () => {
     fs.mkdirSync(plain);
     expect(refresh({ spawnIndex, config: { auto_index: { enabled: false } } }).status).toBe('disabled');
     expect(refresh({ spawnIndex, cwd: plain }).status).toBe('not-a-repo');
+    // Not even when its code was indexed by hand: only git knows which files to leave out.
+    expect(refresh({ spawnIndex, cwd: plain, repos: [{ name: 'plain', path: plain }] }).status).toBe('not-a-repo');
     expect(spawnIndex.calls).toHaveLength(0);
   });
 });

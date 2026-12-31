@@ -184,11 +184,12 @@ function maybeRefreshDocIndex(opts) {
     }
     // Same folder and name as the code index, so `--repo <name>` works for both.
     const repo = findMatchingRepo(opts.cwd, opts.repos || []),
-      repoRoot = repo ? repo.path : findRepoRoot(opts.cwd, env);
-    if (!repoRoot) {
+      // Without git nothing says which files are private, so an indexed plain folder is skipped too.
+      gitRoot = findRepoRoot(repo ? repo.path : opts.cwd, env);
+    if (!gitRoot) {
       return { status: 'not-a-repo' };
     }
-    const name = repo ? repo.name : path.basename(repoRoot),
+    const { path: repoRoot, name } = repo || { path: gitRoot, name: path.basename(gitRoot) },
       root = normalizeRepoPath(repoRoot),
       isOurs = fs.existsSync(markerFile(opts.dir || defaultMarkerDir(env), repoRoot, true)),
       // Indexing under a taken name would replace the other repo's docs, and an
