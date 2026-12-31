@@ -64,25 +64,23 @@ export async function mem(cmd: string, args: Record<string, string | number | bo
   return memViaChildProcess(cmd, args);
 }
 
+/** `--key=value` in one piece: on its own, a value that starts with `--` would be read as the next option. */
+function toFlags(args: Record<string, string | number | boolean>): string[] {
+  return Object.entries(args)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `--${k}=${String(v)}`);
+}
+
 async function memViaChildProcess(
   cmd: string,
   args: Record<string, string | number | boolean>,
 ): Promise<MemResult | null> {
-  const argList: string[] = [cmd];
-  for (const [k, v] of Object.entries(args)) {
-    if (v === undefined || v === null || v === '') {
-      // oxlint-disable-next-line no-continue
-      continue;
-    }
-    argList.push(`--${k}`);
-    argList.push(String(v));
-  }
   try {
     const out = await new Promise<string>((resolve, reject) => {
       const timeout = getTimeout(cmd),
         child = execFile(
           process.execPath,
-          [MEMORY_SCRIPT, ...argList],
+          [MEMORY_SCRIPT, cmd, ...toFlags(args)],
           {
             encoding: 'utf8',
             timeout,
@@ -184,23 +182,11 @@ export async function memStreaming(
       reportInProcessFailure(cmd, msg, 'streaming');
     }
   }
-  const argList: string[] = [cmd, '--progress'],
-    timeout = (() => {
-      for (const [k, v] of Object.entries(args)) {
-        if (v === undefined || v === null || v === '') {
-          // oxlint-disable-next-line no-continue
-          continue;
-        }
-        argList.push(`--${k}`);
-        argList.push(String(v));
-      }
-
-      return getTimeout(cmd);
-    })();
+  const timeout = getTimeout(cmd);
   let timedOut = false;
   try {
     return await new Promise<MemResult | null>((resolve, reject) => {
-      const child = spawn(process.execPath, [MEMORY_SCRIPT, ...argList], {
+      const child = spawn(process.execPath, [MEMORY_SCRIPT, cmd, '--progress', ...toFlags(args)], {
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 

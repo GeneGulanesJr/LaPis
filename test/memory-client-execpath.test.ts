@@ -100,3 +100,32 @@ describe('memory-client child-process Node binary (#276)', () => {
     expect(memCmdSlice).not.toMatch(/execFile\(\s*['"]node['"]/);
   });
 });
+
+describe('memory-client command lines', () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    spawnMock.mockReset();
+    mockExecFileSuccess();
+    mockSpawnSuccess();
+  });
+
+  it('hands every value over whole, also text that starts with --', async () => {
+    const { parseArgs } = require('../db'),
+      args = {
+        title: '--force is gone',
+        content: '---\nname: a=b\n---\n\nBody with "quotes"\n',
+        type: '-',
+        limit: 5,
+        force: true,
+        ids: [1, 2] as any,
+        empty: '',
+      };
+    await mem('save', args);
+    await memStreaming('reindex-repo', args);
+
+    for (const [, argv] of [execFileMock.mock.calls[0], spawnMock.mock.calls[0]]) {
+      const received = { ...parseArgs([process.execPath, ...argv]), progress: undefined };
+      expect(received).toEqual({ ...args, limit: '5', force: 'true', ids: '1,2', empty: undefined, _: [] });
+    }
+  });
+});
