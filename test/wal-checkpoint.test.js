@@ -37,6 +37,9 @@ describe('checkpointWal', () => {
   it('runs a bounded TRUNCATE checkpoint above the threshold and restores busy_timeout', () => {
     const dbPath = tmpDbPath('big.db');
     fs.writeFileSync(`${dbPath}-wal`, Buffer.alloc(8192));
+    sqlRaw.mockImplementation((sql) => {
+      if (sql === 'PRAGMA wal_checkpoint(TRUNCATE)') fs.truncateSync(`${dbPath}-wal`);
+    });
     const report = checkpointWal({ sqlRaw }, { dbPath, thresholdBytes: 4096 });
     expect(report.attempted).toBe(true);
     expect(report.truncated).toBe(true);
@@ -45,7 +48,29 @@ describe('checkpointWal', () => {
     expect(sqls[1]).toBe('PRAGMA wal_checkpoint(TRUNCATE)');
     expect(sqls[2]).toMatch(/PRAGMA busy_timeout = \d+/);
     expect(sqls[2]).not.toBe('PRAGMA busy_timeout = 1000');
-    expect(report.walBytesAfter).toBe(8192); // stat'ed after (no real sqlite here)
+    expect(report.walBytesAfter).toBe(0);
+  });
+
+  it('does not claim a truncated WAL while another connection reads', () => {
+    const Database = require('better-sqlite3'),
+      dbPath = tmpDbPath('read.db'),
+      db = new Database(dbPath),
+      reader = new Database(dbPath);
+    try {
+      db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1)');
+      reader.exec('BEGIN');
+      reader.prepare('SELECT * FROM t').all();
+      db.exec('INSERT INTO t VALUES (2)');
+      const checkpoint = () =>
+        checkpointWal({ sqlRaw: (sql) => db.exec(sql) }, { dbPath, thresholdBytes: 0, busyTimeoutMs: 10 });
+
+      expect(checkpoint()).toMatchObject({ attempted: true, truncated: false });
+      reader.exec('COMMIT');
+      expect(checkpoint()).toMatchObject({ attempted: true, truncated: true });
+    } finally {
+      reader.close();
+      db.close();
+    }
   });
 
   it('honors busyTimeoutMs override and reports checkpoint failure without throwing', () => {
