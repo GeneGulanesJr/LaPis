@@ -199,7 +199,9 @@ try {
         function_declaration: 'function',
         generator_function_declaration: 'function',
         class_declaration: 'class',
+        abstract_class_declaration: 'class',
         method_definition: 'method',
+        abstract_method_signature: 'method',
         interface_declaration: 'interface',
         type_alias_declaration: 'type',
         enum_declaration: 'enum',
@@ -207,7 +209,7 @@ try {
         public_field_definition: 'property',
         // V5.3: removed 'assignment_expression' — reassignments like `match = ...` are not top-level symbols
       },
-      _VARIABLE_FUNCTION_NODES = new Set(['arrow_function', 'function_expression']),
+      _VARIABLE_FUNCTION_NODES = new Set(['arrow_function', 'function_expression', 'generator_function']),
       // V5.1: const/let/var declarations that should be extracted as symbols
       _CONST_PATTERN = /^const\s+([A-Z_][A-Z0-9_]*)\s*=/,
       _NAMED_EXPORT_PATTERN = /^export\s+(?:default\s+)?/;
@@ -259,11 +261,10 @@ try {
               trait_item: 'interface',
               impl_item: 'class',
               type_item: 'type',
-              constant_item: 'constant',
+              const_item: 'constant',
               static_item: 'constant',
               mod_item: 'module',
               macro_definition: 'function',
-              enum_variant: 'constant',
             },
             _RUST_SCOPE_NODES = new Set(['function_item', 'impl_item', 'closure_expression', 'block']),
             SQL_STATEMENT_MAP = {
@@ -1576,7 +1577,7 @@ try {
             function _getParentClassName(node) {
               let parent = node.parent;
               while (parent) {
-                if (parent.type === 'class_declaration') {
+                if (parent.type === 'class_declaration' || parent.type === 'abstract_class_declaration') {
                   for (const child of parent.children) {
                     if (child.type === 'identifier' || child.type === 'type_identifier') {
                       return child.text;
@@ -1644,7 +1645,12 @@ try {
               // Collect consecutive comment nodes preceding this node
 
               for (let i = idx - 1; i >= 0; i--) {
-                const prev = parent.child(i);
+                const prev = parent.child(i),
+                  before = i > 0 ? parent.child(i - 1).endPosition : null;
+                // `a = 1, // why`: a comment behind code describes that code. A node ending in column 0 has no text there.
+                if (before && before.row === prev.startPosition.row && before.column > 0) {
+                  break;
+                }
                 if (prev.type === 'comment') {
                   comments.unshift(prev);
                 } else if (prev.type === 'line_comment') {
@@ -1897,6 +1903,35 @@ try {
                         parent_name: parentName,
                       });
                     }
+                  } else if (
+                    parent &&
+                    parent.type === 'assignment_expression' &&
+                    // `var load = exports.load = …` is already the symbol of its declarator.
+                    parent.parent.type !== 'variable_declarator'
+                  ) {
+                    // `exports.load = (id) => …` declares a function, filed like one in `module.exports = { … }`.
+                    const left = parent.childForFieldName('left'),
+                      parentName = left.childForFieldName('object')?.text,
+                      name = left.childForFieldName('property')?.text,
+                      key = `${name}:function:${parent.startIndex}`;
+                    if (name && ['exports', 'module.exports'].includes(parentName) && !seen.has(key)) {
+                      seen.add(key);
+                      symbols.push({
+                        name,
+                        kind: 'function',
+                        language: languageName,
+                        file: filePath,
+                        signature: _getSignature(parent, sourceStr),
+                        qualified_name: `${parentName}.${name}`,
+                        start_line: _getLineNumber(parent),
+                        end_line: _getEndLineNumber(parent),
+                        start_byte: parent.startIndex,
+                        end_byte: parent.endIndex,
+                        docstring: _getDocstring(parent.parent),
+                        body_preview: _getBodyPreview(node, sourceStr),
+                        parent_name: parentName,
+                      });
+                    }
                   }
                 } else if (node.type === 'variable_declarator') {
                   let name = null,
@@ -1912,7 +1947,7 @@ try {
                     let isArrowFn = false;
                     if (parent && (parent.type === 'lexical_declaration' || parent.type === 'variable_declaration')) {
                       for (const child of node.children) {
-                        if (child.type === 'arrow_function' || child.type === 'function_expression') {
+                        if (_VARIABLE_FUNCTION_NODES.has(child.type)) {
                           isArrowFn = true;
                           break;
                         }
@@ -2248,34 +2283,9 @@ try {
                 }
                 // Method_declaration: func (r Receiver) name(...)
                 else if (node.type === 'method_declaration') {
-                  let name = '',
-                    receiver = '';
-                  for (const child of node.children) {
-                    // Name comes after receiver, as field_identifier
-                    if (child.type === 'field_identifier') {
-                      name = child.text;
-                    }
-                    // Receiver is in the first parameter_list
-                    if (child.type === 'parameter_list' && child.text.startsWith('(') && !receiver) {
-                      // Walk into parameter_declaration to find the type
-                      for (const pc of child.children) {
-                        if (pc.type === 'parameter_declaration') {
-                          for (const pcc of pc.children) {
-                            if (pcc.type === 'pointer_type') {
-                              // Extract type from inside *Type
-                              for (const pccc of pcc.children) {
-                                if (pccc.type === 'type_identifier') {
-                                  receiver = pccc.text;
-                                }
-                              }
-                            } else if (pcc.type === 'type_identifier' && !receiver) {
-                              receiver = pcc.text;
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
+                  const name = node.childForFieldName('name')?.text,
+                    // The first type named in `(p T)`, `(p *T)` or `(p *T[K, V])`.
+                    receiver = node.childForFieldName('receiver')?.descendantsOfType('type_identifier')[0]?.text || '';
                   if (name) {
                     const key = `${receiver ? `${receiver}.` : ''}${name}:function:${node.startIndex}`;
                     if (!seen.has(key)) {
@@ -2300,33 +2310,29 @@ try {
                     }
                   }
                 }
-                // Type_declaration: type Name struct/interface
-                else if (node.type === 'type_declaration') {
-                  for (const child of node.children) {
-                    if (child.type === 'type_identifier') {
-                      const name = child.text,
-                        key = `${name}:type:${node.startIndex}`;
-                      if (!seen.has(key)) {
-                        seen.add(key);
-                        symbols.push({
-                          name,
-                          kind: 'type',
-                          language: 'go',
-                          file: filePath,
-                          signature: sourceStr
-                            .substring(node.startIndex, Math.min(node.startIndex + 200, node.endIndex))
-                            .split('\n')[0],
-                          qualified_name: name,
-                          start_line: node.startPosition.row + 1,
-                          end_line: node.endPosition.row + 1,
-                          start_byte: node.startIndex,
-                          end_byte: node.endIndex,
-                          docstring: _getDocstring(node),
-                          body_preview: '',
-                          parent_name: '',
-                        });
-                      }
-                    }
+                // Type_spec: `Name struct { … }`, type_alias: `Name = Other`; alone after `type` or in a `type ( … )` group
+                else if (node.type === 'type_spec' || node.type === 'type_alias') {
+                  const name = node.childForFieldName('name')?.text,
+                    grouped = node.parent.child(1)?.type === '(',
+                    decl = grouped ? node : node.parent,
+                    key = `${name}:type:${node.startIndex}`;
+                  if (name && !seen.has(key)) {
+                    seen.add(key);
+                    symbols.push({
+                      name,
+                      kind: 'type',
+                      language: 'go',
+                      file: filePath,
+                      signature: `type ${_getSignature(node, sourceStr)}`,
+                      qualified_name: name,
+                      start_line: decl.startPosition.row + 1,
+                      end_line: decl.endPosition.row + 1,
+                      start_byte: decl.startIndex,
+                      end_byte: decl.endIndex,
+                      docstring: _getDocstring(decl),
+                      body_preview: _getBodyPreview(decl, sourceStr),
+                      parent_name: '',
+                    });
                   }
                 }
                 // Var/const declarations at top level
@@ -2509,7 +2515,7 @@ try {
                     // Walk into impl_item to find methods at depth+1
                     const _childDepth = depth + 1;
                     function collectMethods(n) {
-                      if (n.type === 'function_item' || n.type === 'function_signature_item') {
+                      if (['function_item', 'function_signature_item', 'const_item'].includes(n.type)) {
                         let methodName = '';
                         for (const mc of n.children) {
                           if (mc.type === 'identifier') {
@@ -2523,7 +2529,7 @@ try {
                             seen.add(key);
                             symbols.push({
                               name: methodName,
-                              kind: 'function',
+                              kind: _RUST_SYMBOL_NODES[n.type] || 'function',
                               language: 'rust',
                               file: filePath,
                               signature: sourceStr
@@ -2550,7 +2556,8 @@ try {
                     // Don't walk deeper since we already handled methods
                     return;
                   }
-                  if (name && kind !== 'constant') {
+                  // `const _: () = …` only checks something at compile time.
+                  if (name && name !== '_') {
                     const key = `${name}:${kind}:${node.startIndex}`;
                     if (!seen.has(key)) {
                       seen.add(key);
@@ -2560,20 +2567,6 @@ try {
                           if (child.type === 'type_identifier' && child.text !== name) {
                             parentName = child.text;
                           }
-                        }
-                      } else if (node.type === 'enum_variant') {
-                        let p = node.parent;
-                        while (p) {
-                          if (p.type === 'enum_item') {
-                            for (const c of p.children) {
-                              if (c.type === 'identifier' || c.type === 'type_identifier') {
-                                parentName = c.text;
-                                break;
-                              }
-                            }
-                            break;
-                          }
-                          p = p.parent;
                         }
                       }
                       symbols.push({

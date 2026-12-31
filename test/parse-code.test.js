@@ -268,6 +268,155 @@ describe('parse-code (WASM tree-sitter)', () => {
     });
   });
 
+  describe('parse-code: declarations that were never symbols', () => {
+    const symbolsOf = (file, content) => codeParser.parseContent(file, content),
+      brief = (symbols) => symbols.map((s) => `${s.kind} ${s.qualified_name} ${s.start_line}-${s.end_line}`);
+
+    it('finds Go types: single, alias, grouped and generic, and the receiver of a generic method', () => {
+      const symbols = symbolsOf(
+        'types.go',
+        `package shop
+
+// User is a customer.
+type User struct {
+	Name string
+}
+
+type Alias = User
+
+type (
+	// Item is sold.
+	Item struct {
+		ID int
+	}
+	Code  string // Code is printed on it.
+	Store interface{ Get(id int) Item }
+)
+
+type Pair[K comparable, V any] struct {
+	key K
+}
+
+func (u User) Label() string { return u.Name }
+
+func (p *Pair[K, V]) Key() K { return p.key }
+`,
+      );
+      expect(brief(symbols)).toEqual([
+        'type User 4-6',
+        'type Alias 8-8',
+        'type Item 12-14',
+        'type Code 15-15',
+        'type Store 16-16',
+        'type Pair 19-21',
+        'function User.Label 23-23',
+        'function Pair.Key 25-25',
+      ]);
+      expect(symbols[0]).toMatchObject({
+        signature: 'type User struct {',
+        docstring: expect.stringContaining('User is a customer.'),
+      });
+      expect(symbols[2]).toMatchObject({
+        signature: 'type Item struct {',
+        docstring: expect.stringContaining('Item is sold.'),
+      });
+      // A comment behind code describes that code, not the next declaration.
+      expect(symbols[4].docstring).toBe('');
+    });
+
+    it('finds Rust const and static items and associated constants', () => {
+      const symbols = symbolsOf(
+        'limits.rs',
+        `/// Upper bound.
+pub const MAX: usize = 3;
+static mut COUNT: u32 = 0;
+const _: () = assert!(MAX > 0);
+struct Queue;
+impl Queue {
+    const SLOTS: usize = 4;
+    fn len(&self) -> usize { Self::SLOTS }
+}
+trait Named {
+    const NAME: &'static str;
+}
+`,
+      );
+      expect(brief(symbols)).toEqual([
+        'constant MAX 2-2',
+        'constant COUNT 3-3',
+        'class Queue 5-5',
+        'class Queue 6-9',
+        'constant Queue.SLOTS 7-7',
+        'function Queue.len 8-8',
+        'interface Named 10-12',
+        'constant NAME 11-11',
+      ]);
+      expect(symbols[0]).toMatchObject({ signature: 'pub const MAX: usize = 3;', docstring: 'Upper bound.' });
+    });
+
+    it('finds TypeScript abstract classes and files their methods under them', () => {
+      const symbols = symbolsOf(
+        'shapes.ts',
+        `abstract class Shape<T> extends Base<T> {
+  abstract area(): number;
+  name() { return 'shape'; }
+}
+export abstract class Round extends Shape<number> {}
+export default abstract class Solid {
+  volume() { return 0; }
+}
+`,
+      );
+      expect(brief(symbols)).toEqual([
+        'class Shape 1-4',
+        'method Shape.area 2-2',
+        'method Shape.name 3-3',
+        'class Round 5-5',
+        'class Solid 6-8',
+        'method Solid.volume 7-7',
+      ]);
+    });
+
+    it('finds functions assigned to exports, once, but no other assignment', () => {
+      const symbols = symbolsOf(
+        'api.js',
+        `/** Reads one row. */
+exports.load = (id) => {
+  return id;
+};
+exports.save = function (row) { return row; };
+module.exports.run = async () => 1;
+exports.ids = function* () { yield 1; };
+var both = (exports.both = 1);
+var twice = exports.twice = function () {};
+function other() {}
+exports.other = other;
+exports.LIMIT = 3;
+let handler = null;
+handler = () => 1;
+window.onload = () => 1;
+module.exports = { listed: () => 1 };
+`,
+      );
+      expect(brief(symbols)).toEqual([
+        'function exports.load 2-4',
+        'function exports.save 5-5',
+        'function module.exports.run 6-6',
+        'function exports.ids 7-7',
+        'constant both 8-8',
+        'constant twice 9-9',
+        'function other 10-10',
+        'constant handler 13-13',
+        'method module.exports.listed 16-16',
+      ]);
+      expect(symbols[0]).toMatchObject({
+        name: 'load',
+        signature: 'exports.load = (id) => {',
+        docstring: 'Reads one row.',
+      });
+    });
+  });
+
   describe('parse-code: AST callee extraction', () => {
     it('should extract callees from call expressions via AST', () => {
       const tmpFile = path.join(os.tmpdir(), 'test-callees.js');
