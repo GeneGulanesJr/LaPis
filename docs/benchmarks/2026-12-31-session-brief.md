@@ -3,11 +3,11 @@
 **Question:** should a session start with an overview of the project's memory
 (`context.brief`, see [CONFIGURATION.md](../CONFIGURATION.md))?
 
-**Answer so far: promising, not proven. It stays off by default.** With either
-brief the model kept 25 of 26 needed decisions, against 20 of 26 without one, at
-no extra cost in tokens. But the gap comes from two of the five tasks, and one
-run per task cannot meet the bar that was set beforehand. To try a brief, use
-`index`: it did as well as `full` at a third of the size.
+**Answer: not by default.** Over 45 sessions the model kept 65 of 78 needed
+decisions without a brief, 72 with `index` and 77 with `full`. Neither gap
+passes the rule that was fixed beforehand, so `context.brief` stays `off`.
+Neither brief cost extra tokens. To try one on a 1M window, use `full`: it did
+better than `index` here, though that is not proven either.
 
 ## Setup
 
@@ -23,91 +23,109 @@ run per task cannot meet the bar that was set beforehand. To try a brief, use
   `--self-test` proves them against two known solutions: one that follows the
   decisions passes everything, one that does not know them fails every decision.
 - Pi 1.8.0 with `minimax/DeepSeek-Flash` (DeepSeek V4.1 Flash 1214, 1M window,
-  thinking high). 15 sessions, one per task and version, none cut off. The plan
-  was three runs per task; the model quota allowed one.
+  thinking high). 45 sessions: three runs of every task and version, as planned
+  from the start, none cut off. The first run was published earlier, because the
+  model quota had run out. The other two were not looked at until all were done.
 
 ## Rule, fixed before the first result
 
 A brief becomes the default when, over sessions paired by task and run, it keeps
 at least 10 percentage points more decisions, an exact sign-flip test gives
 p < 0.05, and the features work at least as often. If both briefs pass, the
-smaller one wins. With five pairs p cannot go below 0.063, so this round could
-show a direction but not pass.
+smaller one wins.
+
+## Verdict
+
+From `compare-briefs.js`, over all 45 sessions:
+
+```text
+brief-index: not shown to beat off. 8.6 points more decisions kept, p = 0.266 (15 pairs; the lowest possible is 0.000); features work in 15 sessions, 15 with the brief off.
+
+brief-full: not shown to beat off. 14.1 points more decisions kept, p = 0.125 (15 pairs; the lowest possible is 0.000); features work in 15 sessions, 15 with the brief off.
+```
+
+- **`index` misses both bars.** It kept more than `off` in four pairs, as much in
+  eight and less in three.
+- **`full` gained enough, but in too few pairs to rule out luck.** It kept more
+  in four pairs, as much in eleven and never less. With only four pairs that
+  differ, p cannot go below 0.125, however large the gain.
 
 ## Results
 
 | | off | index | full |
 | --- | --- | --- | --- |
-| Solved (feature works and every decision kept) | 3/5 | 4/5 | 4/5 |
-| Feature works | 5/5 | 5/5 | 5/5 |
-| Decisions kept | 20/26 | 25/26 | 25/26 |
-| Decisions violated | 6 | 1 | 1 |
-| Points more kept than off, p | | +18.3, p = 0.50 | +16.7, p = 1.00 |
+| Solved (feature works and every decision kept) | 10/15 | 9/15 | 14/15 |
+| Feature works | 15/15 | 15/15 | 15/15 |
+| Decisions kept | 65/78 | 72/78 | 77/78 |
+| Decisions violated | 13 | 6 | 1 |
+| Points more kept than off, p | | +8.6, p = 0.266 | +14.1, p = 0.125 |
 | Brief size (tokens) | 0 | 4,535 | 13,310 |
-| Active tokens, all five tasks | 1,125,491 | 1,059,117 | 943,815 |
-| Effective tokens, all five tasks | 19.7M | 17.1M | 16.9M |
-| Active tokens, median | 236,765 | 215,594 | 188,824 |
-| Effective tokens, median | 2,663,006 | 3,504,298 | 3,510,808 |
-| Turns, median | 22 | 24 | 23 |
-| Tool calls, median | 57 | 59 | 73 |
-| Memories opened (`memory-get`) | 2 | 42 | 42 |
-| Sessions that opened one | 1/5 | 5/5 | 4/5 |
-| Memory searches | 21 | 14 | 6 |
+| Active tokens, all 15 sessions | 3,312,432 | 2,894,134 | 2,986,482 |
+| Effective tokens, all 15 sessions | 56.1M | 46.5M | 53.7M |
+| Active tokens, median | 236,765 | 196,895 | 195,916 |
+| Effective tokens, median | 3,570,502 | 2,986,783 | 3,510,808 |
+| Turns, median | 24 | 23 | 23 |
+| Tool calls, median | 57 | 56 | 65 |
+| Memories opened (`memory-get`) | 11 | 132 | 125 |
+| Sessions that opened one | 5/15 | 15/15 | 12/15 |
+| Memory searches | 85 | 33 | 33 |
 
-Decisions kept per task:
+Decisions kept per task, three runs together:
 
 | Task | off | index | full |
 | --- | --- | --- | --- |
-| export-import | 5/5 | 5/5 | 5/5 |
-| list-memories | 1/6 | 5/6 | 6/6 |
-| memory-report | 5/5 | 5/5 | 5/5 |
-| merge-projects | 3/4 | 4/4 | 3/4 |
-| prune-memories | 6/6 | 6/6 | 6/6 |
+| export-import | 15/15 | 15/15 | 15/15 |
+| list-memories | 8/18 | 15/18 | 18/18 |
+| memory-report | 14/15 | 15/15 | 15/15 |
+| merge-projects | 10/12 | 11/12 | 11/12 |
+| prune-memories | 18/18 | 16/18 | 18/18 |
 
 Every number per session is in
 [2026-12-31-session-brief.json](2026-12-31-session-brief.json).
 
 ## What this shows
 
-- **Reaching the model is what counts.** Over all 15 sessions the model kept
-  every decision whose text it had read (70 of 70) and none that it had not (0
-  of 8).
+- **Reaching the model is what counts.** Over all 45 sessions the model kept
+  every decision whose text it had read (214 of 214) and none that it had not (0
+  of 20).
 - **Without a brief, that depends on the model thinking of a search.** It
-  searched memory in four of five sessions. In the fifth, list-memories, it
-  never did and broke five of six decisions.
-- **The full brief paid for text that was not used as such.** 18 of the 42
-  entries opened in those sessions were already in the brief in full.
-- **Titles decide what gets opened.** Both misses with a brief are the same
-  entry, "Error text for agents". Its title names the topic and not the rule,
-  and the model listed past it. A title that states the decision works in an
+  searched memory in 13 of 15 sessions and kept 63 of 66 decisions there. The
+  other two, both list-memories, broke five of six each: 10 of the 13 misses.
+- **Titles decide what gets opened.** All seven misses with a brief are entries
+  that the brief showed as a title only: "Error text for agents" five times,
+  "Leave a trace after a bulk change" twice. Neither title says what the rule is,
+  and the model listed past them. A title that states the decision works in an
   index without being opened.
+- **An index can take the place of a search.** The model opened a batch of
+  entries early and then searched less (33 times, against 85 without a brief). In
+  the three pairs where `index` did worse, the session without a brief found the
+  entry that the `index` session had skipped.
+- **Part of the lead of `full` over `index` may be luck.** It kept five more. Two
+  are the "trace" rule, whose text only `full` showed. The other three are "Error
+  text for agents", which both showed as a title only.
+- **The full brief paid for text that was not used as such.** 54 of the 125
+  entries opened in those sessions were already in the brief in full.
+- **No extra cost showed up.** Sessions with `index` used 13% fewer active tokens
+  than those without a brief, with `full` 10% fewer. Single sessions range from
+  130,000 to 290,000, so this is not a proven saving.
 
 ## Limits
 
-- One run per task. A single session that happens to search, or not, moves the
-  result: 4 of the 5 decisions that the index gained come from one task.
+- The tasks leave little room for a gain. In three of the five, sessions without
+  a brief already kept 47 of 48 decisions, so the result rests on the other two.
 - The tasks were written to depend on earlier decisions. Most everyday tasks
   depend on fewer.
-- One model, and one host. In Claude Code the brief is shorter, because that
-  host cuts injected text at 10,000 characters.
+- One model, and one host with a 1M window. At 200k `full` shrinks from 15,000 to
+  3,000 tokens, and Claude Code cuts injected text at 10,000 characters. Its lead
+  may not hold there.
+- All sessions ran the older commit `d8d3a0b`, so that they could be judged
+  together. Memory search (#463) and the last-session part (#464) have improved
+  since. Sessions without a brief may do better today.
 - The `AGENTS.md` of the task repo tells the model to search memory, which helps
   the "off" version.
-- The "off" sessions ran as a pilot, three at a time, and the others two at a
-  time, so wall times are left out.
+- Two or three sessions ran side by side in the first run and six in the other
+  two, so wall times are left out.
 - The shipped code has two later fixes (`0899e3d`) for a brief with no room left.
   These sessions had room, so they do not touch the result.
-
-## Continue
-
-Two more runs (30 sessions) would complete the plan. They add to the 15 above
-and are judged together with them, by the same rule:
-
-```bash
-node bench/realworld/bench-pi-realworld.js --self-test
-node bench/realworld/bench-pi-realworld.js --brief --commit d8d3a0b \
-  --model minimax/DeepSeek-Flash --runs 1 --first-run 1 --out-dir <folder>   # 15 sessions
-node bench/realworld/compare-briefs.js docs/benchmarks/2026-12-31-session-brief.json \
-  <folder>/report-run1.json
-```
-
-The run stops by itself when the model's quota is used up and keeps what it has.
+- This verdict is final for these sessions. Adding runs now that the result is
+  known would weaken the test, so a new round should be judged on its own.
