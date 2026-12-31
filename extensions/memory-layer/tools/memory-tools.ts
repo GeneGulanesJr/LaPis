@@ -620,7 +620,7 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
       'Load deeper memory context for a topic. Without a topic: the project brief (last session, decisions, and an index of every memory to open with memory-get).',
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: 'Topic or keyword' })),
-      deep: Type.Optional(Type.Boolean({ description: 'More results', default: false })),
+      deep: Type.Optional(Type.Boolean({ description: 'Look at twice as many memories', default: false })),
       'token-budget': Type.Optional(
         Type.Number({
           description: 'Max tokens to use (default: the context budget, config.context.token_budget)',

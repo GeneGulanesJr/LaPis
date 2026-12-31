@@ -68,7 +68,8 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
         const content = renderInjection({ sections, limit, record: injected });
         return content ? { message: { customType, content, display: false } } : undefined;
       };
-    if (isSourceAuthoritativePrompt(promptQuery)) {
+    // A request to change the current code needs the matching code and memories, not only advice where to look.
+    if (isSourceAuthoritativePrompt(promptQuery) && !isPreflightWorthyPrompt(promptQuery)) {
       const repos = await deps.getKnownRepos(),
         guidance = buildSourceLookupGuidance(repos, ctx.cwd, deps.state.currentProject);
       return guidance

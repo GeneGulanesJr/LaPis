@@ -134,7 +134,8 @@ async function classify(content, classification, ctx = {}) {
     });
 
   // Overall deadline covering both the SSE handshake and the tool call.
-  let deadlineTimer;
+  let deadlineTimer,
+    sent = false;
   const deadline = new Promise((_, reject) => {
     deadlineTimer = setTimeout(
       () => reject(new Error(`DecisionMCP request to ${mapping.tool} timed out after ${timeoutMs}ms`)),
@@ -144,6 +145,7 @@ async function classify(content, classification, ctx = {}) {
 
   async function run() {
     await client.connect(new sdk.SSEClientTransport(new URL('/sse', url)));
+    sent = true;
     const res = await client.callTool({ name: mapping.tool, arguments: { [mapping.arg]: content } }, undefined, {
       timeout: Math.max(0, timeoutMs - (Date.now() - startedAt)),
     });
@@ -186,11 +188,11 @@ async function classify(content, classification, ctx = {}) {
     if (err instanceof DecisionError) {
       throw err;
     }
+    const timedOut = /timed?\s*out/i.test(String(err.message));
     throw new DecisionError(
-      /timed?\s*out/i.test(String(err.message))
-        ? err.message
-        : `DecisionMCP request to ${mapping.tool} failed: ${err.message}`,
-      { code: /timed?\s*out/i.test(String(err.message)) ? 'timeout' : 'network_error', classification },
+      timedOut ? err.message : `DecisionMCP request to ${mapping.tool} failed: ${err.message}`,
+      // Before the text was sent, a failure says nothing about it. Afterwards the text may be the cause.
+      { code: !sent ? 'unreachable' : timedOut ? 'timeout' : 'network_error', classification },
     );
   } finally {
     clearTimeout(deadlineTimer);

@@ -21,7 +21,7 @@ LaPis' indexes answer structural questions that plain search cannot:
 
 LaPis does this by itself, so don't do it by hand:
 
-- **Adds context to prompts**: matching memories, the titles of the three newest personal ones, the latest check results and, for many coding tasks, existing code that fits (`memory-code` mode `preflight` gives it on demand). After compaction also the session's own handoff: goal, latest work, changed files.
+- **Adds context to prompts**: matching memories, the titles of the three newest personal ones, the latest check results and, for coding tasks, existing code that fits (`memory-code` mode `preflight` gives it on demand). After compaction also the session's own handoff: goal, latest work, changed files.
 - **Saves hints** from replies that sound like a decision, bug fix or discovery. They expire after 7 days and are never injected: save what should last with `memory-save`.
 - **Keeps one summary per session** up to date, and saves a progress checkpoint every `checkpoint.interval` turns (25) or `checkpoint.edit_trigger` newly edited files (5).
 - **Updates trust scores** after git pull, checkout, merge or rebase in your shell tool.

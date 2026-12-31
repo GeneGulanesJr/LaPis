@@ -36,11 +36,36 @@ function createHttpServer(deps) {
       try {
         await match.handler(req, res, { params: match.params, query: parsed.searchParams, body });
       } catch (e) {
-        jsonError(res, 500, 'internal_error', e.message);
+        jsonError(res, ...describeFailure(e));
       }
     });
 
   return server;
+}
+
+/**
+ * Status, code and message for an error that a handler threw. db.js puts the SQL into the message and SQLite's
+ * own error into `cause`. The client gets what a broken constraint means for its request, never the SQL.
+ */
+function describeFailure(e) {
+  const cause = e.cause || e,
+    // "NOT NULL constraint failed: cost_entries.agent_session_id" is about the field agentSessionId.
+    column = /constraint failed: \w+\.(\w+)/.exec(cause.message)?.[1],
+    field = column?.replace(/_(\w)/g, (_, letter) => letter.toUpperCase());
+  switch (cause.code) {
+    case 'SQLITE_CONSTRAINT_NOTNULL':
+      return [400, 'bad_request', `${field} is required`];
+    case 'SQLITE_CONSTRAINT_PRIMARYKEY':
+    case 'SQLITE_CONSTRAINT_UNIQUE':
+      return [400, 'bad_request', `${field} is already taken`];
+    case 'SQLITE_CONSTRAINT_FOREIGNKEY':
+      return [404, 'not_found', 'No such mission, milestone, unit, contract or todo ledger'];
+    default:
+      // better-sqlite3 refuses an object or a boolean as a value.
+      return e.cause && (cause instanceof TypeError || cause instanceof RangeError)
+        ? [400, 'bad_request', 'A field has a value of the wrong type']
+        : [500, 'internal_error', cause.message];
+  }
 }
 
 function parseBody(req, res) {
@@ -75,7 +100,7 @@ function parseBody(req, res) {
         return;
       }
       try {
-        finish(JSON.parse(raw));
+        finish(JSON.parse(raw) ?? {});
       } catch {
         jsonError(res, 400, 'bad_request', 'Invalid JSON body');
         finish(undefined);

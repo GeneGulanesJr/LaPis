@@ -38,7 +38,7 @@ The rest of this page writes `lapis …`, which needs a global install (`npm ins
 | When | What LaPis does |
 | --- | --- |
 | A session starts | Shows Claude the project's most used memories, the titles of your three newest personal ones, the latest check results and the state of the code index. |
-| You send a prompt | Adds memories that match it. For [many coding tasks](COMMANDS.md#preflight-results) in an indexed repo, also related code, docs and tests. |
+| You send a prompt | Adds memories that match it. For [coding tasks](COMMANDS.md#preflight-results) in an indexed repo, also related code, docs and tests. |
 | The conversation is compacted | Gives Claude the [summary](#session-summary) of its own session back. |
 | Claude runs `tsc`, ESLint, Vitest, Jest or pytest | Records the result. If Claude stops with unchecked edits, or with failures that the check did not report before the session, the [check gate](COMMANDS.md#check-results-everyday-projects) sends it back, at most three times per session. |
 | Claude pulls, merges or checks out with git | Lowers the trust in memories whose code changed. |
@@ -101,7 +101,7 @@ A new install of another kind replaces the earlier one in this project. Two plac
 | --- | --- | --- | --- |
 | `SessionStart` | start, resume, `/clear`, fork | 30 | Opens a LaPis session and [injects](#injected-context) the project context. Also starts the [index jobs](#auto-indexing) and deletes old [state files](#session-state-files). |
 | `SessionStart` | after a compaction | 30 | Updates the session summary and injects it with the project context. The LaPis session goes on. |
-| `UserPromptSubmit` | every prompt | 30 | Injects memories that match, and related code for [many coding tasks](COMMANDS.md#preflight-results). |
+| `UserPromptSubmit` | every prompt | 30 | Injects memories that match, and related code for [coding tasks](COMMANDS.md#preflight-results). |
 | `PreToolUse` | `Read`, `Grep`, `Glob`, `Bash` | 15 | Applies the [guardrails](#guardrails) if you turned them on. Starts the index of an unindexed repo. |
 | `PreToolUse` | LaPis tools | 15 | Notes the file a `memory-code` call asks about, so that the guardrails let Claude read it. |
 | `PostToolUse` | `Write`, `Edit`, `MultiEdit`, LaPis tools | 15 | Records edited files, saved memories, files seen through `memory-code`, and which search results Claude opened. |

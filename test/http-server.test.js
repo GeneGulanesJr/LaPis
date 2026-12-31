@@ -412,7 +412,7 @@ describe('Aurex HTTP Server', () => {
               });
             });
           httpReq.on('error', reject);
-          if (body) {
+          if (body !== undefined) {
             httpReq.write(JSON.stringify(body));
           }
           httpReq.end();
@@ -764,6 +764,94 @@ describe('Aurex HTTP Server', () => {
       const res = await req('POST', '/memory/search', { limit: 5 });
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('invalid_search');
+    });
+
+    // What SQLite, db.js or JavaScript would say instead of the server.
+    const INTERNALS = /SQL|constraint|Query:|is not a function|not iterable|Cannot /;
+
+    it.each([
+      ['POST', '/missions', {}, 'description is required'],
+      ['POST', '/missions', null, 'description is required'],
+      ['POST', '/missions/:m/milestones', {}, 'title is required'],
+      ['POST', '/broadcasts', {}, 'missionId, agentId and authorType are required'],
+      ['PATCH', '/broadcasts/:b', {}, 'newStatus is required'],
+      ['POST', '/findings', {}, 'missionId and agentId are required'],
+      ['PATCH', '/findings/:f', {}, 'newStatus is required'],
+      ['POST', '/sessions', {}, 'sessionId, agentType and missionId are required'],
+      ['POST', '/sessions', { agentType: 'w', missionId: ':m' }, 'sessionId, agentType and missionId are required'],
+      ['POST', '/costs', { missionId: ':m', agentSessionId: 's' }, 'model is required'],
+      ['POST', '/milestones/:s/rescope', { reason: 'r' }, 'contractId is required'],
+      ['POST', '/todo-ledgers', { missionTitle: 'x' }, 'missionId is required'],
+      ['POST', '/missions/:m/todos/bulk', {}, 'todos must be a list'],
+      ['POST', '/sessions', { sessionId: 's-e2e', agentType: 'w', missionId: ':m' }, 'sessionId is already taken'],
+      ['POST', '/todo-ledgers', { missionId: ':m' }, 'missionId is already taken'],
+      ['POST', '/missions', { description: {} }, 'wrong type'],
+      ['POST', '/missions/:m/todos', { title: {} }, 'wrong type'],
+    ])('%s %s with %j is a 400', async (method, path, body, message) => {
+      const broadcast = (await req('GET', `/missions/${missionId}/broadcasts`)).body[0].id,
+        finding = (await req('GET', `/missions/${missionId}/findings`)).body[0].id,
+        fill = (text) =>
+          text.replace(':m', missionId).replace(':s', milestoneId).replace(':b', broadcast).replace(':f', finding),
+        res = await req(method, fill(path), body && JSON.parse(fill(JSON.stringify(body))));
+      expect(res).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining(message) } } });
+      expect(res.body.error.message).not.toMatch(INTERNALS);
+    });
+
+    it.each([
+      ['POST', '/missions/nope/milestones', { title: 't' }],
+      ['POST', '/milestones/nope/units', {}],
+      ['POST', '/milestones/nope/contracts', { content: {} }],
+      ['POST', '/contracts/nope/supersede', { newContract: {} }],
+      ['POST', '/broadcasts', { missionId: 'nope', agentId: 'a', authorType: 'w' }],
+      ['POST', '/findings', { missionId: 'nope', agentId: 'a' }],
+      ['POST', '/sessions', { sessionId: 'new', agentType: 'w', missionId: 'nope' }],
+      ['POST', '/costs', { missionId: 'nope', agentSessionId: 's', model: 'm' }],
+      ['POST', '/checkpoints', { missionId: 'nope', milestoneId: 'x', trigger: 't' }],
+      ['PATCH', '/missions/nope/todo-ledger/status', { status: 'ready' }],
+      ['POST', '/missions/nope/todo-events', {}],
+      ['POST', '/missions/nope/todos', { title: 't' }],
+      ['POST', '/missions/nope/todos/bulk', { todos: [{ title: 't' }] }],
+    ])('%s %s with %j is a 404', async (method, path, body) => {
+      const res = await req(method, path, body);
+      expect(res).toMatchObject({ status: 404, body: { error: { code: 'not_found' } } });
+      expect(res.body.error.message).not.toMatch(INTERNALS);
+    });
+
+    it('a failed write changes nothing', async () => {
+      const count = () => sqlJson('SELECT rescopes FROM milestones WHERE id = ?', [milestoneId])[0].rescopes,
+        contracts = () => sqlJson('SELECT id, superseded_by FROM validation_contracts ORDER BY id'),
+        before = { count: count(), contracts: contracts() };
+      expect((await req('POST', `/milestones/${milestoneId}/rescope`, { contractId: 'nope' })).status).toBe(404);
+      expect(count()).toBe(before.count);
+      const supersede = { newContract: {}, rescopeEvent: { reason: {} } };
+      expect((await req('POST', `/contracts/${contractId}/supersede`, supersede)).status).toBe(400);
+      expect(contracts()).toEqual(before.contracts);
+    });
+
+    it('stores no row without an id', async () => {
+      const cost = { id: null, missionId, agentSessionId: 's', model: 'm' },
+        verdict = {
+          id: null,
+          sessionId: 's',
+          milestoneId,
+          contractId,
+          validatorType: 'validator_scrutiny',
+          verdict: 'pass',
+          findings: 'x',
+          failedUnitIds: [],
+        };
+      expect((await req('POST', '/costs', cost)).status).toBe(200);
+      expect((await req('POST', '/verdicts', verdict)).body.id).toMatch(/^vv-/);
+      expect((await req('POST', '/verdicts', { ...verdict, id: 'mine' })).body.id).toBe('mine');
+      expect((await req('POST', '/sessions', { sessionId: '', agentType: 'w', missionId })).status).toBe(400);
+      for (const [table, column] of [
+        ['agent_sessions', 'session_id'],
+        ['cost_entries', 'id'],
+        ['validation_verdicts', 'id'],
+        ['todo_ledgers', 'mission_id'],
+      ]) {
+        expect(sqlJson(`SELECT * FROM ${table} WHERE ${column} IS NULL OR ${column} = ''`)).toEqual([]);
+      }
     });
 
     it('GET /health still works after all operations', async () => {

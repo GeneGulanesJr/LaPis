@@ -31,7 +31,7 @@ An observation is one saved memory: a title, a text, a type, a project, a scope 
 | Command | Purpose |
 | --- | --- |
 | `save --title T --content C [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--session-id ID] [--force]` | Save a memory. Defaults: type `manual`, scope `project`, no project, the latest session. If a memory with a similar title exists, nothing is saved: see [Duplicates](#duplicates). |
-| `save-classified --title T --content C [--classification auto\|guard\|moderate\|triage\|email] [--on-injection refuse\|save_as_security_block] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--force]` | Let a DecisionMCP service judge the text, then save it. Without that service it refuses short texts and relabels long ones: see [Classified saves](#classified-saves). |
+| `save-classified --title T --content C [--classification auto\|guard\|moderate\|triage\|email] [--on-injection refuse\|save_as_security_block] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--force]` | Let a DecisionMCP service judge the text, then save it. Without that service it saves unchecked, with a warning: see [Classified saves](#classified-saves). |
 | `update --id ID [--title T] [--content C] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--expires-at TIME] [--clear-expiry] [--current-project NAME] [--allow-cross-project]` | Change the given fields of a memory in place. The edit history keeps the old title, text, type, scope and expiry. |
 | `delete --id ID [--hard] [--current-project NAME] [--allow-cross-project]` | Hide a memory from search and context. `get` still shows it until a cleanup purges it after 30 days, but no command restores it. `--hard` removes it and its history from LaPis at once, but the text stays readable in the file `memory.db` until the next `lapis compact`. If it held a password or a key, run that right away, and change the password or key too. |
 | `get --id ID[,ID…] [--full-history true] [--session-id ID] [--current-project NAME] [--allow-cross-project]` | Show a memory in full, with edit history, relations and linked code. Several IDs return `{ memories, errors }`. Old values are cut to 200 characters unless you pass `--full-history true`; `--session-id` records that the memory was useful. |
@@ -53,17 +53,17 @@ Options that several commands share:
 - `--expires-in` takes hours, days, weeks or months of 30 days: `12h`, `7d`, `2w`, `1m`. `--expires-at` takes a UTC time as `YYYY-MM-DD HH:MM:SS` and does not check it: another format can count as expired already. An expired memory is gone from search and context, and the next cleanup (session end, `compact` or `dream`) deletes it for good.
 - `--project` ignores upper and lower case in `search`, but not in `context`, `brief` and the duplicate check.
 - `--current-project` makes `get`, `update` and `delete` refuse a memory of another project, unless it is personal or you add `--allow-cross-project`. The MCP tools always set it.
-- With `--token-budget`, `context` looks at up to three times `--limit` memories and shortens texts to fit. `--truncate-chars` sets how short; `--context-window` derives that from the model's window. `--deep` doubles the number of memories, but never goes above 30; it needs `--query`, `--topic-key` or all projects.
+- With `--token-budget`, `context` looks at up to three times `--limit` memories and shortens texts to fit. `--truncate-chars` sets how short; `--context-window` derives that from the model's window. `--deep` looks at twice as many memories; the token budget stays the same.
 
 ### Duplicates
 
-`save` compares the new title with 20 memories of the same type and project (of all projects when you give none): those with the same topic key first, then the newest. When two titles share 60% or more of their three-letter sequences (`dedup.warning_threshold`), nothing is saved. The answer then has `"status": "potential_duplicate"` and up to three `matches`; the exit code is still 0.
+`save` compares the new title with all memories of the same type and project (of all projects when you give none). When two titles share 60% or more of their three-letter sequences (`dedup.warning_threshold`), nothing is saved. The answer then has `"status": "potential_duplicate"` and up to three `matches`, the most similar first; the exit code is still 0.
 
 `update` the match, or save again with `--force`, which skips the check. LaPis never merges memories on save, and it does not compare their texts.
 
 ### How search works
 
-`search` uses the first 8 words of the query that count (`search.fts_terms`): no stop words, nothing shorter than three letters. It looks for them in title, text, type, project and topic key. Words must match whole: `retry` does not find `retries`.
+`search` uses the first 8 words of the query that count (`search.fts_terms`): no stop words, nothing shorter than three letters. It looks for them in title, text, type, project and topic key. Words must match whole: `retry` does not find `retries`. Upper and lower case and accents make no difference: `resume` finds `Résumé`. A query that is one piece of Chinese, Japanese or Thai text without spaces goes straight to step 4.
 
 1. Memories with every word come first.
 2. If they do not fill `--limit`, memories with more than half of the words follow. They have `partial: true` and a `snippet` instead of `content`. Session logs (`progress`, `accomplished`, `session_summary`) are left out of this group unless `--type` names them.
@@ -76,17 +76,17 @@ Within a group, the best `3 × limit` text matches (200 at most, `context.search
 
 ### Classified saves
 
-`save-classified` needs a running [DecisionMCP](https://github.com/GeneGulanesJr/DecisionMCP) service, which LaPis neither ships nor starts. It asks `http://127.0.0.1:8765` and waits 5 seconds at most; the `LAPIS_DECISIONMCP_*` [variables](CONFIGURATION.md#environment-variables) change that. The `memory-save-classified` tool of Pi and MCP runs this command.
+`save-classified` asks a [DecisionMCP](https://github.com/GeneGulanesJr/DecisionMCP) service, which LaPis neither ships nor starts, at `http://127.0.0.1:8765`. It waits 5 seconds at most; the `LAPIS_DECISIONMCP_*` [variables](CONFIGURATION.md#environment-variables) change that. The `memory-save-classified` tool of Pi and MCP runs this command.
 
 `auto` (default) picks the classifier: `email` when a line near the top is a mail header such as `Subject:`; `triage` for a ticket number, `Status:`, `Priority:` or `Severity:`; `guard` for one paragraph under 800 characters; `moderate` for the rest.
 
-| Classifier | Service answers | Service does not answer |
+| Classifier | Service judges the text | Service gets the text but gives no verdict |
 | --- | --- | --- |
 | `guard` | Saved, unless the text looks like a prompt injection. Then it is refused; with `--on-injection save_as_security_block` it is saved as a `bugfix` with topic key `security-blocks`. | Treated like an injection: refused by default. |
 | `moderate` | Saved, whatever the verdict. | Saved as a `bugfix` with topic key `moderation-blocks`. The [Dream Cycle](DREAM_CYCLE.md) merges three or more of these in one project. |
 | `triage`, `email` | Saved. | Saved, with a `decision_warning`. |
 
-`LAPIS_DECISIONMCP_ENABLED=false` skips the service: everything is saved as given, with a `decision_warning`. The verdict and its confidence are only reported, not stored. Without `--project` the memory goes to a project named `unknown`.
+If no service can be reached, or `LAPIS_DECISIONMCP_ENABLED=false` skips it, everything is saved as given, and a `decision_warning` says that the text was not classified and why. The verdict and its confidence are only reported, not stored. Without `--project` the memory goes to a project named `unknown`.
 
 ## Passive Capture
 
@@ -151,7 +151,7 @@ What `dupes`, `enrich-symbols` and `runtime-ingest` store is lost for every file
 - `risk` counts matches; it does not judge the change. `high` means five code matches or two duplicate warnings. `medium` means two code matches, four related files, or any duplicate warning or memory. If coverage marks one of the top three files as hot or warm, it goes up one level.
 - `recommended_action`: one sentence that names the symbol to extend or to start from, or says that nothing similar was found.
 
-Only the first 500 characters of the task are searched. Pi and Claude Code run a preflight by themselves when a prompt asks for a code change in an indexed repo, with the limits from [`context.preflight`](CONFIGURATION.md#context-budget-context). But a prompt that contains a word such as `file`, `module`, `path`, `hook`, `where`, `location`, `implementation`, `decision` or `choose` counts as a question and gets none, for example "Add a function that loads the config file". Then the agent has to run it.
+Only the first 500 characters of the task are searched. Pi and Claude Code run a preflight by themselves when a prompt asks for a code change in an indexed repo, with the limits from [`context.preflight`](CONFIGURATION.md#context-budget-context). They go by verbs such as `add`, `fix`, `change`, `move` or `remove`, so "Add a function that loads the config file" gets one. A prompt that only asks something gets none, for example "How do I add a hook?", and a task without such a verb can be missed. Then the agent has to run it.
 
 ### Audit findings
 
@@ -481,8 +481,8 @@ Markdown (`.md`, `.mdx`) and HTML (`.html`, `.htm`) files are split into section
 | `broken-links --repo X` | Links to a file or heading that does not exist. Web links are not checked. |
 | `glossary --repo X [--term T]` | One term or all of them. A term is written as `**Term** — definition`; `:` or `-` works too. If a term is defined twice, the first one counts. |
 | `code-examples --query Q --repo X [--lang L]` | Up to 10 fenced code blocks in Markdown that contain the text `Q`. `--lang` must equal the language after the fence. |
-| `tutorial-path --section ID --repo X` | Meant to follow a tutorial from step to step. At the moment it returns only the section you name. |
-| `doc-orphans --repo X [--include-same-doc true]` | Sections of heading level 2 and deeper that no other file links to. With `--include-same-doc true`, links from the same file count as well, and level 1 is listed too. |
+| `tutorial-path --section ID --repo X` | The way through a tutorial from this section on: the page that its `Next: [Title](page.md)` link names, then up to 5 later pages of the same series, such as `02-setup.md` after `01-install.md`. Of each page you get the first section with the same heading level. |
+| `doc-orphans --repo X [--include-same-doc]` | Sections of heading level 2 and deeper that no other file links to. With `--include-same-doc`, links from the same file count as well, and level 1 is listed too. |
 | `doc-coverage --repo X [--doc-repo Y]` | How many functions, methods and constants of code repo `X` the docs mention, as a heading or as `name(`. Lists up to 20 of each kind, documented and not. `Y` defaults to the doc repo with the same name. |
 | `stale-pages --repo X` | Docs changed or deleted since they were indexed. New files are not listed. |
 | `doc-duplicates --repo X` | Sections with exactly the same text. Headings without text of their own show up as one group. |
@@ -495,7 +495,7 @@ Ask a plain question; there are no search operators. Common words and words unde
 - If they are fewer than `--top`, sections with more than half of the words follow.
 - If no section has them all, you get sections with any of them, and the result says `"degraded": "or"`.
 
-Only whole words match, in upper or lower case: `refund` does not find `refunds`. Words with accented letters are often missed. The `description`, `entity` and `status` fields in a page's YAML header are searched too.
+Only whole words match: `refund` does not find `refunds`. Upper and lower case and accents make no difference. Chinese, Japanese and Thai have no spaces, so there a whole run of text counts as one word. The `description`, `entity` and `status` fields in a page's YAML header are searched too.
 
 `--level` is the heading level, 1 to 6. `--role` is LaPis' guess at the kind of section, from its heading and first lines: `tutorial`, `api`, `how_to`, `concept`, `troubleshooting`, `changelog`, `faq`, `example` or `other`, and in HTML also `navigation` or `landing`.
 
@@ -520,7 +520,7 @@ A link ties a memory to a code symbol or file. Its trust, from 0 to 1, falls whe
 | `related --id ID` | List the memories linked to the same symbols or files as this one, up to 5 for each. `--memory-id` means the same as `--id`. |
 | `record-recall --session-id ID --memory-id ID` | Mark a memory as recalled in a session, so that `session-end --auto true` raises its trust. The Dream Cycle does not count this as a recall. |
 
-If `sync-code-trust` fails with "Failed to run git diff", the commit of its last sync no longer exists, for example after a rewritten history or a fresh clone. Remove the repo with `remove-code-repo` and index it again; the links keep their trust.
+If the commit of the last sync no longer exists, for example after a rewritten history or a fresh clone, `sync-code-trust` starts over at HEAD like a first run. The answer says so (`"baseline_lost": true`): what changed in between is not checked, and no trust score changes.
 
 ### How trust changes
 
@@ -614,7 +614,7 @@ What is kept depends on how the command starts:
 
 pnpm, yarn and bun count like npm. The last two rows also keep up to 50 lines that mention an error, a warning, a TODO or the like, and leave shorter outputs whole.
 
-`lapis run` doesn't save the rest anywhere, so use `--raw` when you need it. It gives the command no input and reads the first 2,000,000 characters of each output stream (`"truncated": true` when there was more). After 120 seconds it kills the command and sets `"timedOut": true`. It exits with the command's own exit code, but with 0 when the command was killed.
+`lapis run` doesn't save the rest anywhere, so use `--raw` when you need it. It gives the command no input and reads the first 2,000,000 characters of each output stream (`"truncated": true` when there was more). After 120 seconds it kills the command and sets `"timedOut": true`. It exits with the command's own exit code. If a signal killed the command, that is 128 plus the signal's number, for example 137; after the timeout it is 124.
 
 The `output_compression.*` settings don't apply to `lapis run`. In Pi, the output of the `bash` tool is shortened by the same rules without a command: see [Output compression](CONFIGURATION.md#output-compression-output_compression).
 

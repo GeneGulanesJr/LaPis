@@ -199,6 +199,26 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   characters), and MCP no longer advertises `top: 20` for it, which means characters.
 - **Search snippets show the text around the match,** not the title. The HTTP API
   returned that snippet as `content`; it now returns the content.
+- **Prompts that ask for a code change get the existing code,** also when they name a
+  file, path, module or hook. "Add a function that loads the config file" counted as
+  a question. Plain questions such as "How do I add a route?" no longer get it.
+- **The duplicate check compares with every memory** of the same type and project, not
+  only the 20 newest, and names the most similar first.
+- **Search finds words with accents and in other alphabets,** in memories and docs.
+  `résumé parsing für Größe` was searched as `sum parsing`.
+- **`memory-load-context` with `deep` no longer returns fewer memories** than without.
+- **Trust sync recovers when the commit of its last sync is gone,** for example after a
+  rewritten history. It failed forever; now it starts over and says what it did not check.
+- **`save-classified` saves with a warning when no classifier can be reached.** It
+  refused every short text. A classifier that gets the text and finds an injection,
+  fails or stalls still leads to a refusal.
+- `lapis run` exits with 124 after its timeout, and with 128 plus the signal number when
+  its command was killed. It exited with 0.
+- `tutorial-path` returns the next pages of a tutorial; it always returned one section.
+  `doc-orphans --include-same-doc` works without the word `true`.
+- **HTTP API:** missing or taken fields are a 400 and unknown parents a 404, without SQL
+  in the message. A failed rescope no longer raises the count, and nothing is stored
+  without an id.
 - **Incremental reindexing no longer stalls.** One query compared every caller with
   every changed name: 79s for 360 files, now 0.1s. It also blocked every other
   write to the database for that long.

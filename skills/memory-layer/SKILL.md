@@ -42,7 +42,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `context --project NAME [--query TEXT]` — the project's most recalled memories, or those about the query, plus personal ones. Leaves out session logs.
 - `brief --project NAME [--style full]` — the last session's summary and a list of the project's memories.
 - `timeline --id ID` — what was saved just before and after a memory, in any project.
-- `save-classified --title T --content C --project NAME` — `save` after a check by a DecisionMCP service. If that service is not running, short texts are refused: use `save`.
+- `save-classified --title T --content C --project NAME` — `save` after a check by a DecisionMCP service. If that service is not running, it saves unchecked, with a `decision_warning`.
 - `create-workspace --name NAME`, `list-workspaces`, `archive-workspace --name NAME` — labels for projects. Saving, searching and context ignore them.
 
 ### Code Indexing

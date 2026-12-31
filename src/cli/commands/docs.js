@@ -37,7 +37,10 @@ function register(commands, deps) {
     _dispatchDoc(
       'doc-orphans',
       args.repo,
-      (r) => docIndexer.getOrphanSections(getDb(), r.id, { includeSameDoc: args['include-same-doc'] === 'true' }),
+      (r) =>
+        docIndexer.getOrphanSections(getDb(), r.id, {
+          includeSameDoc: args['include-same-doc'] === 'true' || args['include-same-doc'] === true,
+        }),
       dispatchDeps,
     );
   commands['doc-coverage'] = (args) => {

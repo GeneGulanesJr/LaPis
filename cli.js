@@ -224,7 +224,7 @@ const { sqlJson, sqlRun, ensureDb, getDb, jsonOut, parseArgs, MemoryError } = re
         jsonOut(result);
       }
 
-      process.exit(result.exitCode ?? 0);
+      process.exit(result.exitCode);
       return;
     }
 

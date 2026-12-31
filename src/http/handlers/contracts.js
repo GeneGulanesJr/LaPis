@@ -1,4 +1,4 @@
-const { jsonOk, jsonCreated } = require('../errors');
+const { jsonOk, jsonCreated, jsonError } = require('../errors');
 
 function createContract(repo) {
   return async (req, res, ctx) => {
@@ -20,8 +20,10 @@ function supersedeContract(repo) {
   return async (req, res, ctx) => {
     const { newContract, rescopeEvent } = ctx.body,
       id = `vc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      rows = repo.supersedeContract({ oldId: ctx.params.oldId, newId: id, newContract, rescopeEvent }),
-      row = rows[0] || { id, version: 2, content: newContract };
+      [row] = repo.supersedeContract({ oldId: ctx.params.oldId, newId: id, newContract, rescopeEvent });
+    if (!row) {
+      return jsonError(res, 404, 'not_found', 'Contract not found');
+    }
     jsonCreated(res, {
       ...row,
       supersedes: row.supersedes || null,

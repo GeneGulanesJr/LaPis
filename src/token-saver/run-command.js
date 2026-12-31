@@ -1,5 +1,6 @@
 const { spawn, spawnSync } = require('child_process'),
   fs = require('fs'),
+  os = require('os'),
   path = require('path'),
   DEFAULT_TIMEOUT_MS = 120000,
   DEFAULT_MAX_BUFFER_CHARS = 2_000_000;
@@ -171,12 +172,13 @@ function runCommand(commandArgs, options = {}) {
       }
     }, timeoutMs);
 
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
       resolve({
         stdout,
         stderr,
-        exitCode: killed ? null : (code ?? 0),
+        // Like a shell: 124 after a timeout, 128 plus its number after a signal.
+        exitCode: killed ? 124 : (code ?? 128 + os.constants.signals[signal]),
         truncated,
         timedOut: killed,
       });

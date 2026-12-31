@@ -154,6 +154,58 @@ describe('doc-index focused modules', () => {
         expect(results[0].snippet).toBe('description: Turnstile ledger entity: src/kiosk.ts status: stub Body.');
       }
     });
+
+    it('doc-orphans counts links in the same file with --include-same-doc, bare or as "true"', async () => {
+      write('a.md', '# A\n\nSee [B](#b).\n\n## B\n\nx\n');
+      await repos.indexDocs(db, root, 'docorphans');
+      const { dispatch } = require('../src/cli/gateway'),
+        orphans = async (args) => (await dispatch('doc-orphans', { repo: 'docorphans', ...args })).orphans;
+      expect((await orphans({})).map((o) => o.title)).toEqual(['B']);
+      expect((await orphans({ 'include-same-doc': 'true' })).map((o) => o.title)).toEqual(['A']);
+      expect((await orphans({ 'include-same-doc': true })).map((o) => o.title)).toEqual(['A']);
+      expect((await orphans({ 'include-same-doc': 'false' })).map((o) => o.title)).toEqual(['B']);
+    });
+
+    it('follows a tutorial by its Next link and its numbered files', async () => {
+      const page = (title, next = '') => `# ${title}\n\nText.\n${next}\n## Details\n\nMore.\n`;
+      write('setup/1-install.md', page('Install', '\nNext: [Configure](./2-configure.md#configure)\n'));
+      write('setup/2-configure.md', page('Configure'));
+      write('setup/3-links.md', page('Links', '\nNext: [`FAQ`](../faq.md)\n'));
+      write('setup/10-deploy.md', page('Deploy'));
+      write('other/2-elsewhere.md', page('Elsewhere'));
+      write('faq.md', page('FAQ'));
+      await repos.indexDocs(db, root, 'doctutorial');
+      await repos.indexDocs(db, path.join(root, 'other'), 'doctutorial-other');
+      const id = (name) => db.prepare('SELECT id FROM doc_repos WHERE name = ?').get(name).id,
+        section = (file, title) =>
+          db
+            .prepare(
+              'SELECT s.id FROM doc_sections s JOIN doc_files f ON f.id = s.file_id WHERE f.repo_id = ? AND f.path = ? AND s.title = ?',
+            )
+            .get(id('doctutorial'), path.join(...file.split('/')), title).id,
+        chain = (file, title) =>
+          analytics.getTutorialPath(db, id('doctutorial'), section(file, title)).chain.map((c) => c.title);
+
+      expect(chain('setup/1-install.md', 'Install')).toEqual(['Install', 'Configure', 'Links', 'Deploy']);
+      expect(chain('setup/3-links.md', 'Links')).toEqual(['Links', 'FAQ', 'Deploy']);
+      expect(chain('setup/3-links.md', 'Details')).toEqual(['Details', 'Details']);
+      expect(chain('faq.md', 'FAQ')).toEqual(['FAQ']);
+      expect(
+        analytics.getTutorialPath(db, id('doctutorial-other'), section('setup/1-install.md', 'Install')).error,
+      ).toContain('not found');
+    });
+
+    it('finds words with letters outside a to z', async () => {
+      write('de.md', '# Änderung der Größe\n\nDie Straße prüfen.\n');
+      write('ru.md', '# Поиск\n\nИсправить буквы.\n');
+      write('trap.md', '# Sum\n\nder gr e\n');
+      await repos.indexDocs(db, root, 'docletters');
+      const id = db.prepare("SELECT id FROM doc_repos WHERE name = 'docletters'").get().id,
+        titles = (query) => analytics.searchDocs(db, id, query).results.map((r) => r.title);
+      expect(titles('Größe der Änderung')).toEqual(['Änderung der Größe']);
+      expect(titles('STRAßE')).toEqual(['Änderung der Größe']);
+      expect(titles('поиск: буквы')).toEqual(['Поиск']);
+    });
   });
 
   it('extracts glossary terms from definition-style bold text', () => {

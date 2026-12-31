@@ -7,6 +7,7 @@ const fs = require('fs'),
   dbModule = require('../db'),
   codeCmd = require('../commands/code-impl'),
   { syncCodeTrust } = require('../src/trust-sync/symbol-links'),
+  { detectChangedSymbols } = require('../src/trust-sync/change-detector'),
   { createTrustSyncRepository } = require('../src/platform/storage/repositories/trust-sync');
 
 function git(cwd, ...args) {
@@ -70,6 +71,45 @@ describe('trust-sync and reindex keep separate baselines (#386)', () => {
     await codeCmd.reindexRepo({ repo: 'r386b' });
     expect(indexedHead('r386b')).toBe(after);
     expect(trustSync('r386b').message).toBe('HEAD unchanged, nothing to sync');
+  });
+
+  it('starts over when the last synced commit is gone, without touching trust', async () => {
+    const trust = () => dbModule.sqlJson('SELECT trust_score FROM symbol_links')[0].trust_score;
+    await codeCmd.indexRepo({ path: repoDir, name: 'gone' });
+    trustSync('gone');
+    dbModule.sqlRun(
+      "INSERT INTO symbol_links (memory_id, symbol_id, symbol_path, trust_score, repo) VALUES ('1', 'alpha', 'a.js', 0.8, 'gone')",
+    );
+    const lost = git(repoDir, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(repoDir, 'a.js'), 'function alpha() {\n  return 2;\n}\n');
+    git(repoDir, 'commit', '-q', '-a', '--amend', '-m', 'one, amended');
+    git(repoDir, 'reflog', 'expire', '--expire=now', '--all');
+    git(repoDir, 'gc', '-q', '--prune=now');
+
+    const head = git(repoDir, 'rev-parse', 'HEAD'),
+      r = trustSync('gone');
+    expect(r).toMatchObject({ ok: true, baseline_lost: true, old_head: lost, new_head: head });
+    expect(r.message).toContain('not checked');
+    expect(trust()).toBe(0.8);
+    expect(trustSync('gone').message).toBe('HEAD unchanged, nothing to sync');
+
+    // From here on it works as before.
+    fs.writeFileSync(path.join(repoDir, 'a.js'), 'function alpha() {\n  return 3;\n}\n');
+    git(repoDir, 'commit', '-q', '-am', 'two');
+    expect(trustSync('gone')).toMatchObject({ changed_files: 1, old_head: head });
+    expect(trust()).toBeCloseTo(0.5);
+  });
+
+  it('keeps the baseline when git diff fails for another reason', async () => {
+    const { before } = await setupAndCommit('r386c'),
+      deps = { jsonErrNoExit: (msg) => ({ error: msg }), sqlJson: dbModule.sqlJson, sqlRun: dbModule.sqlRun };
+    // An unreadable object store: HEAD resolves and the commit exists, but its tree does not.
+    const tree = git(repoDir, 'rev-parse', 'HEAD^{tree}');
+    fs.rmSync(path.join(repoDir, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), { force: true });
+    expect(detectChangedSymbols(deps, 'r386c').error).toEqual({
+      error: 'Failed to run git diff to determine changed files',
+    });
+    expect(dbModule.sqlJson("SELECT trust_head FROM code_repos WHERE name = 'r386c'")[0].trust_head).toBe(before);
   });
 });
 

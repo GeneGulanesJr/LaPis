@@ -121,6 +121,18 @@ describe('rich context injection', () => {
     expect(content).toContain('What: Use FTS5 Why: No external deps Where: search.js');
   });
 
+  test('runs preflight for a request to change the current code, and only gives advice for a question', async () => {
+    const repo = { name: 'TestRepo', path: process.cwd(), file_count: 100, symbol_count: 500 },
+      commands = async (prompt) => {
+        const deps = buildDeps({ getKnownRepos: vi.fn().mockResolvedValue([repo]) });
+        await extractHandler(deps)({ prompt }, { cwd: process.cwd() });
+        return deps.mem.mock.calls.map(([cmd]) => cmd);
+      };
+
+    expect(await commands('Refactor the current code of the parser to use async file reads')).toContain('preflight');
+    expect(await commands('What does the current code of the parser return?')).toEqual([]);
+  });
+
   test('suppresses stale warning for historical prompts', async () => {
     const deps = buildDeps({
         mem: vi.fn().mockResolvedValue({

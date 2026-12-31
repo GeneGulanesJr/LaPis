@@ -20,7 +20,7 @@ function searchMemory(deps) {
       parsedLimit = Number.parseInt(limit, 10),
       safeLimit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? String(Math.min(parsedLimit, 100)) : '10',
       result = search(searchDeps, {
-        query,
+        query: String(query ?? ''),
         limit: safeLimit,
         // The underlying search supports these filters; dropping them made
         // Every route search cross-project silently (#304).

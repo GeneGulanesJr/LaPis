@@ -2,6 +2,7 @@ function createAurexRepository(deps) {
   const { sqlJson, sqlRun } = deps,
     // Read-merge-write methods hold the write lock from read to write, so two
     // Processes updating one todo cannot drop each other's change.
+    // Methods that write several rows get their transaction at the end of this function.
     withTx = deps.withTransaction || require('../../../../db').withTransaction,
     repository = {
       // --- Missions ---
@@ -150,9 +151,12 @@ function createAurexRepository(deps) {
         return sqlJson('SELECT * FROM validation_contracts WHERE id = ?', [id]);
       },
       supersedeContract({ oldId, newId, milestoneId, newContract, rescopeEvent }) {
-        const existing = sqlJson('SELECT version, milestone_id FROM validation_contracts WHERE id = ?', [oldId]),
-          version = (existing.length > 0 ? existing[0].version : 0) + 1,
-          mid = milestoneId || (existing.length > 0 ? existing[0].milestone_id : null);
+        const [existing] = sqlJson('SELECT version, milestone_id FROM validation_contracts WHERE id = ?', [oldId]);
+        if (!existing) {
+          return [];
+        }
+        const version = existing.version + 1,
+          mid = milestoneId || existing.milestone_id;
         sqlRun(
           'INSERT INTO validation_contracts (id, milestone_id, version, content, supersedes) VALUES (?, ?, ?, ?, ?)',
           [
@@ -333,7 +337,7 @@ function createAurexRepository(deps) {
           [
             `re-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             milestoneId,
-            event.contractId || '',
+            event.contractId || null,
             event.reason || '',
             event.previousScope || '',
             event.newScope || '',
@@ -442,13 +446,16 @@ function createAurexRepository(deps) {
       setMissionLedgerStatus(missionId, status) {
         assertInSet(status, MISSION_LEDGER_STATUSES, 'status');
         const current = this.getMissionLedger(missionId)[0];
+        if (!current) {
+          return [];
+        }
         sqlRun("UPDATE todo_ledgers SET status = ?, updated_at = datetime('now') WHERE mission_id = ?", [
           status,
           missionId,
         ]);
         this.recordMissionEvent(missionId, {
           eventType: 'mission_status_changed',
-          payload: { from: current?.status || null, to: status },
+          payload: { from: current.status, to: status },
         });
         return this.getMissionLedger(missionId);
       },
@@ -768,6 +775,22 @@ function createAurexRepository(deps) {
         return sqlJson('SELECT * FROM missions');
       },
     };
+
+  // A record and its event, or two records that belong together: all of it or nothing.
+  for (const name of [
+    'supersedeContract',
+    'logRescope',
+    'createMissionLedger',
+    'updateMissionLedger',
+    'setMissionLedgerStatus',
+    'createTodo',
+    'setTodoStatus',
+    'assignTodo',
+    'claimNextReadyTodo',
+  ]) {
+    const write = repository[name];
+    repository[name] = (...args) => withTx(() => write.apply(repository, args));
+  }
 
   return Object.freeze(repository);
 }
