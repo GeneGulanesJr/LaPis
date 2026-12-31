@@ -119,6 +119,18 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Added
 
+- **Project brief at session start (`context.brief`: `off`, `index`, `full`; off
+  by default).** A session started with at most three memories, the ones recalled
+  most often, and the budget was the same at 160k and at 1M. The brief holds the
+  last session's summary and the project's memories, ranked by type and then
+  newest first: `index` lists one line per memory (up to 5,000 tokens), `full`
+  adds decisions and architecture notes in full (1.5% of the window, up to 15,000
+  tokens). Pi attaches it to the first prompt and again after compaction; Claude
+  Code gets a shorter one at session start. `memory-load-context` without a topic
+  returns it on demand (MCP and Pi), and so does the new `brief` command.
+- **Benchmark for the brief** (`bench-pi-realworld.js --brief`): five tasks whose
+  hidden checks test earlier decisions that the prompt does not mention, in a
+  project with about 190 memories. `--self-test` checks the checks.
 - **Check results for everyday projects, with a stop gate (on by default).**
   When the agent runs `tsc`, ESLint, Vitest, Jest or pytest (directly or via
   `npm test`/`lint`/`typecheck`), Claude Code and Pi record the result
