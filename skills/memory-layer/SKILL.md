@@ -201,7 +201,7 @@ In Pi, don't do these by hand:
 
 ### What Can Stop or Mislead You
 
-- **Check gate** (`LaPis check gate: not done yet`, at most 3 times per session): you edited files after the last `tsc`, ESLint, Vitest, Jest or pytest run, or left new failures. Run the check again, not through a pipe, and pytest without `-q`: LaPis can't read those. `memory-code` mode `proof-state` shows what it has on record. If a failure isn't yours, tell the user.
+- **Check gate** (`LaPis check gate: not done yet`, at most 3 times per session): you edited files after the last `tsc`, ESLint, Vitest, Jest or pytest run, or left new failures. Run the check again, in the foreground and not through a pipe. `memory-code` mode `proof-state` shows what it has on record. If a failure isn't yours, tell the user.
 - **Guardrails**, only if the user turned them on. A whole-file `read` is refused: call `memory-code` with `mode: outline` and that `file` first, or read a part with `offset` and `limit`. A broad `grep` or `find` is refused: use `memory-code` with `mode: search`, or grep for one quoted name.
 - **Compressed output** starts with `[Output compressed: …]` and names the file with the full text. Read that file if you miss something.
 - **Memories of another project**: `memory-search` looks in all projects when this one has no match, and doesn't say so. `memory-get` shows which project a memory belongs to.

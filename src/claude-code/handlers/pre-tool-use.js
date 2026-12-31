@@ -151,7 +151,7 @@ function searchGuardrail({ input, repos, cwd, state }) {
   }
   return deny(
     `Broad code search detected in indexed repo "${repo.name}". Use \`memory-code\` instead of Grep:\n` +
-      `• \`memory-code search --repo ${repo.name} --query <query>\` — find code symbols semantically\n` +
+      `• \`memory-code search --repo ${repo.name} --query <query>\` — find code by words from names, comments and code\n` +
       `• \`memory-code outline --repo ${repo.name} --file <path>\` — file structure\n` +
       `• \`memory-code callers --repo ${repo.name} --symbol <name>\` — call hierarchy\n` +
       `For a single-symbol lookup, scope Grep to one file or use a plain symbol pattern (no regex).`,

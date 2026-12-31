@@ -773,6 +773,27 @@ describe('claude-code doctor', () => {
     expect(checks.find((c) => c.name === 'hooks config').ok).toBe(false);
   });
 
+  test('flags two installs that make every hook run twice', async () => {
+    const io = makeIo(),
+      hooks = () => doctor.runDoctor([], makeDoctorIo(io)).checks.find((c) => c.name === 'hooks config');
+    await runInstall(['--global'], io);
+    await runInstall(['--bin', path.join(io.root, 'clone', 'memory-store.js')], io);
+    expect(hooks()).toMatchObject({ ok: false, detail: expect.stringContaining('every hook runs twice') });
+
+    await runInstall([], io); // the same command as for all projects: Claude Code runs it once
+    expect(hooks().ok).toBe(true);
+  });
+
+  test('checks the server that Claude Code uses when two scopes have one: the local one', async () => {
+    const io = makeIo(),
+      files = install.configPaths(io);
+    await runInstall([], io);
+    const project = fs.readFileSync(files.projectMcp, 'utf8');
+    await runInstall(['--bin', path.join(io.root, 'clone', 'memory-store.js')], io);
+    fs.writeFileSync(files.projectMcp, project, 'utf8'); // a teammate's commit brings it back
+    expect(doctor.findMcpEntry(files, 'lapis', io.cwd).scope).toBe('local');
+  });
+
   test('flags an MCP command that does not resolve on PATH', async () => {
     const io = makeIo();
     await runInstall([], io); // Npx entry, but no npx on the fake PATH

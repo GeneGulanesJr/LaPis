@@ -129,6 +129,26 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 - **Prompts in a Claude Code summary are the ones a person typed.** Compaction
   summaries and "Tool loaded." counted as prompts, and a message typed while the
   agent was working was listed under its wrapper text.
+- **A clean `npm test` satisfies the check gate, however long its output.** Claude Code
+  cuts output after 30,000 characters, and the totals at its end never reached LaPis. It
+  reads them from the file that Claude Code saves now.
+- **Runs that failed no longer count as clean:** a Vitest run with an unhandled error, a
+  full Vitest, Jest or pytest-cov run with too little coverage, a pytest run in which no
+  test ran, and a check that has only started in the background.
+- `pytest -q` is recorded.
+- The check gate no longer asks about test files that you deleted, or about a checker that
+  `package.json` dropped.
+- The summary of a killed Claude Code session keeps the final reply after the check gate
+  sent Claude back. It kept the rejected one.
+- **Installing LaPis for Claude Code in another way no longer runs every hook twice.** The
+  new install replaces the earlier one in the project. A settings file in git and the
+  install for all projects stay; then `install` and `doctor` say that hooks run twice.
+- **`memory-code` over MCP uses the repo you work in when `repo` is left out,** as its
+  description says. Most modes failed with `Missing --repo`. A `search` without `repo` no
+  longer covers your other repos.
+- `memory-code` over MCP warns when the repo has commits that the index hasn't seen.
+- The read and search guards in Hermes name the tool as Hermes does. The `CLAUDE.md` text
+  no longer calls the code search semantic: run `lapis claude-code install` again.
 - **Pi starts every session from a clean state.** Memories saved, recall feedback,
   checkpoint and dream counters of the previous session leaked into the next one.
 - **Recovering a crashed session no longer hides the latest handoff.** The recovered
