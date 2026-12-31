@@ -2,8 +2,6 @@
 
 Every page of the documentation, grouped by what you want to do. New to LaPis? Read the [README](../README.md), then follow the [tutorial](TUTORIAL.md).
 
-The pages describe the `main` branch. The npm release, which `npx` installs, [differs](../README.md#supported-integrations).
-
 ## Integration transports
 
 LaPis has one backend and four ways to connect an agent to it:

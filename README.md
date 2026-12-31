@@ -32,8 +32,6 @@ Node.js 20 or newer. npm downloads a prebuilt SQLite module (`better-sqlite3`); 
 
 ## Supported Integrations
 
-> **Version note.** These pages describe the `main` branch, which `pi install` gives you. The `npx` commands below install release 1.4.0, which differs: its guardrails are on, so agents are refused whole-file reads of indexed code until you set `LAPIS_GUARDRAILS=0`; `index-docs` also stores files that git ignores; a killed session leaves no summary; and the tools in Hermes use a [database of their own](docs/HERMES.md#lapis_home).
-
 ### Pi Coding Agent Persistent Memory
 
 The native Pi extension adds matching memories to your prompts, keeps a summary of each session, and gives the agent tools for memory, code and docs. Install it with the [Quick Start](#quick-start) command above.
@@ -173,7 +171,7 @@ The LaPis landing page is in [`website/`](website/), a static site without a bui
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) - settings, environment variables, the database and what is stored.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) - setup, checks and releases, for changes to LaPis itself.
 
-The [glossary](docs/CONFIGURATION.md#glossary) explains words such as hook, trust and Dream Cycle. The pages describe the `main` branch; the npm release [differs](#supported-integrations).
+The [glossary](docs/CONFIGURATION.md#glossary) explains words such as hook, trust and Dream Cycle.
 
 ## FAQ
 

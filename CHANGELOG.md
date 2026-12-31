@@ -6,19 +6,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Removed
+## [1.5.0] - 2027-01-01
 
-- **The Pi compaction planner** (`compaction.judg*` settings, `PI_COMPACTION_JUDG*`
-  and `DECISION_COMPACTION_ENABLED` variables, custom `judgPath` strategies). It was
-  off by default. When on, it replaced Pi's own compaction summary with one that only
-  counted messages. The settings are ignored now. The check after a compaction
-  (`DECISION_ENABLED`) stays.
-- **The AI step of CrossHash,** the experimental Rust engine. It asked a language
-  model to guess links between repositories, was on by default, and sent names and
-  signatures of exported code to z.ai, even without an API key. Gone with it are
-  `--no-ai`, `--force-ai`, `--validate`, `feedback`, `ai-stats`, `/v1/feedback`,
-  `/v1/ai-stats`, `crosshash_feedback` and the `[ai]` settings. Existing databases
-  still open and keep the links it added.
+**Updating from 1.4.0:**
+
+- Run `lapis reindex-repo --repo <name> --mode full` once per repo. Until then an index
+  keeps its old symbols and values.
+- If you use Hermes, run `lapis hermes install` again. Memories that it saved before stay
+  in their old file.
+- Run `lapis claude-code install` again for the new `CLAUDE.md` text and for memory in
+  forked sessions.
+- Guardrails are off now. `"tool_guardrails": { "enabled": true }` turns them on again.
+- A mistake in `config.jsonc` now stops LaPis and names the place. Before, LaPis silently
+  used the defaults.
+
+### Added
+
+- **`memory-code source`** (Pi and MCP) returns the code of one or more symbols by
+  name or `Class.method` in one call, within the token budget. Line numbers follow
+  the file on disk, and code that changed since it was indexed is marked.
+- **`memory-get` reads several memories in one call** (`ids`).
+- **The code index refreshes itself.** Claude Code built an index once and never
+  updated it. Each session start now runs `reindex-repo --mode incremental` in the
+  background. `auto_index.enabled` switches it off.
+- **LaPis uses the guide files a repo keeps for agents** (Claude Code, Pi and
+  MCP). For a file with a card in the repo's system map (the `icm-architect`
+  skill), `coding-context` and the block injected before an edit show the card:
+  what it is, what a change **Hits** and **Does not hit**, whether it is a stub,
+  leftover or ghost, and whether its source was committed again since it was
+  verified. They also name the nearest `CONTEXT.md` above the file, and the
+  session-start block points to the map in one line. Cards are read from disk, so
+  they work without an index and for files the code index does not have. LaPis
+  never edits a map, and a repo without one gets the same output as before.
+- **The current repo's docs are indexed in the background** (Claude Code). Each
+  session start builds the doc index, or refreshes it when a doc file changed. An
+  index made by hand is left alone. `auto_index.enabled` switches this off too.
+- **`memory-doc search` finds a page by the `description`, `entity` and `status`
+  in its header.**
+- **Project brief at session start (`context.brief`: `off`, `index`, `full`; off
+  by default).** A session started with at most three memories, the ones recalled
+  most often, and the budget was the same at 160k and at 1M. The brief holds the
+  last session's summary and the project's memories, ranked by type and then
+  newest first: `index` lists one line per memory (up to 5,000 tokens), `full`
+  adds decisions and architecture notes in full (1.5% of the window, up to 15,000
+  tokens). Pi attaches it to the first prompt and again after compaction; Claude
+  Code gets a shorter one at session start. `memory-load-context` without a topic
+  returns it on demand (MCP and Pi), and so does the new `brief` command.
+  It stays off because the benefit is not proven: over 45 sessions the model kept
+  77 of 78 needed decisions with `full`, 72 with `index` and 65 without a brief,
+  short of the rule fixed beforehand
+  (`docs/benchmarks/2026-12-31-session-brief.md`).
+- **Benchmark for the brief** (`bench-pi-realworld.js --brief`): five tasks whose
+  hidden checks test earlier decisions that the prompt does not mention, in a
+  project with about 190 memories. `--self-test` checks the checks, and
+  `compare-briefs.js` judges the runs by a rule fixed beforehand.
 
 ### Changed
 
@@ -65,7 +106,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   "always `memory-search` before `memory-save`", because `memory-save` checks
   for duplicates itself. Re-run `lapis claude-code install` to refresh an
   existing CLAUDE.md block.
-
 - **Context budgets are sized for 200k–1M models instead of 2k–8k.** The new
   `context` config block (`LAPIS_CONTEXT_*` env vars) replaces the old
   constants: 12 000 injected chars (was 1800), 8000-token context budget (was
@@ -119,6 +159,24 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 - Docs: every page was checked against the code and corrected, and Pi has a guide of
   its own, `docs/PI.md`. The README gives new benchmark figures and the license in
   `LICENSE`, MIT.
+
+### Removed
+
+- **The Pi compaction planner** (`compaction.judg*` settings, `PI_COMPACTION_JUDG*`
+  and `DECISION_COMPACTION_ENABLED` variables, custom `judgPath` strategies). It was
+  off by default. When on, it replaced Pi's own compaction summary with one that only
+  counted messages. The settings are ignored now. The check after a compaction
+  (`DECISION_ENABLED`) stays.
+- **The AI step of CrossHash,** the experimental Rust engine. It asked a language
+  model to guess links between repositories, was on by default, and sent names and
+  signatures of exported code to z.ai, even without an API key. Gone with it are
+  `--no-ai`, `--force-ai`, `--validate`, `feedback`, `ai-stats`, `/v1/feedback`,
+  `/v1/ai-stats`, `crosshash_feedback` and the `[ai]` settings. Existing databases
+  still open and keep the links it added.
+- **The every-5th-call "💡 Memory reminder"** (Pi `context` hook and Claude
+  Code `UserPromptSubmit`), along with its `callsSinceLastMemory` /
+  `lastMemoryToolCall` session counters and the `memory-reminder-reset`
+  PreToolUse role. Its only effect was to prompt memory-tool calls nobody needed.
 
 ### Fixed
 
@@ -321,53 +379,12 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 - The install command on the website is readable; it was dark text on dark blue.
 - `package.json` names the MIT license, like `LICENSE`. It said ISC.
 
-### Removed
+## [1.4.0] - 2026-11-05
 
-- **The every-5th-call "💡 Memory reminder"** (Pi `context` hook and Claude
-  Code `UserPromptSubmit`), along with its `callsSinceLastMemory` /
-  `lastMemoryToolCall` session counters and the `memory-reminder-reset`
-  PreToolUse role. Its only effect was to prompt memory-tool calls nobody needed.
+Includes 1.3.0 and 1.3.1 of 2026-09-25.
 
 ### Added
 
-- **`memory-code source`** (Pi and MCP) returns the code of one or more symbols by
-  name or `Class.method` in one call, within the token budget. Line numbers follow
-  the file on disk, and code that changed since it was indexed is marked.
-- **`memory-get` reads several memories in one call** (`ids`).
-- **The code index refreshes itself.** Claude Code built an index once and never
-  updated it. Each session start now runs `reindex-repo --mode incremental` in the
-  background. `auto_index.enabled` switches it off.
-- **LaPis uses the guide files a repo keeps for agents** (Claude Code, Pi and
-  MCP). For a file with a card in the repo's system map (the `icm-architect`
-  skill), `coding-context` and the block injected before an edit show the card:
-  what it is, what a change **Hits** and **Does not hit**, whether it is a stub,
-  leftover or ghost, and whether its source was committed again since it was
-  verified. They also name the nearest `CONTEXT.md` above the file, and the
-  session-start block points to the map in one line. Cards are read from disk, so
-  they work without an index and for files the code index does not have. LaPis
-  never edits a map, and a repo without one gets the same output as before.
-- **The current repo's docs are indexed in the background** (Claude Code). Each
-  session start builds the doc index, or refreshes it when a doc file changed. An
-  index made by hand is left alone. `auto_index.enabled` switches this off too.
-- **`memory-doc search` finds a page by the `description`, `entity` and `status`
-  in its header.**
-- **Project brief at session start (`context.brief`: `off`, `index`, `full`; off
-  by default).** A session started with at most three memories, the ones recalled
-  most often, and the budget was the same at 160k and at 1M. The brief holds the
-  last session's summary and the project's memories, ranked by type and then
-  newest first: `index` lists one line per memory (up to 5,000 tokens), `full`
-  adds decisions and architecture notes in full (1.5% of the window, up to 15,000
-  tokens). Pi attaches it to the first prompt and again after compaction; Claude
-  Code gets a shorter one at session start. `memory-load-context` without a topic
-  returns it on demand (MCP and Pi), and so does the new `brief` command.
-  It stays off because the benefit is not proven: over 45 sessions the model kept
-  77 of 78 needed decisions with `full`, 72 with `index` and 65 without a brief,
-  short of the rule fixed beforehand
-  (`docs/benchmarks/2026-12-31-session-brief.md`).
-- **Benchmark for the brief** (`bench-pi-realworld.js --brief`): five tasks whose
-  hidden checks test earlier decisions that the prompt does not mention, in a
-  project with about 190 memories. `--self-test` checks the checks, and
-  `compare-briefs.js` judges the runs by a rule fixed beforehand.
 - **Check results for everyday projects, with a stop gate (on by default).**
   When the agent runs `tsc`, ESLint, Vitest, Jest or pytest (directly or via
   `npm test`/`lint`/`typecheck`), Claude Code and Pi record the result
@@ -410,7 +427,6 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   probabilities, latency — no memory or prompt text) goes to
   `~/.pi/memory/judgment.log` (`LAPIS_JUDGE_LOG`). See
   [`docs/JUDGMENT.md`](docs/JUDGMENT.md#claude-code-prompt-filter).
-
 - `memory-save-classified` tool — atomic LaPis memory-save + LayaMCP
   classification. Refuses prompt injections by default. New module
   `src/memory-domain/laya-mcp.js` provides the LayaMCP HTTP client.
@@ -433,7 +449,6 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 - **Regex auto-saves are hints, not facts (Claude Code, Pi, Hermes).** Passive
   auto-saves expire after 7 days and are never injected into prompts or
   cross-project suggestions (still searchable).
-
 - **Judgment surfaces: one capped request, no retries, a log line.** Every
   surface (`recall`, `dedupe`, `trust`, `guard`, `autosave`, `dream`, `context`)
   now caps each request at `judgment.surface_timeout_ms` (default 2000;
@@ -446,7 +461,6 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   `src/judgment/log.js`. The surface checks also honor
   `LAPIS_JUDGE_LOCAL_ONLY=1` (off = no request and no log line). Measured live
   (d1-ultra, 20 calls each): about 0.35–0.45 s median, 0.5–0.6 s p90 per call.
-
 - **Judgment backend: TypeSafe → Liquid AI Decisions API; "jev" renamed
   "decision".** The judgment adapter and the memory-layer extension client now
   call `POST https://api.liquid.ai/decisions/v1/systemone` with
@@ -461,7 +475,6 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   `decisionSelected` / `dreamDecisionReview` / `decision`. A one-option
   choice, which the Decisions API rejects, is answered locally without a call.
   The extension client now sends the real `/systemone` request shape.
-
 - **`index-repo` refuses non-codebase directories** — plain directories with
   no git history and no code are rejected by a repo guard instead of indexing
   nothing useful (test fixtures now need `git init`) (#362).
@@ -494,7 +507,6 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   blocked grep/`find`.
 - **Injected "Code index: undefined files / undefined symbols".** The known-repo
   list now carries `file_count` / `symbol_count`.
-
 - **Judgment `context` selection never ran.** `buildJudge` in
   `src/memory-domain/context-decision.js` returned the `createJudge()` object
   instead of its `judge` function, so every gateway `context` selection threw
@@ -538,7 +550,6 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   `correction_<i>`) named in its instructions, as `context` does since the fix
   above. `dedupe` also looks up the existing memory's content (read-only); the
   trigram matches carried titles only.
-
 - **Search** — a corrupted FTS index self-heals (rebuild once and retry)
   instead of failing searches; multi-word natural-language queries that
   FTS-AND and the LIKE fallback would zero out are retried once with OR
