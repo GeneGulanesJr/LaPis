@@ -27,7 +27,6 @@ module.exports = {
   buildImportGraphForFiles: legacy.buildImportGraphForFiles,
   buildCallGraphForFiles: legacy.buildCallGraphForFiles,
   buildComplexityForFiles: legacy.buildComplexityForFiles,
-  clearPageRankCache: legacy.clearPageRankCache,
   buildExtendsEdges: legacy.buildExtendsEdges,
   buildImplementsEdges: legacy.buildImplementsEdges,
   buildReexportEdges: legacy.buildReexportEdges,

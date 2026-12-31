@@ -46,7 +46,6 @@ module.exports = {
 
   // PageRank
   buildPageRank: _coupling.buildPageRank,
-  clearPageRankCache: _coupling.clearPageRankCache,
 
   // Symbol importance
   getSymbolImportance: _coupling.getSymbolImportance,

@@ -140,6 +140,35 @@ describe('code-analysis audit fixes', () => {
   }, 120000);
 });
 
+describe('importance and winnow in a process that keeps running', () => {
+  it('rank the new index after another process reindexed, and reuse the ranking until then', () => {
+    const { buildPageRank, getSymbolImportance, winnow } = require('../src/code-analysis'),
+      name = `rank-${Date.now()}`,
+      // Four functions call `fn`, so it ranks first.
+      source = (fn) =>
+        `function one() {}\nfunction two() {}\n${[1, 2, 3, 4].map((n) => `function use${n}() { ${fn}(); }\n`).join('')}`,
+      dir = makeRepo({ 'a.js': source('one') });
+    cli('index-repo', '--path', dir, '--name', name);
+    const db = openDb();
+    try {
+      const { id } = db.prepare('SELECT id FROM code_repos WHERE name = ?').get(name),
+        first = () => [
+          getSymbolImportance(db, id, { top: 1 }).nodes[0].name,
+          winnow(db, id, { top: 1 }).results[0].name,
+        ];
+      expect(first()).toEqual(['one', 'one']);
+      expect(buildPageRank(db, id)).toBe(buildPageRank(db, id));
+
+      fs.writeFileSync(path.join(dir, 'a.js'), source('two'));
+      cli('reindex-repo', '--repo', name);
+      expect(first()).toEqual(['two', 'two']);
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('complexity scoring is shared by full and incremental builds (#19)', () => {
   it('produces identical rows for the same file', () => {
     const { buildComplexity } = require('../src/code-analysis/complexity-impl'),
