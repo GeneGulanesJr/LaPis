@@ -201,14 +201,17 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
     if (role === 'git-trust') {
       const state = stateStore.loadState(claudeSessionId);
       await gitTrustSync({ input, dispatch, repos, state, cwd: resolvedCwd });
-      await captureChecks({
-        command: input.command,
-        output: bashOutputText(toolResponse),
-        outputFile: toolResponse?.persistedOutputPath,
-        dispatch,
-        cwd: path.resolve(payload.cwd || resolvedCwd),
-        ok: true,
-      });
+      // A command in the background has only started: no output means nothing yet.
+      if (!toolResponse?.backgroundTaskId) {
+        await captureChecks({
+          command: input.command,
+          output: bashOutputText(toolResponse),
+          outputFile: toolResponse?.persistedOutputPath,
+          dispatch,
+          cwd: path.resolve(payload.cwd || resolvedCwd),
+          ok: true,
+        });
+      }
       return null;
     }
 

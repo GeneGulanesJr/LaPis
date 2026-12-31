@@ -638,6 +638,21 @@ describe('capture, staleness, rendering and the gate', () => {
       });
     });
 
+    it('a check that still runs in the background has no result yet, though it printed nothing', async () => {
+      const calls = [];
+      await handlePostToolUse({
+        payload: {
+          tool_name: 'Bash',
+          tool_input: { command: 'npx tsc --noEmit' },
+          tool_response: { stdout: '', stderr: '', backgroundTaskId: 'b1' },
+          cwd: dir,
+        },
+        dispatch: async (...call) => calls.push(call),
+        stateStore: store(),
+      });
+      expect(calls).toEqual([]);
+    });
+
     it('PostToolUseFailure captures a failing check run', async () => {
       const calls = [];
       await handlePostToolUseFailure({
