@@ -209,7 +209,7 @@ describe('rich context injection', () => {
           items: Array.from({ length: 900 }, (_, i) => ({
             key: `m:${i + 1}`,
             hash: null,
-            lines: [`- [decision] Title ${i + 1} (#${i + 1})`],
+            lines: [`- [#${i + 1}] [decision] Title ${i + 1}`],
           })),
         },
       },
@@ -237,7 +237,7 @@ describe('rich context injection', () => {
     test('comes with the first prompt only, in full, on top of the per-prompt limit', async () => {
       const s = setup('full'),
         first = await s.ask('why fts5');
-      expect(first).toContain('- [decision] Title 900 (#900)');
+      expect(first).toContain('- [#900] [decision] Title 900');
       expect(first.length).toBeGreaterThan(12000);
       // Named in the brief, and still shown with its text because it matches the prompt.
       expect(first).toContain('What: Use FTS5');

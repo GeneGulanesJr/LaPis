@@ -206,16 +206,16 @@ function memoryUse(raw, seeds) {
     } catch {
       // Not an event line.
     }
-    const text = (value) => JSON.stringify(value ?? '');
     if (event?.type === 'message_start' && event.message?.role === 'custom') {
-      const block = text(event.message.content),
-        brief = block.includes('### Project Brief') ? block.slice(block.indexOf('### Project Brief')) : '';
+      const { content } = event.message,
+        block = typeof content === 'string' ? content : content.map((part) => part.text || '').join('\n'),
+        brief = (block.split('### Project Brief')[1] || '').split('\n### ')[0];
       received += block;
-      for (const [, id] of brief.split('\\n### ')[0].matchAll(/\\n- \[\w+\] .*?\(#(\d+)\)/g)) {
+      for (const [, id] of brief.matchAll(/^- \[#(\d+)\]/gm)) {
         listed.add(Number(id));
       }
     } else if (event?.type === 'tool_execution_end') {
-      received += text(event.result);
+      received += (event.result?.content || []).map((part) => part.text || '').join('\n');
     } else if (event?.type === 'tool_execution_start') {
       if (event.toolName === 'memory-get') {
         opened.push(Number(event.args?.id));
@@ -233,12 +233,12 @@ function memoryUse(raw, seeds) {
     opened_from_brief: opened.filter((id) => listed.has(id)).length,
     decisions_listed: seeds.filter((s) => listed.has(s.memory_id)).map((s) => s.id),
     // The first words of a decision are enough: the injected snippets may cut the rest.
-    seen: seeds.filter((s) => received.includes(text60(s.content))).map((s) => s.id),
+    seen: seeds.filter((s) => received.includes(openingWords(s.content))).map((s) => s.id),
   };
 }
 
-function text60(content) {
-  return JSON.stringify(content.replace(/^\*\*What\*\*:\s*/, '').slice(0, 60)).slice(1, -1);
+function openingWords(content) {
+  return content.replace(/^\*\*What\*\*:\s*/, '').slice(0, 60);
 }
 
 // ══════════════════════════════════════════════════════════

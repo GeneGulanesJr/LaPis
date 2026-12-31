@@ -363,7 +363,7 @@ describe('transports share one budget accessor', () => {
       cmd: 'brief',
       args: { project: 'p', style: 'off', 'token-budget': '8000' },
     });
-    const text = '### Project Brief\n- [decision] A (#1)';
+    const text = '### Project Brief\n- [#1] [decision] A';
     expect(toCallToolResult({ section: { lines: [] }, content: [{ type: 'text', text }] }).content[0].text).toBe(text);
   });
 

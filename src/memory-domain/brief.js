@@ -44,9 +44,10 @@ function handoffLines(summary, tokens) {
   ];
 }
 
+/** The id comes first, as in search results: at the end it reads like the PR numbers that titles often carry. */
 function titleLine(o) {
   const stale = o.trust !== null && o.trust < LOW_TRUST ? ' (code changed since)' : '';
-  return `- [${o.type}] ${truncateText(o.title, TITLE_CHARS)} (#${o.id})${stale}`;
+  return `- [#${o.id}] [${o.type}] ${truncateText(o.title, TITLE_CHARS)}${stale}`;
 }
 
 function fullLines(o) {

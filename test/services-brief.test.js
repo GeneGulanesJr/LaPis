@@ -46,7 +46,7 @@ function run(rows, args = {}) {
 }
 
 const day = (n) => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 19).replace('T', ' '),
-  titles = (text) => [...text.matchAll(/^- \[\w+\] (.*?) \(#\d+\)/gm)].map((m) => m[1]);
+  titles = (text) => [...text.matchAll(/^- \[#\d+\] \[\w+\] (.*?)(?: \(code changed since\))?$/gm)].map((m) => m[1]);
 
 describe('project brief: selection', () => {
   test('filters before the limit: hundreds of newer hidden rows do not crowd out one old decision', () => {
@@ -78,7 +78,7 @@ describe('project brief: selection', () => {
       'New bugfix',
       'Newest note',
     ]);
-    expect(r.text).toMatch(/Code changed \(#4\) \(code changed since\)/);
+    expect(r.text).toContain('- [#4] [decision] Code changed (code changed since)');
   });
 
   test('leaves out other projects, personal, deleted and expired memories', () => {

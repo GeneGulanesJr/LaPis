@@ -481,7 +481,7 @@ describe('claude-code handlers: what reaches the model', () => {
                 items: Array.from({ length: Math.floor(Number(args['token-budget']) / 14) }, (_, i) => ({
                   key: `m:${i + 1}`,
                   hash: null,
-                  lines: [`- [decision] Title ${i + 1} of the index here (#${i + 1})`],
+                  lines: [`- [#${i + 1}] [decision] Title ${i + 1} of the index here`],
                 })),
               },
             };
@@ -534,8 +534,8 @@ describe('claude-code handlers: what reaches the model', () => {
 
   test('preflight memories come as openable titles, without the ones already shown in full', async () => {
     const out = await setup([memory(1)]).prompt('fix the login bug');
-    expect(out).toContain('- [bugfix] Older fix (#77)');
-    expect(out).not.toContain('Decision 1 (#1)');
+    expect(out).toContain('- [#77] [bugfix] Older fix');
+    expect(out).not.toContain('[#1]');
     // Session logs and auto-captures are searchable, never injected.
     expect(out).not.toContain('Session Summary');
     expect(out).not.toContain('Unreviewed capture');
