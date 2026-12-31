@@ -6,8 +6,9 @@
 **Answer: not by default.** Over 45 sessions the model kept 65 of 78 needed
 decisions without a brief, 72 with `index` and 77 with `full`. Neither gap
 passes the rule that was fixed beforehand, so `context.brief` stays `off`.
-Neither brief cost extra tokens. To try one on a 1M window, use `full`: it did
-better than `index` here, though that is not proven either.
+Neither brief cost extra tokens. To try one in Pi on a 1M window, use `full`: it
+did better than `index` here, though that is not proven either. In Claude Code
+leave it off: most of the brief does not fit there (see [Limits](#limits)).
 
 ## Setup
 
@@ -115,9 +116,14 @@ Every number per session is in
   a brief already kept 47 of 48 decisions, so the result rests on the other two.
 - The tasks were written to depend on earlier decisions. Most everyday tasks
   depend on fewer.
-- One model, and one host with a 1M window. At 200k `full` shrinks from 15,000 to
-  3,000 tokens, and Claude Code cuts injected text at 10,000 characters. Its lead
-  may not hold there.
+- One model, and one host (Pi) with a 1M window. At 200k `full` shrinks from
+  15,000 to 3,000 tokens, so its lead may not hold there.
+- The result does not carry over to Claude Code, which cuts injected text at
+  10,000 characters. Its session-start hook, run on the same 194 memories, shows
+  41 of them with `full`: 6 written out, and only 4 of the 13 decisions that the
+  tasks rely on, as titles. With `index` it shows 100 titles, all 13 among them.
+  A 1M window makes no difference to that. In Pi both list all 194, and `full`
+  writes out 46.
 - All sessions ran the older commit `d8d3a0b`, so that they could be judged
   together. Memory search (#463) and the last-session part (#464) have improved
   since. Sessions without a brief may do better today.

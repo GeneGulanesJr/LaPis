@@ -123,7 +123,11 @@ It is off because its benefit is not proven: over 45 benchmark sessions the mode
 kept 65 of 78 earlier project decisions without a brief, 72 with `index` and 77
 with `full`, and neither gap passed the rule fixed beforehand
 ([results](benchmarks/2026-12-31-session-brief.md)). Neither cost extra tokens.
-To try one on a 1M window, start with `full`; smaller windows were not tested.
+The benchmark ran in Pi. To try a brief there on a 1M window, start with `full`;
+smaller windows were not tested. In Claude Code leave it off, whatever the
+model's window: of that project's 194 memories its character limit leaves room
+for 41 with `full`, only 6 of them written out, or for 100 titles with `index`.
+Ask for the overview when you need it instead, with `memory-load-context`.
 Titles decide what the model opens: a title that states the decision ("a limit
 above 500 is an error") helps more than one that names the topic ("limits").
 
