@@ -28,7 +28,7 @@ const { getConfig } = require('../../config'),
 function extractFtsTerms(query) {
   const configured = parseInt(getConfig().search?.fts_terms, 10),
     words = query.normalize('NFC').toLowerCase().match(WORD_RE) || [];
-  // On its own, such a word is left to the substring search, which also finds it inside a longer run.
+  // One word of unspaced text is left to the substring search, which also finds it inside a longer run.
   if (words.length === 1 && UNSPACED_RE.test(words[0])) {
     return '';
   }

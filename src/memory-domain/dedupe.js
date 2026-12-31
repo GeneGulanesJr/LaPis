@@ -45,6 +45,7 @@ function trigramOverlap(a, b) {
 }
 
 function checkDuplicate(deps, title, type, project, topicKey) {
+  title ??= ''; // `check-dup` without a title finds nothing.
   const { sqlJson } = deps,
     params = [type];
   let q = `

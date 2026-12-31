@@ -143,6 +143,13 @@ describe('services/dedup: checkDuplicate (real database)', () => {
     expect(matches[0]).toMatchObject({ id: exact, similarity: 1 });
   });
 
+  it('finds nothing without a title', () => {
+    save('Use SQLite with WAL for the shared database');
+    save('ab');
+    expect(check(undefined)).toEqual([]);
+    expect(check('')).toEqual([]);
+  });
+
   it('compares letters of every alphabet', () => {
     const russian = save('Исправил ошибку поиска в auth.js');
     // Only "auth.js" is the same.
