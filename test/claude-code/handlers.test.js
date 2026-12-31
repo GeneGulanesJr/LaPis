@@ -502,6 +502,18 @@ describe('claude-code handlers: what reaches the model', () => {
       expect(Number(s.asked[0]['token-budget'])).toBeGreaterThan(1500);
     });
 
+    test('with no room left under the cap there is no brief, and nothing breaks', async () => {
+      const s = withBrief('index'),
+        out = await s.start('startup', () => ({
+          status: 'started',
+          repoRoot: '/p',
+          name: 'n'.repeat(20000),
+          logFile: '/l',
+        }));
+      expect(s.asked).toEqual([]);
+      expect(out.length).toBeLessThanOrEqual(9500);
+    });
+
     test('it comes back after compaction, not on resume or with a prompt', async () => {
       const s = withBrief('full');
       await s.start('startup');

@@ -91,7 +91,8 @@ function brief(deps, args) {
   if (!project) {
     return jsonErrNoExit('Missing --project');
   }
-  const tokens = parseInt(args['token-budget'], 10) || getContextBudget().token_budget,
+  const asked = parseInt(args['token-budget'], 10),
+    tokens = asked > 0 ? asked : getContextBudget().token_budget,
     style = args.style === 'full' ? 'full' : 'index',
     [lastSession] = sqlJson(
       `SELECT o.content, o.created_at FROM observations o

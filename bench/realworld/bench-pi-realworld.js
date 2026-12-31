@@ -148,6 +148,8 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, homeDir) {
       }
       {
         const parsed = parsePiOutput(raw);
+        // A session that the provider cut off says nothing about the arm: report it as an error, never as a failure.
+        run.error ||= modelError(raw);
 
         // Grade (skip if Pi timed out or crashed)
 
@@ -187,6 +189,24 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, homeDir) {
       removeWorktree(repoRoot, args.brief ? path.dirname(worktreePath) : worktreePath);
     }
   }
+}
+
+/** The provider's error when it ended the session (after Pi's own retries); null for a normal end. */
+function modelError(raw) {
+  let last = null;
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.includes('"message_end"')) {
+      try {
+        const { type, message } = JSON.parse(line);
+        if (type === 'message_end' && message?.role === 'assistant') {
+          last = message;
+        }
+      } catch {
+        // Not an event line.
+      }
+    }
+  }
+  return last?.stopReason === 'error' ? `model error: ${last.errorMessage || 'unknown'}` : null;
 }
 
 /**
@@ -252,7 +272,9 @@ function openingWords(content) {
 // MAIN
 // ══════════════════════════════════════════════════════════
 
-let progressActive = false;
+let progressActive = false,
+  // The frozen LaPis of a brief comparison; null for the other runs, which use this checkout.
+  snapshotRoot = null;
 
 function benchLog(message = '') {
   finishProgress();
@@ -435,6 +457,8 @@ async function runBriefComparison(tasks, args, repoRoot, outDir) {
   const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-arms-'))),
     pkg = snapshotPackage(workDir, repoRoot),
     results = [];
+  // Seeding and indexing use the snapshot too, so the checkout may change during a long run.
+  snapshotRoot = pkg.dir;
   benchLog(`[bench] Brief comparison: ${tasks.length} tasks × ${args.arms.join(', ')} × ${args.runs} runs`);
   benchLog(`[bench] LaPis ${pkg.commit.slice(0, 7)}, model ${args.model || "from Pi's settings"}, output ${outDir}`);
   try {
@@ -458,6 +482,11 @@ async function runBriefComparison(tasks, args, repoRoot, outDir) {
           }),
         );
         results.push(...round.map((r) => ({ task_id: task.id, category: task.category, ...r })));
+        const outOfQuota = round.find((r) => /\b429\b|quota|usage limit|rate.?limit/i.test(r.error || ''));
+        if (outOfQuota) {
+          benchLog(`[bench] Stopping, the plan's quota is used up: ${outOfQuota.error.slice(0, 200)}`);
+          return;
+        }
       }
     }
   } finally {
@@ -589,6 +618,7 @@ module.exports = {
   prepareNoMemoryHome,
   prepareMemoryOnHome,
   memoryUse,
+  modelError,
   summarizeBrief,
   snapshotPackage,
 };
@@ -751,6 +781,7 @@ function applyPatch(worktreePath, patchPath) {
 }
 function findLapisRoot() {
   const candidates = [
+    snapshotRoot,
     path.resolve(__dirname, '..', '..'),
     process.env.LAPIS_PATH,
     path.join(os.homedir(), '.pi', 'agent', 'git', 'github.com', 'GeneGulanesJr', 'LaPis'),

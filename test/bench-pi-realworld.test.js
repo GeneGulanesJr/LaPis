@@ -17,6 +17,7 @@ const {
   createTaskRepo,
   gradeRun,
   memoryUse,
+  modelError,
   summarizeBrief,
 } = require('../bench/realworld/bench-pi-realworld.js');
 const { checkDiff } = require('../bench/realworld/graders/check-diff.js');
@@ -244,6 +245,14 @@ describe('session-start brief comparison', () => {
       decisions_listed: ['errors', 'limit'],
       seen: ['errors', 'order'],
     });
+  });
+
+  it('reports a session that the provider cut off, but not one that recovered', () => {
+    const end = (message) => JSON.stringify({ type: 'message_end', message: { role: 'assistant', ...message } }),
+      limit = end({ stopReason: 'error', errorMessage: '429 Token Plan usage limit reached' }),
+      stop = end({ stopReason: 'stop' });
+    expect(modelError([stop, limit].join('\n'))).toBe('model error: 429 Token Plan usage limit reached');
+    expect(modelError([limit, stop].join('\n'))).toBeNull();
   });
 
   it('sums up each arm and leaves out sessions that crashed', () => {

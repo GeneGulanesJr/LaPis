@@ -109,6 +109,15 @@ describe('project brief: selection', () => {
     expect(run(rows)).toMatchObject({ total: 0, section: null, content: null });
   });
 
+  test.each(['0', '-50', 'many'])('a token budget of %s means the default, not an unlimited list', (tokens) => {
+    const r = run(
+      Array.from({ length: 900 }, (_, i) => ({ title: `A decision with a title of an ordinary length, number ${i}` })),
+      { 'token-budget': tokens },
+    );
+    expect(estimateTokens(r.text)).toBeLessThanOrEqual(8000);
+    expect(r.listed).toBeGreaterThan(100);
+  });
+
   test('needs a project', () => {
     expect(run([], { project: undefined }).error).toContain('--project');
   });

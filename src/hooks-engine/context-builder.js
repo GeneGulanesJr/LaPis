@@ -157,7 +157,7 @@ function truncateText(text, limit) {
   if (text.length <= limit) {
     return text;
   }
-  return `${text.slice(0, limit - 1).trimEnd()}…`;
+  return `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
 }
 
 /** Trim parts to `room` characters in total: short ones keep their text, long ones share what is left. */

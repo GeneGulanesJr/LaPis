@@ -70,8 +70,11 @@ async function fetchBrief({ dispatch, project, bag, reservedChars = 0 }) {
   }
   // The brief replaces the memories a block without a prompt would list.
   const rest = flattenSections(contextSections({ ...bag, effectiveObservations: [] })).join('\n').length,
-    room = Math.floor((bag.budget.max_injected_chars - rest - reservedChars) / CHARS_PER_TOKEN),
-    result = await dispatch('brief', { project, style, 'token-budget': String(Math.min(tokens, room)) });
+    room = Math.floor((bag.budget.max_injected_chars - rest - reservedChars) / CHARS_PER_TOKEN);
+  if (room <= 0) {
+    return null;
+  }
+  const result = await dispatch('brief', { project, style, 'token-budget': String(Math.min(tokens, room)) });
   if (!result || result.error) {
     console.error(`[claude-code] brief failed: ${result ? result.error : 'no result'}`);
     return null;
