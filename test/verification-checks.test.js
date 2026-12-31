@@ -497,6 +497,75 @@ describe('capture, staleness, rendering and the gate', () => {
       expect(evaluateGate(state(), baseline, ['src/ok.ts']).block).toBe(false);
     });
 
+    describe('after a failing test file was deleted', () => {
+      const vitest = (files, ...failing) =>
+          captureCheckOutput(dbModule, {
+            cwd: dir,
+            command: 'npx vitest run',
+            output: [
+              ...failing.map((file) => ` FAIL  ${file} > breaks`),
+              ` Test Files  ${files} passed (${files})`,
+              `      Tests  ${failing.length} failed | 5 passed (9)`,
+            ].join('\n'),
+          }),
+        pytest = (output) => captureCheckOutput(dbModule, { cwd: dir, command: 'pytest -q', output }),
+        verdict = (baseline, edited = 'src/ok.ts') => evaluateGate(state(), baseline, [edited]),
+        remove = (file) => fs.rmSync(path.join(dir, file));
+
+      it('a run of the files that are left is a full one, and clears the other failures too', () => {
+        vitest(4);
+        const baseline = gateBaseline(state());
+        write('src/ok.ts', '// edited\n');
+        vitest(4, 'test/vmath.test.mjs', 'test/jmath.test.js');
+        remove('test/vmath.test.mjs');
+
+        vitest(1); // only one file: says nothing about jmath
+        expect(run('vitest').partial).toMatchObject({ checked: 1, of: 3, full_run: { totals: { unproved: 1 } } });
+        expect(verdict(baseline).fresh).toEqual(['vitest|test/jmath.test.js|test|breaks']);
+
+        vitest(3);
+        expect(run('vitest').partial).toBeNull();
+        expect(verdict(baseline).block).toBe(false);
+
+        vitest(1); // the last full run is now the one without the deleted file
+        expect(verdict(baseline).block).toBe(false);
+        git('checkout', '--', 'test/vmath.test.mjs');
+        expect(run('vitest').partial).toMatchObject({ checked: 1, of: 4 });
+      });
+
+      it('pytest, which only prints a number of tests, forgets the failures of that file', () => {
+        write('pytests/test_other.py', '# other\n');
+        pytest('4 passed in 0.10s');
+        const baseline = gateBaseline(state()),
+          fail = (file) => `FAILED ${file}::test_x - boom\n`;
+        write('app.py', '# edited\n');
+        pytest(`${fail('pytests/test_calc.py')}1 failed, 3 passed in 0.10s`);
+        remove('pytests/test_calc.py');
+        pytest('2 passed in 0.10s');
+        expect(verdict(baseline, 'app.py').block).toBe(false);
+        expect(renderCheckState(state()).find((l) => l.includes('last full run'))).toMatch(/✓ clean/);
+      });
+    });
+
+    it('does not ask for a checker that package.json no longer names', () => {
+      const manifest = (...names) =>
+          JSON.stringify({ devDependencies: Object.fromEntries(names.map((n) => [n, '1'])) }),
+        asked = () => evaluateGate(state(), gateBaseline(state()), ['src/ok.ts']).unchecked?.map((u) => u.verifier);
+      write('package.json', manifest('jest', 'vitest', '@testing-library/jest-dom'));
+      git('add', '.');
+      git('commit', '-q', '-m', 'both runners');
+      capture('npx jest', 'jest-clean');
+      capture('npx vitest run', 'vitest-clean');
+      capture('npx tsc', 'tsc-clean'); // package.json never named it
+      write('src/ok.ts', '// edited\n');
+      expect(asked()).toEqual(['jest', 'tsc', 'vitest']);
+
+      write('package.json', manifest('vitest', '@testing-library/jest-dom'));
+      expect(asked()).toEqual(['tsc', 'vitest']);
+      git('commit', '-qam', 'only Vitest');
+      expect(asked()).toEqual(['tsc', 'vitest']);
+    });
+
     it('a git worktree has results of its own, and the gate asks about the one that was edited', async () => {
       const tree = path.join(dir, '.worktrees', 'fix'),
         getState = async (root) => proofState(dbModule, { cwd: root }),
