@@ -51,6 +51,8 @@ describe('code-analysis audit fixes', () => {
         'function f1() { return f2(); }\nfunction f2() { return f3(); }\nfunction f3() { return f4(); }\nfunction f4() { return 4; }\n' +
         'module.exports = { runB, f1 };\n',
       'lib/c.js': 'function useLater() {\n  return later();\n}\nmodule.exports = { useLater };\n',
+      'lib/hidden.js': 'function _hidden() {\n  return 1;\n}\nmodule.exports = { _hidden };\n',
+      'test/a.test.js': 'function checkA() {\n  return 1;\n}\nmodule.exports = { checkA };\n',
       'lib/d.js': 'function unrelated() {\n  return externalLib(2);\n}\nmodule.exports = { unrelated };\n',
       'package.json': JSON.stringify({ name: 'fx', bin: { fx: './tools/run.js' } }),
       'tools/run.js': 'function runTool() {\n  return 1;\n}\nrunTool();\n',
@@ -101,6 +103,28 @@ describe('code-analysis audit fixes', () => {
     expect(data.hotspots.some((h) => h.name === 'runB')).toBe(true);
     // Non-ASCII file names must not come back git-quoted ("lib/caf\303\251.js").
     expect(data.hotspots.some((h) => h.name === 'cafeFn')).toBe(true);
+  });
+
+  it.each([
+    ['on their own', []],
+    ['with the word true', ['true']],
+  ])('--include-tests, --include-private and --refresh work %s', (_form, value) => {
+    const run = (...args) => cli(args[0], '--repo', name, ...args.slice(1)).data,
+      dead = (...args) => run('dead-code', '--min-confidence', '0.1', ...args).dead_symbols.map((s) => s.name),
+      untested = (...args) => run('untested', ...args).untested.map((s) => s.name);
+    expect(dead()).not.toContain('checkA');
+    expect(dead('--include-tests', ...value)).toContain('checkA');
+    expect(untested()).not.toContain('_hidden');
+    expect(untested('--include-private', ...value)).toContain('_hidden');
+
+    // The count of a file is reused until a refresh.
+    const commits = (...args) => run('churn', '--file', 'lib/a.js', ...args).commits,
+      before = commits('--refresh', ...value);
+    fs.appendFileSync(path.join(dir, 'lib/a.js'), '// touched\n');
+    git(dir, 'commit', '-q', '-am', 'touch');
+    expect(commits()).toBe(before);
+    expect(commits('--refresh', 'false')).toBe(before);
+    expect(commits('--refresh', ...value)).toBe(before + 1);
   });
 
   it('blast-radius honours --depth (bonus)', () => {
