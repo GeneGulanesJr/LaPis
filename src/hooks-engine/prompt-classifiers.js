@@ -155,7 +155,7 @@ function isNavigationPrompt(prompt) {
 
 // Verbs that ask for a change of the code.
 const CHANGE_VERB =
-    '(?:add|create|build|implement|fix|refactor|modify|update|change|remove|delete|write|extend|extract|move|rename|migrate|wire up|integrate)\\b',
+    '(?:add|create|build|implement|fix|refactor|modify|update|change|remove|delete|write|rewrite|replace|extend|extract|move|rename|migrate|wire up|integrate)\\b',
   // {0,3}: without a limit, long pasted text could make the patterns below slow.
   FILLERS = '(?:(?:please|also|now|just|then|first|and|but|so|ok|okay|hey|hi)[, ]+){0,3}',
   LEAD = `[^a-z]*${FILLERS}`,

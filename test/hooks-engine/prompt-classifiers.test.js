@@ -64,6 +64,8 @@ describe('hooks-engine prompt-classifiers: classifiers', () => {
   test.each([
     'Add a function that loads the config file',
     'Fix the path handling on Windows',
+    'Replace the file reader with a stream',
+    'Rewrite the hook in TypeScript',
     'write a hook that runs the tests before every commit',
     'please remove the unused hook',
     'Implement the decision log',
