@@ -79,6 +79,20 @@ describe('code-analysis audit fixes', () => {
     expect(deadPaths.some((p) => p.endsWith('tools/run.js'))).toBe(false);
   });
 
+  it('hotspots and winnow ask for repo-wide churn when coding-context stored only one file', () => {
+    cli('coding-context', '--repo', name, '--file', 'lib/b.js');
+    cli('coding-context', '--repo', name, '--file', 'lib/b.js', '--days', '30');
+    const ask = (days) => expect.stringContaining(`churn --repo X --days ${days}`);
+    expect(cli('hotspots', '--repo', name).data).toEqual({ hotspots: [], note: ask(90) });
+    expect(cli('winnow', '--repo', name, '--min-churn', '1').data).toMatchObject({ results: [], note: ask(90) });
+    expect(cli('winnow', '--repo', name, '--sort-by', 'churn').data).toMatchObject({ results: [], note: ask(90) });
+
+    // The run that the note names is enough, for its own window.
+    cli('churn', '--repo', name, '--days', '30');
+    expect(cli('hotspots', '--repo', name, '--days', '30').data.hotspots.map((h) => h.name)).toContain('runA');
+    expect(cli('hotspots', '--repo', name).data.note).toEqual(ask(90));
+  });
+
   it('churn writes per-file rows so hotspots is not empty (#13)', () => {
     cli('churn', '--repo', name, '--refresh');
     const r = cli('hotspots', '--repo', name),

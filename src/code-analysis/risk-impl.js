@@ -1,5 +1,6 @@
 const { execFileSync } = require('child_process'),
-  { isTestFile } = require('./dead-code-impl');
+  { isTestFile } = require('./dead-code-impl'),
+  { missingChurnNote } = require('./import-graph-impl');
 // PR risk profiling and untested symbol detection.
 
 {
@@ -306,6 +307,7 @@ const { execFileSync } = require('child_process'),
             wComplexity = weights.complexity,
             wChurn = weights.churn,
             riskLevel = 'critical';
+          const note = missingChurnNote(db, repoId, 90);
           try {
             // "X files changed, Y insertions(+), Z deletions(-)"; git leaves out the part that is zero.
             const counts = gitDiffOutput(repo.path, base, branch, '--shortstat').match(
@@ -358,6 +360,7 @@ const { execFileSync } = require('child_process'),
               risk_level: riskLevel,
               changed_files: changedFiles.length,
               changed_symbols: changedSymbolIds.size,
+              ...(note ? { note } : {}),
             };
           }
         }

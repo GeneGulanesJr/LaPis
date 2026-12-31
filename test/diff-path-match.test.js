@@ -51,6 +51,13 @@ describe('changed files map to indexed symbols (#388)', () => {
     expect(r.changed_symbols).toBe(1);
   });
 
+  it('pr-risk says so when its churn signal has no data', () => {
+    const risk = () => getPrRiskProfile(db, repoId, { base: 'HEAD~1', branch: 'HEAD' });
+    expect(risk()).toMatchObject({ signals: { churn: 0 }, note: expect.stringContaining('churn --repo X --days 90') });
+    db.prepare("INSERT INTO churn_metrics (repo_id, file_path, window_days) VALUES (?, '__all__', 90)").run(repoId);
+    expect(risk().note).toBeUndefined();
+  });
+
   it('pr-risk returns an error when git fails instead of "no changes"', () => {
     const r = getPrRiskProfile(db, repoId, { base: 'main', branch: 'HEAD' });
     expect(r.error).toMatch(/git diff main\.\.\.HEAD failed/);

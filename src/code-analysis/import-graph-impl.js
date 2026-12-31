@@ -610,6 +610,16 @@ function getBlastRadius(db, repoId, opts) {
 // HOTSPOTS (complexity × churn)
 // ══════════════════════════════════════════════════════════
 
+// Only a repo-wide `churn` run, which also stores the `__all__` row, says how often each file changed: `coding-context`
+// And `churn --file` store one file. Returns null when there was such a run, else what to tell the user.
+function missingChurnNote(db, repoId, days) {
+  return db
+    .prepare("SELECT 1 FROM churn_metrics WHERE repo_id = ? AND window_days = ? AND file_path = '__all__'")
+    .get(repoId, days)
+    ? null
+    : `No churn data for the whole repo. Run \`churn --repo X --days ${days}\` first to read it from git.`;
+}
+
 function getHotspots(db, repoId, opts = {}) {
   const guard = _requireNativeDb(db);
   if (guard) {
@@ -617,16 +627,9 @@ function getHotspots(db, repoId, opts = {}) {
   }
   const topN = opts.top || RESULT_LIMITS.HOTSPOTS_DEFAULT_TOP,
     days = opts.days || 90,
-    churnCount = db
-      .prepare(
-        "SELECT count(*) as c FROM churn_metrics WHERE repo_id = ? AND window_days = ? AND file_path != '__all__'",
-      )
-      .get(repoId, days);
-  if (!churnCount || churnCount.c === 0) {
-    return {
-      hotspots: [],
-      note: 'No per-file churn data. Run `churn --repo X --refresh` first to populate git history metrics.',
-    };
+    note = missingChurnNote(db, repoId, days);
+  if (note) {
+    return { hotspots: [], note };
   }
 
   const rows = db
@@ -887,6 +890,11 @@ function winnow(db, repoId, opts = {}) {
     selectCols.push('cc_cnt.caller_count');
   }
 
+  const note = minChurn != null || sortBy === 'churn' ? missingChurnNote(db, repoId, 90) : null;
+  if (note) {
+    return { results: [], total_matched: 0, total_symbols: totalSymbols, axes: activeAxes, note };
+  }
+
   // Build the SQL
   const sql = `
     SELECT ${selectCols.join(', ')}
@@ -949,6 +957,7 @@ module.exports = {
   buildImportGraph,
   getImportGraph,
   getBlastRadius,
+  missingChurnNote,
   getHotspots,
   getDependencyCycles,
   winnow,
