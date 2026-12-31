@@ -153,7 +153,7 @@ Dead code confidence: 0.33 per signal (no callers, unreachable file), 1.0 = prov
   5. **Replaced configs** — superseded configs (e.g. "using frpc" → "switched to CF Tunnel")
 
   Age alone is NOT a signal. A 6-month-old valid decision stays. A 1-day-old superseded one goes.
-  Auto-runs once per session at turn 50. Run manually: `memory-store.js dream` or `/memory-dream`.
+  Auto-runs at turn 50 of a session and every 50 turns after that (`dream.*`). Run manually: `memory-store.js dream` or `/memory-dream`.
 
 - `stats`
 - `list-projects`
@@ -200,7 +200,7 @@ Personal preferences always load regardless of project.
 
 ### End
 
-1. `session-summary --content "## Goal\n...\n## Accomplished\n..."`
+1. `session-summary --session-id <ID> --content "## Goal\n...\n## Accomplished\n..."` — one row per session: a second call replaces the text
 2. `session-end --id <ID> --memories <COUNT> --auto`
 
 ## Search Ranking
@@ -249,9 +249,10 @@ All hooks are non-blocking — they enhance, not replace, explicit tool usage.
 
 | Hook               | Situation                                                     | Response                                                                                                                                                            |
 | ------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_compact`  | User runs `/compact` or auto-compaction fires                 | Re-inject full memory context (observations + preferences + status) so LLM retains awareness                                                                        |
+| `session_compact`  | User runs `/compact` or auto-compaction fires                 | Update the session summary and hand it back, with the most useful memories and preferences; also in the middle of a run                                             |
 | `message_end`      | Assistant message with decision/bugfix/discovery pattern      | Auto-save as observation with detected type (dedup pipeline active)                                                                                                 |
-| `turn_end`         | Every 10th turn                                               | Progress checkpoint with files touched + memory count                                                                                                               |
+| `turn_end`         | Every 25th turn, or 5 newly edited files (`checkpoint.*`)     | Session summary brought up to date + progress checkpoint with the files touched last                                                                                |
+| `agent_end`        | A run has finished                                            | Session summary brought up to date, in the background                                                                                                               |
 | `tool_call`        | LLM reads code files directly (indexed repo, no offset/limit) | **Hard block** (opt-in, `LAPIS_GUARDRAILS=1`) — forces `memory-code outline` first; **excludes config files** (package.json, tsconfig, etc.); partial reads allowed |
 | `tool_call`        | LLM uses grep/rg/find on source code in indexed repo          | **Hard block** (opt-in) for browsing/scanning — forces `memory-code` instead; targeted exact-symbol grep/rg is allowed when cheaper                                 |
 | `tool_call`        | LLM calls memory-code with file param                         | Marks file as explored → future reads allowed                                                                                                                       |
@@ -259,7 +260,7 @@ All hooks are non-blocking — they enhance, not replace, explicit tool usage.
 | `tool_result`      | memory-code returns results with file paths                   | Extract file paths from results → add to `exploredFiles`                                                                                                            |
 | `tool_result`      | bash with git pull/checkout/merge                             | Auto-sync code trust scores                                                                                                                                         |
 | `tool_result`      | edit/write on code files                                      | Track file for session summary + periodic auto-save                                                                                                                 |
-| `session_shutdown` | Session ends                                                  | Rich summary with topics discussed + files modified + turn count                                                                                                    |
+| `session_shutdown` | Session ends                                                  | Final summary, if anything happened since the last one, before the Dream Cycle; quitting waits 2 seconds at most                                                    |
 
 ### Decision Detection Patterns
 

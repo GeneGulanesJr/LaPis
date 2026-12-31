@@ -95,7 +95,7 @@ Re-install is idempotent: LaPis hook handlers are identified by a sentinel (`cla
 | Claude Code event | LaPis behavior |
 | --- | --- |
 | `SessionStart` (`startup` \| `resume` \| `clear` \| `fork`) | `session-start` dispatch + inject context + [auto-index](#auto-indexing) an unindexed git repo, refresh the code and doc index of an indexed one |
-| `SessionStart` (`compact`) | Re-inject only (no new session-start) |
+| `SessionStart` (`compact`) | Bring the session summary up to date and inject it again as the handoff, with the usual context (no new session-start) |
 | `UserPromptSubmit` | Prompt-matched context + preflight (30s budget) |
 | `PreToolUse` `Read` | Block whole-file reads of indexed code |
 | `PreToolUse` `Grep` / `Glob` | **Primary** code-search guardrail (agent is instructed to prefer these over bash grep/find) |
@@ -108,8 +108,8 @@ Re-install is idempotent: LaPis hook handlers are identified by a sentinel (`cla
 | `PostToolUse` `mcp__lapis__memory-code` | Harvest file paths into `exploredFiles` |
 | `PostToolUse` `mcp__lapis__memory-save` \| `search` \| `get` \| `delete` | **Tool-state mirroring** (counters + recall feedback) — process-boundary fix |
 | `Stop` `--only verify-gate` | Check gate (sync): block "done" on new failures or unchecked edits, at most 3 times per session |
-| `Stop` `--skip verify-gate` | Passive-capture + checkpoint + dream (silent, async) |
-| `SessionEnd` | `session-summary` + `session-end` (awaited, DB-derived count) |
+| `Stop` `--skip verify-gate` | Passive-capture + [session summary](#session-summary) + checkpoint + dream (silent, async) |
+| `SessionEnd` | Final `session-summary`, then the dream fallback and `session-end` (awaited, DB-derived count) |
 
 Hooks are wired as exec-form command handlers, e.g.:
 
@@ -123,6 +123,16 @@ Hooks are wired as exec-form command handlers, e.g.:
 ```
 
 Heavy handlers (`Stop` capture, git-trust `PostToolUse`, `PostToolUseFailure`) run with `async: true`; the `Stop` check gate is synchronous because only a synchronous hook can block. `PostToolUse` is split with `--skip git-trust` / `--only git-trust` so tracking stays synchronous while trust sync runs in the background.
+
+## Session summary
+
+Each session has one `session_summary` memory, rewritten at the end of every turn, after a compaction and at the end of the session. A session that is killed leaves the summary of its last finished turn. It holds:
+
+- the goal (first prompt) and the last reply,
+- the latest prompts, files edited and memories saved, newest first,
+- other files changed since the session started. They come from git: uncommitted files, and files in commits made in this work tree. That covers scripts and shell commands, but also another session working in the same folder, so they are listed apart.
+
+After a compaction the session gets this summary back. The next session sees it in the project brief, when `context.brief` is on, or with `memory-load-context` without a topic. A single short question that changed and saved nothing leaves no summary.
 
 ## Auto-indexing
 

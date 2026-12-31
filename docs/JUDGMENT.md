@@ -75,7 +75,7 @@ calls per surface.
 | `trust` | nothing calls it yet | 1 per 10 links | 0.38 s / 0.62 s (direct call) | `unavailable` | no |
 | `guard` | `lapis run <command>`, before the command, only when no `COMMAND_RULES` regex matched | 1 | 0.37 s / 0.53 s | the sync type (`generic`) | no — picks the output compressor |
 | `autosave` | Pi `message_end`, assistant messages ≥ 150 chars that the regex missed, outside the save cooldown | 1 | 0.36 s / 0.47 s | the regex result | **yes** — a confident pick (≥ 0.6, not `nothing`) saves an auto-decision memory, as Slice 2 documents |
-| `dream` | the gateway `dream` command (Pi: once per session at turn 50; `scripts/cleanup-sessions.js`) | 1 per 10 candidates | 0.37 s / 0.51 s per request | `unavailable` in the report | no — annotates `dreamDecisionReview`; dream's own deletions do not read it |
+| `dream` | the gateway `dream` command (at turn 50 of a session, then every 50 turns; `scripts/cleanup-sessions.js`) | 1 per 10 candidates | 0.37 s / 0.51 s per request | `unavailable` in the report | no — annotates `dreamDecisionReview`; dream's own deletions do not read it |
 | `context` | see the prompt filter below and the gateway `context` selection | 1 per 10 candidates | see below | the builder's selection | no |
 
 Cap: `judgment.surface_timeout_ms` (2000 ms; `context`: `prompt_filter_timeout_ms`). The breaker

@@ -23,11 +23,11 @@ If a repo isn't indexed yet, the tool will tell you exactly how to index it.
 Memory is handled automatically by the `memory-layer` extension. It:
 
 - **Injects context** at session start (decisions, preferences, recent memories)
-- **Re-injects context after compaction** — `/compact` no longer destroys memory awareness
+- **Re-injects context after compaction** — with the session's own handoff: goal, latest work, changed files
 - **Auto-detects decisions** — pattern-matches assistant messages for decisions, bugfixes, discoveries, and auto-saves them
 - **Periodic progress checkpoints** — on a configurable cadence (`checkpoint.interval`, default 25 turns) or after `checkpoint.edit_trigger` edited files, saves an auto-checkpoint with files edited
 - **Git-triggered trust sync** — after git pull/checkout/merge/rebase, auto-syncs code trust scores
-- **Auto-saves session summaries** on shutdown with topics, files, and turn count
+- **Keeps one summary per session** up to date while the session runs: goal, latest prompts and last reply, files changed (also by scripts, from git), memories saved. A killed session leaves its last one
 - **Auto-recovers** incomplete sessions
 - **Detects stale indexes** and warns when code indexes are out of date
 - **Auto-dreams on a cadence** — runs the Dream Cycle at turn `dream.first_turn` (default 50), then every `dream.every_n_turns` (default 50) for the rest of a long session, with a session-end fallback if it never ran. Targets superseded, zero-recall auto-saved, stale corrections, and replaced configs. Keeps `retention.session_summaries` (default 10) summaries per project and soft-deletes the rest. Age alone is NOT a signal. A `cleanup-sessions` CLI command is available for one-shot retroactive cleanup of databases created before this trigger moved.
