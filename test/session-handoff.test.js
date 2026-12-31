@@ -18,7 +18,8 @@ const fs = require('node:fs'),
   { runStopCapture } = require('../src/claude-code/handlers/stop'),
   { filesChangedSince } = require('../src/verification/git');
 
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-handoff-')),
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-handoff-')),
+  tmpDir = () => fs.mkdtempSync(path.join(root, 't-')),
   summaries = (project) =>
     db.sqlJson(
       `SELECT id, session_id, title, content, created_at FROM observations
@@ -27,6 +28,8 @@ const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-handoff-')),
     ),
   startSession = async (project) => (await dispatch('session-start', { project })).sessionId,
   brief = (args) => dispatch('brief', { 'token-budget': '2000', ...args });
+
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
 /** Section of a summary: its lines after the heading that starts with `title`. */
 function section(content, title) {
@@ -316,15 +319,15 @@ describe('Pi', () => {
 
 describe('files changed by scripts', () => {
   test('come from git: uncommitted since the start and committed here, not what a pull brought', async () => {
-    const root = tmpDir(),
+    const base = tmpDir(),
       git = (dir, ...args) =>
         execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
-          cwd: path.join(root, dir),
+          cwd: path.join(base, dir),
           stdio: 'pipe',
         }),
       write = (file, text = 'x') => {
-        fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-        fs.writeFileSync(path.join(root, file), text);
+        fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
+        fs.writeFileSync(path.join(base, file), text);
       },
       lastWeek = Date.now() / 1000 - 7 * 86_400;
     write('origin/a.js');
@@ -335,7 +338,7 @@ describe('files changed by scripts', () => {
     git('origin', 'commit', '-qm', 'base');
     git('.', 'clone', '-q', 'origin', 'work');
     write('work/left-over.js');
-    fs.utimesSync(path.join(root, 'work/left-over.js'), lastWeek, lastWeek);
+    fs.utimesSync(path.join(base, 'work/left-over.js'), lastWeek, lastWeek);
     const since = Math.floor(Date.now() / 1000) * 1000 - 1000;
 
     write('work/a.js', 'committed here');
@@ -349,10 +352,10 @@ describe('files changed by scripts', () => {
 
     const names = async (cwd) =>
       (await filesChangedSince(cwd, since)).map((f) =>
-        path.relative(path.join(root, 'work'), f).split(path.sep).join('/'),
+        path.relative(path.join(base, 'work'), f).split(path.sep).join('/'),
       );
-    expect(await names(path.join(root, 'work'))).toEqual(['sub/ü b.js', 'a.js']);
-    expect(await names(path.join(root, 'work', 'sub'))).toEqual(['sub/ü b.js', 'a.js']);
-    expect(await filesChangedSince(root, since)).toEqual([]);
+    expect(await names(path.join(base, 'work'))).toEqual(['sub/ü b.js', 'a.js']);
+    expect(await names(path.join(base, 'work', 'sub'))).toEqual(['sub/ü b.js', 'a.js']);
+    expect(await filesChangedSince(base, since)).toEqual([]);
   });
 });
