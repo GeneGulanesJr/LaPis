@@ -87,7 +87,10 @@ function buildJudge(opts = {}) {
   return createJudge({ config: getConfig(), adapters });
 }
 
-/** Question shape copied from src/memory-domain/dream-decision.js verifyBatch. */
+/**
+ * Question shape copied from src/memory-domain/dream-decision.js verifyBatch: own state key per
+ * Memory, because the wire merges the states of a batch and a shared key keeps only the last one.
+ */
 function buildQuestion(row, i) {
   return {
     id: `q${i}`,
@@ -96,11 +99,11 @@ function buildQuestion(row, i) {
       claim: `Memory #${row.id} (${capText(row.title, 60)}) is stale or no longer useful and can be retired`,
     },
     instructions:
-      'Judge whether this memory is superseded, obsolete (references dead state), or test/boilerplate residue — ' +
+      `Judge whether \`memory_${i}\` is superseded, obsolete (references dead state), or test/boilerplate residue — ` +
       'versus durable knowledge that still earns its place. Decisions, architecture notes, and preferences are ' +
       'usually KEEP. p = probability the memory CAN be retired (p >= 0.5 means retire candidate).',
     state: {
-      memory: {
+      [`memory_${i}`]: {
         id: row.id,
         title: row.title,
         type: row.type,
