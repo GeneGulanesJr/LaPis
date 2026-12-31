@@ -29,6 +29,11 @@ const searchCmd = require('../../../commands/search'),
     'log-negative-recall': '--entries <json-array>',
   };
 
+// Refused connection, unknown host or no answer in time, as decision.js words them.
+// Anchored, because an error sent by a running service can quote the text to save.
+const UNREACHABLE_RE =
+  /^DecisionMCP request to \w+ (?:timed out after |failed: SSE error: .*\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH)\b)|^MCP error -32001: Request timed out$/;
+
 // Read a kebab-case arg from the args object, falling back to its
 // Snake_case / camelCase spelling.
 function arg(args, ...names) {
@@ -86,17 +91,16 @@ function buildSaveClassified(deps, commands) {
   function handleDecisionFailure({ err, args, title, content, classification, onInjection }) {
     const message = err instanceof DecisionError ? err.message : `Decision service error: ${err.message}`;
 
-    // Disabled decision service — fall through to the legacy save with a
-    // Warning so the user isn't silently locked out when their classifier
-    // Daemon is down or intentionally turned off.
-    if (err && err.code === 'disabled') {
+    // No service judged the text: it is switched off or not reachable. Save with a warning, so nobody is locked out.
+    // An answer that is an error goes on below: a text that breaks a running classifier must not get past it.
+    if (err && (err.code === 'disabled' || UNREACHABLE_RE.test(err.message))) {
       return runSave({
         args,
         title,
         content,
         classification: null,
         confidence: null,
-        warning: message,
+        warning: `Not classified: ${message}`,
       });
     }
 
