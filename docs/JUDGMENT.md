@@ -146,18 +146,12 @@ Wire limits (HTTP 422 `invalid_request_error`, `error.param` names the field):
 
 ## Compaction integration
 
-The same judgment primitives power the **Decision-driven compaction** feature in
-`extensions/memory-layer/`. It uses a `CompactionJudg` strategy to score each
-candidate message before summarization (verdict = drop / summarize /
-keep-verbatim / keep-with-tools) and assembles a custom summary from those
-per-message decisions. The post-compact C+A integration in
-`extensions/memory-layer/hooks/decision-post-compact.ts` then validates the
-re-injected slice against pinned policies and lost topics — closing a
-decides-in / validates-out loop. Both extension features share
-`DECISION_ENABLED` / `DECISION_DRY_RUN` / `LIQUID_API_KEY` gating (the `src/judgment` surfaces
-above gate on `LAPIS_JUDGE_PROVIDER=decision` + `LIQUID_API_KEY` instead) and the
-never-throw guarantee. **Off
-by default.** See [`DECISION_DRIVEN_COMPACTION.md`](./DECISION_DRIVEN_COMPACTION.md).
+The post-compact C+A integration in
+`extensions/memory-layer/hooks/decision-post-compact.ts` validates the
+re-injected slice against pinned policies and lost topics. It is gated on
+`DECISION_ENABLED` / `DECISION_DRY_RUN` / `LIQUID_API_KEY` (the `src/judgment`
+surfaces above gate on `LAPIS_JUDGE_PROVIDER=decision` + `LIQUID_API_KEY`
+instead) and never throws. **Off by default.**
 
 ## Module map
 

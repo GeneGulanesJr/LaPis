@@ -30,8 +30,6 @@ import { ensureNativeModules } from './host/native-health';
 import { registerCodeTools } from './tools/code-tools';
 import { registerDocTools } from './tools/doc-tools';
 import { registerDashboardCommand } from './commands/dashboard';
-import { createDecisionCompactionPlanner } from './hooks/decision-compaction-planner';
-import { ensureBuiltinJudgStrategies } from './host/strategies/builtin-judg-strategies';
 import { formatCodeResult } from './tools/format-code-result';
 import { formatDocResult } from './tools/format-doc-result';
 import { registerMemoryTools } from './tools/memory-tools';
@@ -74,25 +72,6 @@ export default function memoryLayer(pi: ExtensionAPI) {
   };
 
   safeRegister('session-lifecycle hooks', registerSessionStart);
-  // Decision-driven compaction (OFF by default — see docs/DECISION_DRIVEN_COMPACTION.md).
-  // Strategies are registered eagerly so they're discoverable, but the planner
-  // is a no-op unless `compaction.judg` / `PI_COMPACTION_JUDG` opts in.
-  try {
-    ensureBuiltinJudgStrategies();
-  } catch (e) {
-    console.error(
-      '[memory-layer] failed to register compaction strategies:',
-      e instanceof Error ? e.message : String(e),
-    );
-    registrationFailures.push('compaction strategies');
-  }
-  try {
-    createDecisionCompactionPlanner().register(pi);
-  } catch (e) {
-    console.error('[memory-layer] failed to register compaction planner:', e instanceof Error ? e.message : String(e));
-    registrationFailures.push('compaction planner');
-  }
-
   safeRegister('session-compact hook', registerSessionCompact);
   safeRegister('before-agent-start hook', registerBeforeAgentStart);
   safeRegister('tool-guardrails hook', registerToolGuardrails);

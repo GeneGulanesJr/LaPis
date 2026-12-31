@@ -414,35 +414,6 @@ describe('preflight block survives the cap', () => {
   });
 });
 
-describe('compaction planner threshold follows the model window', () => {
-  test('defaultThresholdFor: half the window, 100k when unknown', async () => {
-    const { defaultThresholdFor, readPlannerSettings } =
-      await import('../extensions/memory-layer/hooks/decision-compaction-planner.ts');
-    expect(defaultThresholdFor(undefined)).toBe(100_000);
-    expect(defaultThresholdFor(0)).toBe(100_000);
-    expect(defaultThresholdFor(200_000)).toBe(100_000);
-    expect(defaultThresholdFor(1_000_000)).toBe(500_000);
-    expect(defaultThresholdFor(8_000)).toBe(4000);
-
-    const withWindow = readPlannerSettings({ compaction: { judg: 'heuristic-legacy' } }, 1_000_000);
-    expect(withWindow.thresholdTokens).toBe(500_000);
-    const explicit = readPlannerSettings(
-      { compaction: { judg: 'heuristic-legacy', judgThresholdTokens: 1234 } },
-      1_000_000,
-    );
-    expect(explicit.thresholdTokens).toBe(1234);
-  });
-
-  test('the file ledger is not truncated to the last 20 entries', () => {
-    const src = require('fs').readFileSync(
-      path.join(__dirname, '..', 'extensions', 'memory-layer', 'hooks', 'decision-compaction-planner.ts'),
-      'utf8',
-    );
-    expect(src).not.toMatch(/readFiles\.slice\(-20\)/);
-    expect(src).not.toMatch(/modifiedFiles\.slice\(-20\)/);
-  });
-});
-
 describe('claude-code injects memories at session start (no query)', () => {
   test('effectiveObservations are filled when query is null', async () => {
     const { collectContext } = require('../src/claude-code/context-inject'),
