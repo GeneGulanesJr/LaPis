@@ -306,6 +306,31 @@ describe('tools/format-code-result', () => {
       const result = formatCodeResult('index-repo', { error: 'no path' });
       expect(result).toContain('Error: no path');
     });
+
+    it('names a job that has only been started', () => {
+      const result = formatCodeResult('index-repo', { jobId: 7, filesTotal: 600, status: 'running' });
+      expect(result).toContain('job 7');
+      expect(result).toContain('600 files');
+      expect(result).not.toMatch(/✅|undefined/);
+    });
+  });
+
+  describe('reindex-repo', () => {
+    const answer = (fields) =>
+      formatCodeResult('reindex-repo', { name: 'app', mode: 'incremental', symbol_count: 50, ...fields });
+
+    it('says that nothing changed only when nothing did', () => {
+      expect(answer({ file_count: 10, files_unchanged: 10, files_removed: 0 })).toContain(
+        'already up-to-date: 10 files',
+      );
+      // A commit without code changes: the index still holds its files.
+      expect(answer({ file_count: 0, files_unchanged: 0, files_removed: 0, strategy: 'git-diff' })).toContain(
+        'already up-to-date: 50 symbols',
+      );
+      const removed = answer({ file_count: 0, files_unchanged: 0, files_removed: 2, symbols_extracted: 0 });
+      expect(removed).not.toContain('no changes');
+      expect(removed).toContain('2 removed');
+    });
   });
 
   describe('ranked-context', () => {

@@ -102,3 +102,24 @@ describe('indexing via child-process path', () => {
     }
   }, 35000);
 });
+
+describe('indexing in Pi', () => {
+  it('reports progress and the real counts, also for a repo above the job threshold', async () => {
+    const { memStreaming } = await import('../extensions/memory-layer/host/memory-client.ts'),
+      { formatCodeResult } = await import('../extensions/memory-layer/tools/format-code-result.ts'),
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-pi-index-')),
+      messages = [];
+    vi.stubEnv('LAPIS_ASYNC_INDEX_THRESHOLD', '2');
+    try {
+      for (const name of ['a', 'b', 'c']) {
+        fs.writeFileSync(path.join(dir, `${name}.js`), `export function ${name}() {}\n`);
+      }
+      const result = await memStreaming('index-repo', { path: dir, name: 'pi-big' }, (m) => messages.push(m));
+      expect(formatCodeResult('index-repo', result)).toBe('✅ Repo "pi-big" indexed: 3 files, 3 symbols');
+      expect(messages.join('\n')).toContain('(3/3 files');
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 35000);
+});

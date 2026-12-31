@@ -80,13 +80,27 @@ function memoryNote(folder, repos) {
   return `New memories of that folder are then filed under "${name}", and the older ones stay under "${own}", so ask the user first.`;
 }
 
-/** The line that tells an agent how to index `folder`. */
-function notIndexedHint(project, folder, repos) {
-  const conflict = nameConflict(path.basename(path.resolve(folder)), folder, repos);
+/** The command that an agent indexes `folder` with, and what to settle before. */
+function howToIndex(folder, repos) {
+  const conflict = repoAt(folder, repos) ? null : nameConflict(path.basename(path.resolve(folder)), folder, repos);
   return (
-    `⚠️ **Code not indexed:** Project "${project}" has no code index yet. Index it first: \`memory-code index-repo --path ${folder} --name ${freeRepoName(folder, repos)}\`` +
+    `\`memory-code index-repo --path ${folder} --name ${freeRepoName(folder, repos)}\`` +
     (conflict ? `. ${conflict} ${memoryNote(folder, repos)}` : '')
   );
 }
 
-module.exports = { freeRepoName, memoryNote, nameConflict, nameOwner, notIndexedHint, repoAt, repoForFolder };
+/** The line that tells an agent to index `folder`. */
+function notIndexedHint(project, folder, repos) {
+  return `⚠️ **Code not indexed:** Project "${project}" has no code index yet. Index it first: ${howToIndex(folder, repos)}`;
+}
+
+module.exports = {
+  freeRepoName,
+  howToIndex,
+  memoryNote,
+  nameConflict,
+  nameOwner,
+  notIndexedHint,
+  repoAt,
+  repoForFolder,
+};

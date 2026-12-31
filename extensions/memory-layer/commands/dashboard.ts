@@ -26,7 +26,7 @@ export function registerDashboardCommand(pi: ExtensionAPI) {
               encoding: 'utf-8',
               stdio: ['ignore', 'pipe', 'pipe'],
             }).trim();
-            repo.isStale = head !== repo.base_head;
+            repo.isStale = head !== repo.head_commit;
           } catch {
             repo.isStale = true;
           }

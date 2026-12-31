@@ -332,7 +332,7 @@ function createCodeIndexRepository(deps) {
     },
     listRepos() {
       return sqlJson(
-        'SELECT name, path, file_count, symbol_count, indexed_at, updated_at FROM code_repos ORDER BY updated_at DESC',
+        'SELECT name, path, file_count, symbol_count, indexed_at, updated_at, head_commit FROM code_repos ORDER BY updated_at DESC',
       );
     },
     removeRepoByName(name) {

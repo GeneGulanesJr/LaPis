@@ -64,25 +64,23 @@ export async function mem(cmd: string, args: Record<string, string | number | bo
   return memViaChildProcess(cmd, args);
 }
 
+/** `--key=value` in one piece: on its own, a value that starts with `--` would be read as the next option. */
+function toFlags(args: Record<string, string | number | boolean>): string[] {
+  return Object.entries(args)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `--${k}=${String(v)}`);
+}
+
 async function memViaChildProcess(
   cmd: string,
   args: Record<string, string | number | boolean>,
 ): Promise<MemResult | null> {
-  const argList: string[] = [cmd];
-  for (const [k, v] of Object.entries(args)) {
-    if (v === undefined || v === null || v === '') {
-      // oxlint-disable-next-line no-continue
-      continue;
-    }
-    argList.push(`--${k}`);
-    argList.push(String(v));
-  }
   try {
     const out = await new Promise<string>((resolve, reject) => {
       const timeout = getTimeout(cmd),
         child = execFile(
           process.execPath,
-          [MEMORY_SCRIPT, ...argList],
+          [MEMORY_SCRIPT, cmd, ...toFlags(args)],
           {
             encoding: 'utf8',
             timeout,
@@ -184,27 +182,18 @@ export async function memStreaming(
       reportInProcessFailure(cmd, msg, 'streaming');
     }
   }
-  const argList: string[] = [cmd, '--progress'],
-    timeout = (() => {
-      for (const [k, v] of Object.entries(args)) {
-        if (v === undefined || v === null || v === '') {
-          // oxlint-disable-next-line no-continue
-          continue;
-        }
-        argList.push(`--${k}`);
-        argList.push(String(v));
-      }
-
-      return getTimeout(cmd);
-    })();
+  const timeout = getTimeout(cmd);
   let timedOut = false;
   try {
     return await new Promise<MemResult | null>((resolve, reject) => {
-      const child = spawn(process.execPath, [MEMORY_SCRIPT, ...argList], {
+      const child = spawn(process.execPath, [MEMORY_SCRIPT, cmd, '--progress', ...toFlags(args)], {
         stdio: ['pipe', 'pipe', 'pipe'],
+        // This child is the background already: a job inside it would report neither progress nor counts.
+        env: { ...process.env, LAPIS_ASYNC_INDEX_THRESHOLD: String(Number.MAX_SAFE_INTEGER) },
       });
 
       let stdout = '',
+        failure: MemResult | null = null,
         timer: ReturnType<typeof setTimeout> | null = null,
         killTimer: ReturnType<typeof setTimeout> | null = null;
       {
@@ -233,27 +222,29 @@ export async function memStreaming(
           resetTimer();
         });
 
-        if (onProgress) {
-          const rl = createInterface({ input: child.stderr! });
-          rl.on('line', (line: string) => {
-            resetTimer();
-            try {
-              const parsed = JSON.parse(line);
-              if (parsed.progress) {
-                const phase = parsed.phase || '',
-                  message = parsed.message || phase,
-                  filesDone = parsed.files_done ?? '',
-                  filesTotal = parsed.files_total ?? '',
-                  symbols = parsed.symbols ?? '';
-                let statusText = message;
-                if (filesTotal) {
-                  statusText = `${message} (${filesDone}/${filesTotal} files, ${symbols} symbols)`;
-                }
-                onProgress(statusText);
+        // Read it even when nobody shows the progress: a full pipe would keep the child from ending.
+        const rl = createInterface({ input: child.stderr! });
+        rl.on('line', (line: string) => {
+          resetTimer();
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed.error) {
+              failure = parsed;
+            }
+            if (parsed.progress && onProgress) {
+              const phase = parsed.phase || '',
+                message = parsed.message || phase,
+                filesDone = parsed.files_done ?? '',
+                filesTotal = parsed.files_total ?? '',
+                symbols = parsed.symbols ?? '';
+              let statusText = message;
+              if (filesTotal) {
+                statusText = `${message} (${filesDone}/${filesTotal} files, ${symbols} symbols)`;
               }
-            } catch {}
-          });
-        }
+              onProgress(statusText);
+            }
+          } catch {}
+        });
 
         child.on('close', (code) => {
           if (timer) {
@@ -263,7 +254,11 @@ export async function memStreaming(
             clearTimeout(killTimer);
           }
           if (code !== 0 && !stdout.trim()) {
-            reject(new Error(`${cmd} exited with code ${code}`));
+            if (failure) {
+              resolve(failure); // The command said why. The fallback below would only run it again.
+            } else {
+              reject(new Error(`${cmd} exited with code ${code}`));
+            }
             return;
           }
           try {

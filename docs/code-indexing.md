@@ -90,7 +90,7 @@ Nothing updates the index while you edit. Run `reindex-repo` after you changed c
 
 ## Background jobs
 
-With 500 or more files to index, `index-repo` runs as a job: it answers with a job ID and indexes in a separate thread. [`async_index_file_threshold`](CONFIGURATION.md#setting-reference) sets that number; `--async` or `index-repo-async` starts a job for any repo.
+With 500 or more files to index, `index-repo` runs as a job: it answers with a job ID and indexes in a separate thread. [`async_index_file_threshold`](CONFIGURATION.md#setting-reference) sets that number; `--async` or `index-repo-async` starts a job for any repo. Pi starts no job: it shows the progress, waits and gives the counts.
 
 ```bash
 lapis index-status --job 42
@@ -131,7 +131,5 @@ To update them in a checkout, run `bash scripts/fetch-grammars.sh`. It replaces 
 | `partial: true` and a `cochange` error | The folder has no git history. The rest of the index is complete. |
 | `zero_symbols` in `health-code-repo` | LaPis found no symbol in that file. That is normal for a file that only calls or re-exports something. |
 | `Timed out waiting for index lock` | Another run on this repo took longer than 10 minutes. Wait for it or stop it. |
-| Pi: `Indexing failed or timed out.` for a large repo | Pi stops a command that is silent for two minutes, and a job is silent. Index the repo in a shell, or set `async_index_file_threshold` above its number of files. |
-| Pi: the code index is called stale even after a reindex | Pi's check is a rough guess: it marks every repo with more than 50 source files. Go by `health-code-repo`. |
-| Pi: `Repo "undefined" indexed: 0 files, 0 symbols` | The repo was indexed as a job, which this message doesn't know. Check the result with `health-code-repo`. |
+| Pi: `Indexing failed or timed out.` | Pi stops an index run that reports nothing for two minutes, for example while another run on the same repo is still going. Wait for that one and try again. |
 | `WASM tree-sitter parser not available` | The npm package `web-tree-sitter` is missing. `index-repo` prints the command that installs it. |

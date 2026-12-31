@@ -187,6 +187,23 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 - **`memory-get` shortens old values in the edit history,** which could be 20 times
   the memory itself.
 - Pi showed `?` for every callee, and `index-docs` / `reindex-docs` as raw JSON.
+- **Pi keeps `LAPIS_PROJECT_KEY` for the whole session.** Inside an indexed repo it went
+  over to the repo's name at the first prompt, so people who share a repo mixed their
+  memories.
+- **Pi indexes large repos.** From 500 files on it gave up after two silent minutes and
+  answered `Repo "undefined" indexed: 0 files`. It shows the progress now, waits, and
+  gives the real counts or the reason of a failure.
+- **Pi calls an index stale only when another commit is checked out** than the one
+  indexed. It said so about every repo with more than 50 source files. `/dashboard`
+  compares the same commit.
+- Pi can save text that starts with `--`, such as Markdown front matter.
+- Pi counts and lists a memory only after it was saved, so refused duplicates no longer
+  show up.
+- **Two repos with the same folder name are kept apart in Pi too.** It took the second one
+  for indexed, and told the agent to index it under the first one's name.
+- `reindex-repo` takes the repo from `--name` too, and no longer says that nothing changed
+  when files were removed.
+- Pi syncs trust after a git command also when `LAPIS_PROJECT_KEY` is set.
 - **Doc indexing leaves out files that git ignores**, as the code index does.
   `index-docs` used to copy ignored exports and notes into the memory database.
   Naming an ignored folder still indexes it.

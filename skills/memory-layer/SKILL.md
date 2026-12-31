@@ -154,7 +154,7 @@ These read the code index: reindex after editing, or they miss the change.
 
 Memories are filed under a project, named after the working directory. The first match wins:
 
-1. `LAPIS_PROJECT_KEY`, in lower case (Pi drops it at the first prompt inside an indexed repo)
+1. `LAPIS_PROJECT_KEY`, in lower case
 2. The innermost indexed code repo that contains the directory. Index a repo under its project's name, or its earlier memories are no longer found
 3. The nearest folder, from the directory upwards, that is named like a project with memories
 4. The directory's own name
@@ -186,8 +186,7 @@ A failing LaPis never stops Pi. Go on with the task and tell the user what is mi
 - `Failed to save memory.`: the tool doesn't say why. Check the format of `expires_in` (`7d`, `2w`, `1m`, `12h`). If that is fine, the database was busy: try once more, then see the next point.
 - `Search failed.` or `Memory context failed to load`: the database can't be opened. `stats` from the CLI prints the reason. Mostly `better-sqlite3` is missing: the fix is `npm install` in the LaPis folder (`../..` from here) and a restart of Pi. Ask the user first.
 - `file is not a database`: the database is damaged. Never delete it: `~/.pi/memory/memory.db` holds every saved memory. Tell the user, who can move the `memory.db*` files aside to start with an empty one.
-- `Repo "undefined" indexed: 0 files`: the repo has 500 or more code files and was indexed by a background job, which has ended. Check it with `health-code-repo --repo NAME`. If the job was cut off after about 2 minutes, ask the user to run `lapis index-repo` in a terminal.
-- `Stale code index`: often a false alarm, because Pi says it about every repo with more than 50 source files. Check exact facts in the source. Reindexing is quick when nothing changed.
+- `Stale code index`: another commit is checked out than the one indexed; uncommitted edits don't count. Run `memory-code` mode `reindex-repo`, which is quick when little changed.
 
 ## What Runs by Itself
 

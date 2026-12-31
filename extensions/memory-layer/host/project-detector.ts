@@ -1,5 +1,6 @@
 import { type DocRepoInfo, REPO_CACHE_TTL, type RepoInfo, state } from '../state';
 import { mem, memCmd } from './memory-client';
+import { git } from '../../../src/verification/git.js';
 import path from 'node:path';
 
 export { type RepoInfo, type DocRepoInfo };
@@ -39,56 +40,15 @@ export function invalidateRepoCache(): void {
   state.docRepoCacheTime = 0;
 }
 
+/** Another commit is checked out than the one indexed. Uncommitted edits don't count. */
 export function isRepoStale(repo: RepoInfo): boolean {
+  if (repo.head_commit === undefined) {
+    return false; // The repo list doesn't say which commit is indexed.
+  }
   try {
-    const fs = require('fs'),
-      pathMod = require('path'),
-      indexedTime = new Date(repo.indexed_at).getTime() + 3600000, // 1h grace
-      // Sample up to 50 source files for mtime changes
-      extensions = new Set(['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs', '.java']),
-      maxCheck = 50;
-
-    let checked = 0;
-
-    function checkDir(dir) {
-      if (checked >= maxCheck) {
-        return true;
-      } // Assume stale if too many files
-      let entries;
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return false;
-      }
-      for (const entry of entries) {
-        if (checked >= maxCheck) {
-          return true;
-        }
-        // oxlint-disable-next-line no-continue
-        if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === '.git') {
-          continue;
-        }
-        const fullPath = pathMod.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          if (checkDir(fullPath)) {
-            return true;
-          }
-        } else if (extensions.has(pathMod.extname(entry.name).toLowerCase())) {
-          checked++;
-          try {
-            const stat = fs.statSync(fullPath);
-            if (Math.max(stat.mtimeMs, stat.ctimeMs) > indexedTime) {
-              return true;
-            }
-          } catch {}
-        }
-      }
-      return false;
-    }
-
-    return checkDir(repo.path);
+    return git(repo.path, ['rev-parse', 'HEAD']).trim() !== repo.head_commit;
   } catch {
-    return false;
+    return false; // No git, no commit yet, or the folder is gone.
   }
 }
 
