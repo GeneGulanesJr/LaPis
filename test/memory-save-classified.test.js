@@ -171,11 +171,11 @@ describe('DecisionMCP client', () => {
     });
   });
 
-  it('throws DecisionError with network_error when the SSE connect fails', async () => {
+  it('throws DecisionError with unreachable when the SSE connect fails', async () => {
     connectMock.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:8765'));
     await expect(decision.classify('hello', 'guard', { sdk })).rejects.toMatchObject({
       name: 'DecisionError',
-      code: 'network_error',
+      code: 'unreachable',
     });
     expect(closeMock).toHaveBeenCalledTimes(1);
   });
@@ -295,6 +295,10 @@ describe('save-classified command', () => {
     unknownHost = () => {
       process.env.LAPIS_DECISIONMCP_URL = 'http://no-such-host.invalid:8765';
     },
+    stall = () => {
+      process.env.LAPIS_DECISIONMCP_TIMEOUT_MS = '500';
+      return serve(null);
+    },
     silent = () => {
       process.env.LAPIS_DECISIONMCP_TIMEOUT_MS = '200';
       return listen(() => {});
@@ -304,6 +308,7 @@ describe('save-classified command', () => {
     ['a refused connection', refuse, {}],
     ['an unknown host', unknownHost, {}],
     ['no answer in time', silent, {}],
+    ['an error before the text was sent', () => listen((req, res) => res.writeHead(500).end(SHORT)), {}],
     ['a refused connection, moderate', refuse, { content: LONG }],
     ['a refused connection, email', refuse, { classification: 'email' }],
     ['a refused connection, on-injection', refuse, { 'on-injection': 'save_as_security_block' }],
@@ -323,7 +328,7 @@ describe('save-classified command', () => {
     ['fails on the text', () => serve(text(`cannot judge: ${SHORT}`, { isError: true })), 'errored'],
     ['answers with a protocol error', () => serve({ error: { code: -32602, message: SHORT } }), 'MCP error -32602'],
     ['answers without JSON', () => serve(text(SHORT)), 'non-JSON'],
-    ['answers with HTTP 500', () => listen((req, res) => res.writeHead(500).end(SHORT)), '500'],
+    ['takes the text and stalls', stall, 'timed out'],
   ])('refuses when the service %s', async (_name, start, reason) => {
     await start();
     const refused = await save();
