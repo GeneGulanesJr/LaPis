@@ -1,19 +1,23 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
+about: Suggest a change to LaPis
 title: ''
 labels: ''
 assignees: ''
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+<!--
+Examples can hold private code, prompts or memories. Remove those before you post.
+-->
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
+**What are you trying to do, and what gets in the way?**
 
-**Describe alternatives you've considered**
-A clear and concise description of any alternative solutions or features you've considered.
+**What should LaPis do?**
 
-**Additional context**
-Add any other context or screenshots about the feature request here.
+**What have you tried instead?**
+
+<!-- Another command, a setting, a workaround. -->
+
+**Which agent do you use?**
+
+<!-- Pi, Claude Code, Hermes, another MCP client, or only the terminal. -->

@@ -110,6 +110,9 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   when the candidate block would not fit the context budget anyway, and
   `prompt_filter_threshold` is 0.25 (was 0.5). Set the flag to `false` for the
   old judge-every-prompt behavior.
+- Docs: every page was checked against the code and corrected, and Pi has a guide of
+  its own, `docs/PI.md`. The README gives new benchmark figures and the license in
+  `LICENSE`, MIT.
 
 ### Fixed
 

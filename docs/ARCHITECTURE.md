@@ -1,134 +1,142 @@
 # LaPis Architecture
 
-LaPis is a modular monolith: it ships as one Node.js package and Pi extension, but each feature area has a defined owner, dependency boundary, and test surface.
-
-For the detailed extraction assessment and rationale, see [`ARCHITECTURE_MODULARIZATION.md`](ARCHITECTURE_MODULARIZATION.md). For a directory-by-directory ownership table, see [`MODULE_MAP.md`](MODULE_MAP.md).
+LaPis is a modular monolith: one Node.js package and one SQLite database, divided into modules. This page gives the overall picture and the dependency rules. For what each module owns and what it may depend on, see [`MODULE_MAP.md`](MODULE_MAP.md).
 
 ## Integration transports
 
-LaPis exposes one backend through four client integrations. All transports share `gateway.dispatch()`, the same SQLite store (`~/.pi/memory/`), and the same feature modules.
+Four adapters connect coding agents to one backend. They all run the same commands, normally on the same database ([Hermes](HERMES.md#lapis_home) needs one edit for that).
 
 ```text
-                    ┌─────────────────────────────────────┐
-                    │         gateway.dispatch()          │
-                    │    src/cli/gateway.js + features    │
-                    └─────────────────────────────────────┘
-                          ▲           ▲           ▲
-          in-process      │           │           │  stdio / HTTP
-                          │           │           │
-              ┌───────────┴──┐  ┌─────┴─────┐  ┌─┴──────────────────┐
-              │ Pi extension │  │ MCP server │  │ Claude Code bridge │
-              │ (primary)    │  │ lapis mcp  │  │ hooks + dispatch   │
-              └──────────────┘  └────────────┘  └────────────────────┘
-                     │                │                    │
-              hooks + tools      tools only         hooks + MCP tools
+ Pi extension       MCP server       Claude Code bridge     Hermes bridge
+ hooks + tools        tools                hooks                hooks
+       |                |                    |                    |
+       +----------------+---------+----------+--------------------+
+                                  |
+                      commands: src/cli/gateway.js
+                                  |
+                    feature modules: src/<feature>/
+                                  |
+                  SQLite: ~/.pi/memory/memory.db
 ```
 
-| Transport | Directory / entry | Owns |
-| --- | --- | --- |
-| Pi extension | `extensions/memory-layer/` | In-process hooks, tools, TUI formatting, session `state` |
-| MCP server | `src/mcp/server.js` | MCP stdio framing, tool catalog, result translation |
-| Claude Code bridge | `src/claude-code/` | Per-hook process router, disk-backed session state, install/doctor/daemon |
-| Hermes Agent bridge | `src/hermes/` | Shell-hook dispatcher (stdin JSON), `$HERMES_HOME/config.yaml` + hook install/doctor |
-| Shared hook logic | `src/hooks-engine/` | Transport-agnostic pattern matching, context build, guardrails, passive capture |
+| Transport | Entry | How it runs a command | Guide |
+| --- | --- | --- | --- |
+| Pi extension | `extensions/memory-layer/index.ts` | In Pi's own process. Slow commands (indexing, `save`, `dream` and a few more) run in a child process, so that Pi's screen does not freeze. A command that throws an error in process is retried in a child process. | [`PI.md`](PI.md) |
+| MCP server | `src/mcp/server.js` | In the server process that the MCP client starts with `lapis mcp`. | [`MCP.md`](MCP.md) |
+| Claude Code bridge | `src/claude-code/hooks.js` | Claude Code starts a new process for every hook event. It runs the command itself, or sends it to a running daemon (`POST /dispatch`). | [`CLAUDE_CODE.md`](CLAUDE_CODE.md) |
+| Hermes Agent bridge | `src/hermes/hook.js` | Hermes starts a new process for every hook event, which starts `memory-store.js <command>`. | [`HERMES.md`](HERMES.md) |
 
-Pi remains the primary integration (full in-process lifecycle). MCP exposes tools only. Claude Code combines MCP tools with hook-driven parity via the bridge. Hermes combines the MCP server with shell hooks (fail open). See [`CLAUDE_CODE.md`](CLAUDE_CODE.md), [`MCP.md`](MCP.md), and [`HERMES.md`](HERMES.md).
+In Claude Code and Hermes, the bridge adds hooks only; the tools come from the MCP server. The same commands also work in a terminal (`lapis <command>`) and over HTTP (`lapis serve`).
 
 ## Runtime layers
 
 ```text
-Pi Agent / MCP host / Claude Code
-  -> extensions/memory-layer/  OR  src/mcp/  OR  src/claude-code/  OR  src/hermes/
-  -> src/hooks-engine/           # shared pure-JS hook primitives (Pi + Claude Code)
-  -> memory-store.js / cli.js    # CLI entry points and command dispatch setup
-  -> src/cli/                    # command gateway and feature routers
-  -> src/http/                   # optional HTTP server (Aurex + POST /dispatch)
-  -> src/{feature}/              # independently testable feature services
-  -> src/platform/ + data-access/ # storage, repositories, protocol formatting
+coding agent, terminal or HTTP client
+  -> adapters           extensions/memory-layer/, src/mcp/, src/claude-code/, src/hermes/, src/http/
+  -> shared hook logic  src/hooks-engine/
+  -> commands           memory-store.js, cli.js, src/cli/
+  -> feature modules    src/<feature>/, with older handlers in commands/ and services/
+  -> storage            src/platform/, data-access/, db.js
 ```
 
-👉 **[Interactive module boundaries diagram](diagrams/lapis-module-boundaries.html)** — or static PNG: `diagrams/lapis-module-boundaries.png`
+For example, a memory search goes through `src/cli/gateway.js`, `src/cli/commands/memory.js`, `commands/search.js`, `src/memory-domain/search.js` and `db.js`.
 
-This structural view shows the current target shape: extension code adapts Pi events and tools, the CLI gateway maps commands to feature routers, feature services own domain behavior, and platform services own shared storage, config, and protocol formatting.
+![LaPis module boundaries](diagrams/lapis-module-boundaries.png)
+
+[`diagrams/lapis-module-boundaries.html`](diagrams/lapis-module-boundaries.html) is the interactive version. GitHub shows the source of an HTML file, not the page, so open it from a local clone.
 
 ## Memory lifecycle view
 
 ![LaPis memory lifecycle](diagrams/lapis-memory-lifecycle.png)
 
-The lifecycle view complements the module-boundary diagram. Session hooks capture and inject context, feature services handle read/write/index/trust operations, and the local SQLite store persists observations, sessions, code symbols, documentation sections, symbol links, and FTS indexes. Maintenance commands keep the store healthy through compaction and Dream Cycle cleanup without changing the single-database deployment model.
+Hooks capture what happens in a session and add what LaPis remembers to the agent's context. The feature modules save, search, index and adjust trust. One database holds it all: memories, sessions, code symbols, doc sections, links between memories and symbols, and full-text indexes. `compact` and the [Dream Cycle](DREAM_CYCLE.md) clean it up.
+
+[`diagrams/lapis-memory-lifecycle.html`](diagrams/lapis-memory-lifecycle.html) is the interactive version.
 
 ## Layer responsibilities
 
 ### Pi extension adapters
 
-`extensions/memory-layer/` registers Pi hooks and tools, performs project detection and native dependency health checks, and adapts backend results for LLM/tool responses. It should degrade gracefully when a feature adapter fails and should not contain raw SQL, parser internals, or feature business logic.
+`extensions/memory-layer/` registers hooks, tools and slash commands, finds the current project, and formats results for Pi. Each part registers on its own, so one that fails does not take the others down.
 
 ### CLI command gateway
 
-`src/cli/gateway.js` composes feature routers from `src/cli/commands/`. Routers map CLI arguments to feature services and preserve command behavior for `memory-store.js`; they should not become a second implementation of feature logic.
+`memory-store.js` is the program behind the `lapis` command. It sends Claude Code hook calls straight to `src/claude-code/hooks.js`, because loading the whole CLI would slow down every hook, and everything else to `cli.js`. `cli.js` handles `run`, `serve`, `mcp`, `claude-code` and `hermes` itself and leaves the other commands to the gateway.
+
+`src/cli/gateway.js` maps each command to a router in `src/cli/commands/`. Pi, MCP, Claude Code and the HTTP server call its `dispatch()`, which loads a router the first time a command needs it. A router reads the arguments and calls a feature module; it should not hold feature logic.
 
 ### Feature services
 
-Feature services live under `src/` and own one feature family each:
+Each module under `src/` owns one feature family:
 
-- `src/memory-domain/` — declarative memory: observations, search, context, sessions, recall, dedupe, compaction, and workspaces.
-- `src/code-index/` — repository scanning, parsing, symbol extraction, edge extraction, incremental indexing, and source retrieval.
-- `src/code-analysis/` — graph, impact, quality, git-aware, and risk analysis over the code-index read model.
-- `src/doc-index/` — Markdown documentation indexing and documentation intelligence.
-- `src/trust-sync/` — explicit integration between memory observations and code symbols.
-- `src/agent-intel/` — agent-facing coding intelligence orchestration: preflight checks, agent-pack planning, audit-diff, and symbol enrichment.
-- `src/token-saver/` — output compression, command classification, token estimation, and savings tracking.
-- `src/judgment/` — provider-agnostic semantic judgment calls (`judge()`): heuristic (default) and `decision` (Liquid AI Decisions API) providers, off by default, always falling back to the caller's heuristic on any non-ok result.
+- `src/memory-domain/`: memories, search, context, sessions, duplicates, clean-up and workspaces.
+- `src/code-index/`: scanning and parsing repositories, background indexing, code search and source retrieval.
+- `src/code-analysis/`: builds the import, call and complexity data, and answers questions about it (callers, blast radius, dead code, hotspots, risk).
+- `src/doc-index/`: Markdown and HTML docs, with their sections, links, glossary and reports.
+- `src/trust-sync/`: links memories to code symbols, and changes their trust when that code changes.
+- `src/agent-intel/`: checks before and after an edit, such as `preflight`, `agent-pack`, `dupes` and `audit-diff`.
+- `src/verification/`: results of type checkers, linters, tests and provers, and the check gate.
+- `src/token-saver/`: compresses command output and counts the savings.
+- `src/icm-map/`: reads the guide files that some repositories keep for agents.
+- `src/judgment/`: optional questions to a hosted model, off by default. When it is off or fails, callers use their own rules. See [`JUDGMENT.md`](JUDGMENT.md).
+- `src/compression/`: summarizes a mission for the HTTP API.
 
-> Note: `src/workflow-memory/` (procedural workflow memory) was removed in commit `a2b151b` (Issue #167). The CLI commands `save-workflow`, `record-step`, `step-outcome`, and `get-workflow` no longer exist; the corresponding module, router, repository, and test files were deleted. Use `memory-save` observations and the trust/session subsystems for the use case this module was originally intended to address.
+Part of this work still lives outside `src/`, in live code: handlers in `commands/` and `services/`, SQL in `data-access/`, and the root files `db.js`, `parse-code.js`, `git-analysis.js` and `ast-patterns.js`. New behavior goes into `src/`.
 
 ### MCP transport adapter
 
-`src/mcp/` exposes LaPis tools over the Model Context Protocol (stdio). It is a thin adapter: list/call tools, translate results, detect project from cwd. No hooks, guardrails, or session lifecycle. Started with `lapis mcp`. See [`MCP.md`](MCP.md).
+`src/mcp/` lists the tools, turns each tool call into a command, and turns the result into an MCP result. It has no hooks and does not track sessions.
 
 ### Claude Code hooks bridge
 
-`src/claude-code/` adapts Claude Code lifecycle events (SessionStart, PreToolUse, PostToolUse, Stop, …) to the same dispatch core Pi uses. Because Claude Code spawns a fresh process per hook, session state is persisted under `~/.pi/memory/claude-sessions/` and PostToolUse handlers mirror in-process Pi tool mutations. Install via `lapis claude-code install`. See [`CLAUDE_CODE.md`](CLAUDE_CODE.md).
+`src/claude-code/` answers Claude Code's hook events. Because every event is a new process, the state of a session is kept in files under `~/.pi/memory/claude-sessions/`. The module also contains the installer, the self-check and the daemon.
 
 ### Hermes Agent hooks bridge
 
-`src/hermes/` adapts the Hermes Agent's shell-hook system to the same dispatch core: a single `hermes hook` dispatcher reads the JSON payload from stdin and routes `pre_tool_call` read guardrails (reusing hooks-engine), `post_tool_call` trust sync, and session lifecycle events. Hooks fail open. Install via `lapis hermes install`, which wires `mcp_servers.lapis` and the `hooks:` entries in `$HERMES_HOME/config.yaml`. See [`HERMES.md`](HERMES.md).
+`src/hermes/` does the same for the shell hooks of the Hermes Agent, with session files under `~/.pi/memory/hermes-sessions/`. One command reads every event from stdin. When something goes wrong, the hook stays silent and the agent continues.
 
 ### Shared hooks engine
 
-`src/hooks-engine/` is pure JavaScript extracted from the Pi extension's hook logic. Both `extensions/memory-layer/` and `src/claude-code/` import from here so guardrails, passive capture, and context injection cannot drift. No Pi API, SQL, or transport specifics inside this module.
+`src/hooks-engine/` holds the hook logic that the hosts share: what a prompt asks for, what the injected context contains and how long it may be, what to capture, and the read and search guardrails.
 
 ### HTTP server (Aurex domain)
 
-`src/http/` provides an optional HTTP server for programmatic access. It exposes REST endpoints for the Aurex domain model (missions, milestones, working units, handoffs, contracts, verdicts, broadcasts, findings, sessions, costs, retry, compression, checkpoints, settings) and code indexing/analysis. It also exposes `POST /dispatch` for Claude Code daemon mode (wraps `gateway.dispatch`). The server uses the same repository interfaces as the CLI and is started with `node memory-store.js serve`. It defaults to `127.0.0.1:9100`.
+`src/http/` is an optional server, started with `lapis serve` on `127.0.0.1:9100`. It offers `POST /dispatch` for any gateway command, memory search, code index endpoints, and storage for the missions, milestones, todos and costs of Aurex, a separate program. See [`API.md`](API.md).
 
 ### Platform helpers
 
-`src/platform/` owns shared platform concerns such as storage composition, repository construction, and protocol/output formatting. Feature modules should receive repositories or typed helpers rather than importing unrelated feature internals.
+`src/platform/` holds what several modules share: storage repositories, response formats, the list of `memory-code` and `memory-doc` modes that Pi and MCP both use, and cached lists of the known repositories and projects.
 
 ## Dependency rules
 
-1. `extensions/*` may depend on backend clients and formatting adapters, but not raw SQL or parser internals.
-2. `memory-domain` may depend on storage, config, and ranking constants, but not code/doc parsers.
-3. `code-index` may depend on parser, filesystem, hashing, and storage helpers, but not memory observation ranking.
-4. `code-analysis` may depend on code-index read repositories and git metrics, but not Pi extension state.
-5. `doc-index` may depend on Markdown/doc storage; documentation coverage may depend only on a narrow code-symbol lookup.
-6. `trust-sync` is the only feature module that should coordinate memory observations with code symbol tables.
-7. `platform/protocol` owns `_meta`, compact/auto output, and LLM-facing transformations.
-8. `src/http/` may depend on platform repositories and feature services, but should not contain business logic or raw SQL.
-9. Crosshash remains behind a command/API boundary until it fully replaces the JavaScript code-intelligence path.
-10. `agent-intel` may depend on code-index read model, memory-domain search, and doc-index, but must not mutate memory or code indexes.
-11. `token-saver` is standalone apart from an opt-in, lazily-loaded `judgment` adapter for ambiguous command classification; it may not depend on other feature service internals or Pi extension state.
-12. `hooks-engine` is pure JS with no transport, SQL, or Pi API dependencies; Pi extension and Claude Code bridge may depend on it, not vice versa.
-13. `src/mcp/` and `src/claude-code/` are transport adapters; they delegate to `gateway.dispatch` and `hooks-engine`, and must not embed feature business logic.
+These are the lines not to cross. [`MODULE_MAP.md`](MODULE_MAP.md) lists what each module may use.
+
+1. `extensions/` holds no SQL and no parser internals. It runs commands through the gateway.
+2. `memory-domain` does not use the code or doc parsers.
+3. `code-index` does not rank memories, and does not import `doc-index` or `trust-sync`.
+4. `code-analysis` works on the code index tables and git history. It does not import `memory-domain` or `doc-index`, and knows nothing of Pi.
+5. `doc-index` does not import `memory-domain` or `trust-sync`. The only code data it reads is the symbol list, for the coverage report.
+6. `trust-sync` is the only feature module that connects memories with code symbols. It does not import `code-index`, `code-analysis` or `doc-index`.
+7. `platform/protocol` owns `_meta`, compact and auto output, and the text formats made for agents.
+8. `src/http/` holds no business logic and no SQL. It calls repositories and feature modules.
+9. CrossHash (`crosshash/`, Rust) stays behind a command or API boundary. It is an experiment; the JavaScript code index is the canonical one.
+10. `agent-intel` never changes memories or the code index. It writes only its own result tables.
+11. `token-saver` stands alone, apart from the opt-in `judgment` step for commands it cannot classify.
+12. `hooks-engine` knows no host, no Pi API and no SQL. Hosts depend on it, never the other way round.
+13. `src/mcp/`, `src/claude-code/` and `src/hermes/` are adapters. They hold no feature logic and no SQL.
+14. `verification` never writes memories, and does not import `memory-domain`, `trust-sync` or `doc-index`.
+
+`test/import-boundaries.test.js` checks the imports named in rules 3 to 6 and 14. Nothing checks the other rules, so look at them in review.
+
+The code still breaks some of these rules. Do not copy these places:
+
+- Rule 6: `src/memory-domain/compaction.js` cleans up `symbol_links` and `trust_adjustments` and lowers old trust scores itself.
+- Rule 8: `src/http/handlers/code-index.js` and `src/http/handlers/settings.js` run their own SQL.
+- Rule 12: `src/hooks-engine/passive-capture.js` and `src/hooks-engine/session-summary.js` import path helpers from `src/claude-code/file-keys.js`.
+- Rule 13: `src/claude-code/dispatch-client.js` and `src/hermes/hook.js` count the memories of a session with their own SQL.
+- Commands: `src/cli/commands/memory.js` holds the logic of `save-classified`, `src/cli/commands/maintenance.js` that of `prune-orphan-rows`, and `cli.js` that of `run --remember`.
+- Platform: two repositories in `src/platform/storage/repositories/` import from `src/code-index/` and `src/memory-domain/`.
 
 ## Testability expectations
 
-Each feature module should have:
-
-- A public service interface with typed or well-documented inputs and outputs.
-- Repository interfaces or fixtures for tests.
-- Unit tests that do not start the Pi extension.
-- Integration tests against a temporary SQLite database for storage behavior.
-- CLI/router tests that verify argument mapping and delegation only.
-- Failure-mode tests proving a module failure returns a scoped error and does not break unrelated features.
+Most modules receive the database functions they need as arguments, so a test can pass its own. Tests use a temporary database and do not start Pi. [`CONTRIBUTING.md`](../CONTRIBUTING.md#tests) says which tests a change needs.

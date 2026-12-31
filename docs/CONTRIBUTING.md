@@ -1,11 +1,9 @@
 # Contributing to LaPis
 
-The canonical contributor guide lives at [`../CONTRIBUTING.md`](../CONTRIBUTING.md). It explains where to add features, the module dependency boundaries, and the required verification commands.
+The contributor guide is [`../CONTRIBUTING.md`](../CONTRIBUTING.md). It covers setup, where a change belongs, the checks, and releases.
 
 Useful companion docs:
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — concise architecture overview.
-- [`MODULE_MAP.md`](MODULE_MAP.md) — authoritative module ownership and dependency table.
-- [`ARCHITECTURE_MODULARIZATION.md`](ARCHITECTURE_MODULARIZATION.md) — detailed modularization assessment and extraction rationale.
-- [`API.md`](API.md) — HTTP API and CLI reference.
-- [`TUTORIAL.md`](TUTORIAL.md) — step-by-step usage guide.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): the overall picture and the dependency rules.
+- [`MODULE_MAP.md`](MODULE_MAP.md): what each module owns and what it may depend on.
+- [`INDEX.md`](INDEX.md): all other documentation.

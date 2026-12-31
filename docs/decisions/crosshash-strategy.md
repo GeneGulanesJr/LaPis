@@ -1,5 +1,9 @@
 # ADR: Crosshash Migration Strategy
 
+> **Status on 2026-12-31:** the header still says "Proposed", but the project follows the core of Option B: LaPis uses only its JavaScript code index, and CrossHash is a separate, experimental workspace that nothing in LaPis calls.
+> Not done so far: the `crosshash-code` Pi tool, release binaries and the Tree-sitter upgrade (Swift, Dart and Zig are still not extracted). No follow-up review is recorded.
+> The text and numbers below are from May 2026. For the current state see the [CrossHash README](../../crosshash/README.md).
+
 **Date:** 2026-05-15
 **Status:** Proposed
 **Deciders:** Gene Gulanes Jr.

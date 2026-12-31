@@ -1,5 +1,8 @@
 # GitHub issue breakdown for modularization
 
+> **Status: historical.** The issues made from these drafts are closed. See [`MODULE_MAP.md`](MODULE_MAP.md) for the modules that came out of them,
+> and [`ARCHITECTURE.md`](ARCHITECTURE.md#dependency-rules) for the boundaries that the code still breaks.
+
 These issue drafts break `docs/ARCHITECTURE_MODULARIZATION.md` into implementation-sized GitHub issues. They are ordered so each issue can reduce coupling without requiring a full rewrite, while keeping LaPis as **one installed Pi extension**.
 
 > Note: These are issue-ready drafts. In this environment, GitHub issue creation could not be completed because the GitHub CLI is not installed, there is no configured git remote, and no GitHub token is available in the environment.
