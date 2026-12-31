@@ -1,6 +1,7 @@
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os'),
+  { execFileSync } = require('node:child_process'),
   install = require('../../src/claude-code/install'),
   { runInstall } = install,
   { runUninstall } = require('../../src/claude-code/uninstall'),
@@ -282,6 +283,107 @@ describe('claude-code install: machine-specific --bin', () => {
         return readJson(path.join(io.cwd, '.claude', 'settings.json'));
       })();
     expect(settings.hooks.SessionStart[0].hooks[0].command).toBe('lapis');
+  });
+});
+
+// =====================================================================
+// One kind of install after another
+// =====================================================================
+
+describe('claude-code install: after an install of another kind', () => {
+  const foreign = { matcher: 'Write', hooks: [{ type: 'command', command: 'my-linter', args: [] }] };
+  let io, files, checkout;
+  beforeEach(() => {
+    io = makeIo();
+    files = install.configPaths(io);
+    checkout = ['--bin', path.join(io.root, 'clone', 'memory-store.js')];
+  });
+
+  const settings = (file) => (fs.existsSync(file) ? readJson(file) : { hooks: {} }),
+    // Claude Code runs the hooks of all three files, an identical one only once.
+    runs = () =>
+      new Set(
+        [files.userSettings, files.projectSettings, files.localSettings]
+          .flatMap((file) => allHandlers(settings(file), 'UserPromptSubmit'))
+          .map((h) => JSON.stringify([h.command, h.args])),
+      ).size,
+    addForeignHook = (file) => {
+      const json = readJson(file);
+      json.hooks.PreToolUse.push(foreign);
+      fs.writeFileSync(file, JSON.stringify(json), 'utf8');
+    },
+    localServers = () => readJson(files.claudeJson).projects?.[install.claudeProjectKey(io.cwd)]?.mcpServers,
+    // What the last install said, without what the ones before it said.
+    said = async (argv) => {
+      io.lines.length = 0;
+      await runInstall(argv, io);
+      return io.lines.join('\n');
+    };
+
+  test('it replaces the earlier one in the files of this project, and keeps the hooks of others', async () => {
+    await runInstall(checkout, io);
+    addForeignHook(files.localSettings);
+    const toDefault = await said([]);
+    expect(runs()).toBe(1);
+    expect(readJson(files.localSettings).hooks).toEqual({ PreToolUse: [foreign] });
+    // Claude Code would use the local server, not the new one.
+    expect(localServers()).toBeUndefined();
+    expect(toDefault).toContain(`Removed the earlier install from ${files.localSettings}`);
+    expect(toDefault).not.toContain('Warning');
+
+    addForeignHook(files.projectSettings);
+    await runInstall(checkout, io);
+    expect(runs()).toBe(1);
+    expect(readJson(files.projectSettings).hooks).toEqual({ PreToolUse: [foreign] });
+    expect(fs.existsSync(files.projectMcp)).toBe(false);
+
+    await runInstall(['--global'], io);
+    expect(runs()).toBe(1);
+    expect(localServers()).toBeUndefined();
+    expect(readJson(files.claudeJson).mcpServers.lapis.command).toBe('npx');
+  });
+
+  test('it leaves a file that is in git to the team, and says that the hooks run twice', async () => {
+    const git = (...args) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: io.cwd });
+    await runInstall([], io);
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'LaPis for the team');
+    const output = await said(checkout);
+    expect(git('status', '--porcelain', '--untracked-files=no').toString()).toBe('');
+    expect(output).toMatch(/Warning: .*settings\.json has LaPis hooks too, so every hook runs twice/);
+
+    // The way back that the warning names.
+    expect(await said([])).not.toContain('Warning');
+    expect(runs()).toBe(1);
+    expect(git('status', '--porcelain', '--untracked-files=no').toString()).toBe('');
+  });
+
+  test('an install for one project never touches the one for all projects', async () => {
+    await runInstall(['--global'], io);
+    const before = fs.readFileSync(files.userSettings, 'utf8');
+    expect(await said([])).not.toContain('Warning'); // the same command: Claude Code runs it once
+    expect(await said(checkout)).toMatch(/Warning: .*settings\.json has LaPis hooks too, so every hook runs twice/);
+    expect(fs.readFileSync(files.userSettings, 'utf8')).toBe(before);
+    expect(readJson(files.claudeJson).mcpServers.lapis.command).toBe('npx');
+  });
+
+  test('in the home folder, whose project settings are those of all projects, it touches neither', async () => {
+    io.cwd = io.home;
+    files = install.configPaths(io);
+    await runInstall(['--global'], io);
+    const before = fs.readFileSync(files.userSettings, 'utf8');
+    expect(await said(checkout)).toContain('They are for all your projects');
+    expect(fs.readFileSync(files.userSettings, 'utf8')).toBe(before);
+  });
+
+  test('a corrupt file of the earlier install stops the new one before it changes anything', async () => {
+    fs.mkdirSync(path.dirname(files.localSettings), { recursive: true });
+    fs.writeFileSync(files.localSettings, '{ not json', 'utf8');
+    await expect(runInstall([], io)).rejects.toThrow(/corrupt JSON/);
+    expect(fs.existsSync(files.projectSettings)).toBe(false);
+    expect(fs.existsSync(files.projectMcp)).toBe(false);
   });
 });
 
@@ -977,6 +1079,17 @@ describe('claude-code install: CLAUDE.md symlink safety', () => {
     await runUninstall([], io);
     expect(fs.lstatSync(md).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(target, 'utf8')).toBe(before);
+  });
+
+  linkTest('an earlier install of another kind stays when a symlink keeps the new hooks out', async () => {
+    const io = makeIo(),
+      { projectSettings, localSettings } = install.configPaths(io);
+    await runInstall(['--bin', path.join(io.root, 'clone', 'memory-store.js')], io);
+    fs.writeFileSync(path.join(io.root, 'dotfiles-settings.json'), '{}\n', 'utf8');
+    fs.symlinkSync(path.join(io.root, 'dotfiles-settings.json'), projectSettings);
+    const before = fs.readFileSync(localSettings, 'utf8');
+    await runInstall([], io);
+    expect(fs.readFileSync(localSettings, 'utf8')).toBe(before);
   });
 
   linkTest('install + uninstall leave a symlinked .claude/settings.json (dotfiles) as a link', async () => {

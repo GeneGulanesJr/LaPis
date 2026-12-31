@@ -25,13 +25,15 @@
  * handlers are identified by a sentinel (the `claude-code hook` argument
  * grammar only LaPis writes); MCP servers are deduped by server name AND by
  * resolved command string, so a rename via `--mcp-name` never leaves a stale
- * duplicate spawning a second server.
+ * duplicate spawning a second server. An install of another kind replaces the
+ * earlier one in the other files of this project (replaceEarlierInstall).
  */
 
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os'),
   { EDIT_TOOLS } = require('./tool-map'),
+  { git } = require('../verification/git'),
   PACKAGE_NAME = '@genegulanesjr/lapis',
   DEFAULT_MCP_NAME = 'lapis',
   CLAUDE_MD_START = '<!-- lapis:start -->',
@@ -293,6 +295,15 @@ function buildHookGroups(invocation, mcpName) {
     ],
     SessionEnd: [{ hooks: [h('SessionEnd', { timeout: 30 })] }],
   };
+}
+
+/** The LaPis hooks in a settings object, as Claude Code compares them: one with the same command and arguments runs once. */
+function lapisHookIds(settings) {
+  return Object.values(settings?.hooks || {})
+    .flat()
+    .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
+    .filter(isLapisHookHandler)
+    .map((handler) => JSON.stringify([handler.command, handler.args]));
 }
 
 /** Remove every LaPis hook handler from a settings object (sentinel identity). */
@@ -723,6 +734,57 @@ function mcpServersFor(config, target) {
 
 // --- install ------------------------------------------------------------------
 
+/** Whether a file is in git, so that it belongs to everyone who works on the project. */
+function inGit(file) {
+  try {
+    git(path.dirname(file), ['ls-files', '--error-unmatch', '--', path.basename(file)]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Take an install of another kind out of this project's other files: Claude Code
+ * reads them all, so its hooks would run next to the new ones, and its server could
+ * win over the new one. Left alone: a file in git, and the install for all projects.
+ *
+ * @returns {{ removed: string[], twice: string[] }} cleaned files, and those whose hooks run next to the new ones
+ */
+function replaceEarlierInstall({ paths, targets, groups, mcpName, mcpEntry, projectKey }) {
+  const { cleanSettingsFile, cleanProjectMcp, cleanClaudeJson } = require('./uninstall'),
+    installed = new Set(lapisHookIds({ hooks: groups })),
+    isOther = ([name, entry]) =>
+      isLapisMcpEntry(entry) && (name !== mcpName || commandString(entry) !== commandString(mcpEntry)),
+    hasOther = (servers) => Object.entries(servers || {}).some(isOther),
+    removed = [],
+    twice = [];
+  for (const file of new Set([paths.localSettings, paths.projectSettings, paths.userSettings])) {
+    if (file === targets.hooksFile || lapisHookIds(readJson(file)).every((id) => installed.has(id))) {
+      continue;
+    }
+    // In the home folder the project's settings are the user's.
+    const mine = file !== paths.userSettings && (file === paths.localSettings || !inGit(file));
+    (mine && cleanSettingsFile(file, []) ? removed : twice).push(file);
+  }
+  if (
+    targets.mcp.kind !== 'local' &&
+    hasOther(readJson(paths.claudeJson).projects?.[projectKey]?.mcpServers) &&
+    cleanClaudeJson(paths.claudeJson, { projectKey }).length > 0
+  ) {
+    removed.push(paths.claudeJson);
+  }
+  if (
+    targets.mcp.kind !== 'project' &&
+    hasOther(readJson(paths.projectMcp).mcpServers) &&
+    !inGit(paths.projectMcp) &&
+    cleanProjectMcp(paths.projectMcp).length > 0
+  ) {
+    removed.push(paths.projectMcp);
+  }
+  return { removed, twice };
+}
+
 /**
  * Run `lapis claude-code install`.
  *
@@ -740,9 +802,13 @@ async function runInstall(argv, io) {
     skipped = [],
     // READ PHASE — parse every target file before writing any of them, so a
     // Corrupt file aborts the whole install instead of leaving a half-installed
-    // State (readJson throws on corrupt JSON rather than clobbering it).
-    mcpConfig = readJson(targets.mcp.file),
-    settings = readJson(targets.hooksFile),
+    // State (readJson throws on corrupt JSON rather than clobbering it). Also
+    // the files that replaceEarlierInstall reads.
+    [mcpConfig, settings] = [
+      targets.mcp.file,
+      targets.hooksFile,
+      ...[paths.localSettings, paths.projectSettings, paths.userSettings, paths.projectMcp, paths.claudeJson],
+    ].map(readJson),
     groups = (() => {
       // WRITE PHASE.
       // 1. MCP server config (one of the two config systems).
@@ -768,12 +834,39 @@ async function runInstall(argv, io) {
       }
 
       return flags.daemon ? 'daemon' : invocation.mode;
-    })();
+    })(),
+    // Not when a symlink kept the new entries out: the earlier install is all there is.
+    { removed, twice } = [targets.hooksFile, targets.mcp.file].some((file) => skipped.includes(file))
+      ? { removed: [], twice: [] }
+      : replaceEarlierInstall({
+          paths,
+          targets,
+          groups,
+          mcpName: flags.mcpName,
+          mcpEntry: buildMcpEntry(invocation),
+          projectKey: claudeProjectKey(cwd),
+        });
   log(`Installed LaPis for Claude Code (${dispatchMode} dispatch).`);
   log(`  MCP server "${flags.mcpName}" (${targets.mcp.kind} scope) → ${targets.mcp.file}`);
   log(`  Hooks → ${targets.hooksFile}`);
   if (flags.claudeMd) {
     log(`  Memory protocol → ${targets.claudeMdFile}`);
+  }
+  for (const file of removed) {
+    log(`  Removed the earlier install from ${file}`);
+  }
+  for (const file of twice) {
+    log('');
+    log(`Warning: ${file} has LaPis hooks too, so every hook runs twice in this project.`);
+    if (file === paths.userSettings) {
+      log('  They are for all your projects, so install left them alone. Keep one of the two:');
+      log('  `lapis claude-code uninstall` takes LaPis out of this project, with --global out of all others.');
+    } else {
+      log('  The file is in git, so your team may use them: install left it alone. Keep one of the two:');
+      log(
+        `  ${flags.global ? 'run `uninstall --global`' : "repeat the team's `install`"} to go back to theirs, or remove theirs from that file.`,
+      );
+    }
   }
   if (targets.mcp.kind === 'project') {
     log('');
@@ -823,6 +916,7 @@ module.exports = {
   commandString,
   isLapisHookHandler,
   isLapisMcpEntry,
+  lapisHookIds,
   hookHandler,
   buildHookGroups,
   stripLapisHooks,
