@@ -622,9 +622,10 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
   pi.registerTool({
     name: 'memory-load-context',
     label: 'Load Topic Context',
-    description: 'Load deeper memory context for a topic.',
+    description:
+      'Load deeper memory context for a topic. Without a topic: the project brief (last session, decisions, and an index of every memory to open with memory-get).',
     parameters: Type.Object({
-      query: Type.String({ description: 'Topic or keyword' }),
+      query: Type.Optional(Type.String({ description: 'Topic or keyword' })),
       deep: Type.Optional(Type.Boolean({ description: 'More results', default: false })),
       'token-budget': Type.Optional(
         Type.Number({
@@ -643,8 +644,23 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
           };
         }
         const budget = getContextBudget(),
-          tokenBudget = params['token-budget'] || budget.token_budget,
-          result = await deps.mem('context', {
+          tokenBudget = params['token-budget'] || budget.token_budget;
+        if (!params.query) {
+          const brief = await deps.mem('brief', {
+            project: deps.state.currentProject,
+            style: budget.brief.style,
+            'token-budget': String(tokenBudget),
+          });
+          if (!brief || (brief as any).error) {
+            const reason = (brief as any)?.error ? `: ${(brief as any).error}` : '.';
+            return { content: [{ type: 'text', text: `Failed to load context${reason}` }], details: {}, isError: true };
+          }
+          return {
+            content: (brief as any).content || [{ type: 'text', text: 'No memories saved for this project yet.' }],
+            details: { total: brief.total, listed: brief.listed },
+          };
+        }
+        const result = await deps.mem('context', {
             project: deps.state.currentProject,
             query: params.query,
             limit: String(budget.search_max_rows),

@@ -46,6 +46,7 @@ describe('#291 gateway {error} results surface as tool errors', () => {
     { tool: 'memory-search', params: { query: 'auth' }, label: 'Memory search failed' },
     { tool: 'memory-related', params: { id: '3' }, label: 'Failed to find related memories' },
     { tool: 'memory-load-context', params: { query: 'auth' }, label: 'Failed to load context' },
+    { tool: 'memory-load-context', params: {}, label: 'Failed to load context' },
     { tool: 'memory-sync-code-trust', params: { repo: 'demo' }, label: 'Trust sync failed' },
   ];
 
@@ -60,6 +61,22 @@ describe('#291 gateway {error} results surface as tool errors', () => {
       expect(result.content[0].text).not.toContain('No memories');
     });
   }
+
+  it('memory-load-context without a topic prints the project brief', async () => {
+    const deps = makeDeps({ total: 1, listed: 1, content: [{ type: 'text', text: '### Project Brief' }] }),
+      tool = captureNamedTool(registerMemoryTools, deps, 'memory-load-context'),
+      result = await tool.execute('1', {}, undefined, undefined, undefined);
+    expect(deps.mem).toHaveBeenCalledWith(
+      'brief',
+      expect.objectContaining({ project: 'demo', 'token-budget': '8000' }),
+    );
+    expect(result.content[0].text).toBe('### Project Brief');
+
+    deps.mem.mockResolvedValue({ total: 0, listed: 0, content: null });
+    expect((await tool.execute('1', {}, undefined, undefined, undefined)).content[0].text).toContain(
+      'No memories saved',
+    );
+  });
 
   it('memory-search still reports genuinely empty results as before', async () => {
     const deps = makeDeps({ results: [] }),

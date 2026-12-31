@@ -206,6 +206,8 @@ function withDb(fn, featureName) {
 
     /* ── token estimation ──────────────────────────────────────── */
 
+    const CHARS_PER_TOKEN = 3.5;
+
     /**
      * Rough token estimate: ceil(characterLength / 3.5). Objects are JSON-stringified first.
      * @param {string|object} bytesOrObj
@@ -213,7 +215,7 @@ function withDb(fn, featureName) {
      */
     function estimateTokens(bytesOrObj) {
       const str = typeof bytesOrObj === 'string' ? bytesOrObj : JSON.stringify(bytesOrObj);
-      return Math.ceil(str.length / 3.5);
+      return Math.ceil(str.length / CHARS_PER_TOKEN);
     }
 
     module.exports = {
@@ -228,6 +230,7 @@ function withDb(fn, featureName) {
       walkDirForDocs,
       hashContent,
       SKIP_CALLEE_NAMES,
+      CHARS_PER_TOKEN,
       estimateTokens,
     };
   }

@@ -15,7 +15,7 @@
 
 const { resolveCwd } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
-  { collectContext, contextSections, fetchCheckState, getClaudeCodeBudget } = require('../context-inject'),
+  { collectContext, contextSections, fetchBrief, fetchCheckState, getClaudeCodeBudget } = require('../context-inject'),
   { renderInjection } = require('../../hooks-engine/injection'),
   { gateBaseline } = require('../../verification/gate'),
   { maybeStartAutoIndex, describeAutoIndex } = require('../auto-index');
@@ -144,8 +144,18 @@ async function handleSessionStart({
         console.error(`[claude-code] collectContext failed: ${err instanceof Error ? err.message : String(err)}`);
         return null;
       }),
+      // A resumed session replays the brief it started with.
+      brief =
+        bag && source !== 'resume'
+          ? await fetchBrief({ dispatch, project, bag, reservedChars: indexNote ? indexNote.length + 2 : 0 }).catch(
+              (err) => {
+                console.error(`[claude-code] brief failed: ${err instanceof Error ? err.message : String(err)}`);
+                return null;
+              },
+            )
+          : null,
       sections = [
-        ...(bag ? contextSections(bag) : []),
+        ...(bag ? contextSections({ ...bag, brief }) : []),
         ...(indexNote ? [{ key: 'auto-index', keep: 55, lines: [indexNote] }] : []),
       ];
     let additionalContext = null;

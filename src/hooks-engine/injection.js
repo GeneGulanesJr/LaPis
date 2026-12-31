@@ -47,18 +47,20 @@ function sectionHash(section) {
   return hashText(section.fingerprint || section.lines.join('\n'));
 }
 
-function unsent(section, record, seen) {
+/** `known` starts as the session's record and grows with the block, so one block never repeats itself either. */
+function unsent(section, known) {
   if (section.always) {
     return section;
   }
   if (!section.items) {
-    return record[`s:${section.key}`] === sectionHash(section) ? null : section;
+    return known[`s:${section.key}`] === sectionHash(section) ? null : section;
   }
+  // A title never blocks the full text; the full text makes the title redundant.
   const items = section.items.filter(({ key, hash }) => {
-    if (seen.has(key) || (hash ? record[key] === hash : key in record)) {
+    if (hash ? known[key] === hash : key in known) {
       return false;
     }
-    seen.add(key);
+    known[key] = hash || 'title';
     return true;
   });
   return items.length > 0 ? { ...section, items } : null;
@@ -71,8 +73,8 @@ function unsent(section, record, seen) {
  * unrecorded, so a later prompt can still send it.
  */
 function renderInjection({ sections, limit, record = {} }) {
-  const seen = new Set(),
-    kept = sections.map((section) => section && unsent(section, record, seen)).filter(Boolean),
+  const known = { ...record },
+    kept = sections.map((section) => section && unsent(section, known)).filter(Boolean),
     render = () => flattenSections(kept).join('\n'),
     droppable = () => kept.filter((section) => !section.always);
   if (droppable().length === 0) {
@@ -95,12 +97,9 @@ function renderInjection({ sections, limit, record = {} }) {
   }
 
   for (const section of droppable()) {
-    if (section.items) {
-      for (const { key, hash } of section.items) {
-        record[key] = hash || 'title';
-      }
-    } else {
-      record[`s:${section.key}`] = sectionHash(section);
+    record[`s:${section.key}`] = sectionHash(section);
+    for (const { key, hash } of section.items || []) {
+      record[key] = hash || 'title';
     }
   }
   return text;

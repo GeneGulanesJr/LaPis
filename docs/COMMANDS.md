@@ -20,6 +20,7 @@ Results are returned as JSON to stdout.
 | `get --id`              | Retrieve a single observation by ID.                  |
 | `search`                | FTS5 full-text search with hybrid ranking.            |
 | `context`               | Load session context by project.                      |
+| `brief`                 | Project brief: last session plus ranked memories.     |
 | `timeline`              | List observations in chronological order.             |
 | `check-dup`             | Check if a candidate observation duplicates an existing one. |
 | `mark-dup`              | Mark an observation as a duplicate of another.        |

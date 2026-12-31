@@ -15,7 +15,8 @@
 const path = require('node:path'),
   { CONTEXT } = require('../../constants'),
   { buildContextSections, appendExtensionHint, getContextBudget } = require('../hooks-engine/context-builder'),
-  { sectionOf } = require('../hooks-engine/injection'),
+  { flattenSections, sectionOf } = require('../hooks-engine/injection'),
+  { CHARS_PER_TOKEN } = require('../../utils'),
   { findMatchingRepo, resolveCwd } = require('../hooks-engine/project'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   { getConfig } = require('../../config'),
@@ -56,6 +57,26 @@ async function fetchContext({ dispatch, project, limit, query, sessionId, extraA
     ...(sessionId ? { 'session-id': String(sessionId) } : {}),
   });
   return { contextResult: null, crossProjectResult };
+}
+
+/**
+ * The project brief for a session-start block, sized to what the rest of the
+ * block leaves under the host's limit. Null when it is off, empty or failed.
+ */
+async function fetchBrief({ dispatch, project, bag, reservedChars = 0 }) {
+  const { style, tokens } = bag.budget.brief;
+  if (style === 'off') {
+    return null;
+  }
+  // The brief replaces the memories a block without a prompt would list.
+  const rest = flattenSections(contextSections({ ...bag, effectiveObservations: [] })).join('\n').length,
+    room = Math.floor((bag.budget.max_injected_chars - rest - reservedChars) / CHARS_PER_TOKEN),
+    result = await dispatch('brief', { project, style, 'token-budget': String(Math.min(tokens, room)) });
+  if (!result || result.error) {
+    console.error(`[claude-code] brief failed: ${result ? result.error : 'no result'}`);
+    return null;
+  }
+  return result.section;
 }
 
 /** Latest check/prover runs for the repo at `cwd` (null when off, not a repo, or on error). */
@@ -154,6 +175,7 @@ module.exports = {
   CLAUDE_CODE_MAX_CHARS,
   getClaudeCodeBudget,
   fetchContext,
+  fetchBrief,
   collectContext,
   fetchCheckState,
   contextSections,

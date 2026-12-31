@@ -32,6 +32,7 @@ const ROUTER_PATHS = {
     save: 'memory',
     search: 'memory',
     context: 'memory',
+    brief: 'memory',
     get: 'memory',
     update: 'memory',
     delete: 'memory',

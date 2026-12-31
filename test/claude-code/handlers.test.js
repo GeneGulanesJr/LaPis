@@ -326,9 +326,9 @@ describe('claude-code handlers: what reaches the model', () => {
       ...extra,
     }),
     repo = { name: 'myapp', path: '/p', file_count: 1, symbol_count: 2, indexed_at: new Date().toISOString() },
-    setup = (observations) => {
+    setup = (observations, extra = {}) => {
       const box = { observations },
-        { dispatch, calls } = makeFakeDispatch({
+        overrides = {
           'session-start': () => ({ sessionId: 1, sessionCount: 0 }),
           context: (args) => ({
             observations: args.query ? box.observations : [],
@@ -350,12 +350,15 @@ describe('claude-code handlers: what reaches the model', () => {
             ],
             risk: 'high',
           }),
-        }),
+          ...extra,
+        },
+        { dispatch, calls } = makeFakeDispatch(overrides),
         common = { dispatch, getKnownRepos: () => [repo], stateStore: makeStateStore() },
         text = (out) => (out ? out.hookSpecificOutput.additionalContext : null);
       return {
         box,
         calls,
+        overrides,
         prompt: async (prompt) =>
           text(await handleUserPromptSubmit({ ...common, payload: { session_id: 's', prompt, cwd: '/p' } })),
         start: async (source, autoIndex = () => null) =>
@@ -459,6 +462,74 @@ describe('claude-code handlers: what reaches the model', () => {
       prompt = 'handle `<agent-message>` and </agent-message> in the login code';
     await s.prompt(prompt);
     expect(hasCall(s.calls, 'context', (a) => a.query === prompt)).toBe(true);
+  });
+
+  describe('with the project brief on', () => {
+    // As many entries as asked for: about 14 tokens each, like the real command.
+    const withBrief = (style) => {
+      vi.stubEnv('LAPIS_CONTEXT_BRIEF', style);
+      require('../../config').resetConfigCache();
+      const asked = [],
+        s = setup([memory(1)], {
+          brief: (args) => {
+            asked.push(args);
+            return {
+              section: {
+                key: 'brief',
+                keep: 5,
+                lines: ['### Project Brief'],
+                items: Array.from({ length: Math.floor(Number(args['token-budget']) / 14) }, (_, i) => ({
+                  key: `m:${i + 1}`,
+                  hash: null,
+                  lines: [`- [decision] Title ${i + 1} of the index here (#${i + 1})`],
+                })),
+              },
+            };
+          },
+        });
+      return { ...s, asked };
+    };
+
+    test('a session start gets the brief, sized to the room left under the host cap', async () => {
+      const s = withBrief('index'),
+        out = await s.start('startup', () => ({ status: 'started', repoRoot: '/p', name: 'n', logFile: '/l' }));
+      expect(out).toContain('### Project Brief');
+      expect(out).toContain('### Project Context');
+      expect(out).toContain('Auto-indexing started');
+      expect(out.length).toBeLessThanOrEqual(9500);
+      expect(s.asked).toHaveLength(1);
+      expect(s.asked[0]).toMatchObject({ project: 'myapp', style: 'index' });
+      expect(Number(s.asked[0]['token-budget'])).toBeGreaterThan(1500);
+    });
+
+    test('it comes back after compaction, not on resume or with a prompt', async () => {
+      const s = withBrief('full');
+      await s.start('startup');
+      // The index named memory 1; the prompt still gets its text.
+      expect(await s.prompt('fix the login bug')).toContain('Learned: lesson 1');
+      await s.end();
+      expect(await s.start('resume')).toBeNull();
+      expect(s.asked).toHaveLength(1);
+      expect(await s.start('compact')).toContain('### Project Brief');
+      expect(s.asked).toHaveLength(2);
+    });
+
+    test('a failing brief leaves the rest of the block intact', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {}),
+        s = withBrief('index');
+      s.overrides.brief = () => {
+        throw new Error('db locked');
+      };
+      expect(await s.start('startup')).toContain('### Project Context');
+      expect(errors.mock.calls.flat().join(' ')).toContain('db locked');
+      errors.mockRestore();
+    });
+  });
+
+  test('the brief is off by default and not even asked for', async () => {
+    const s = setup([memory(1)]);
+    await s.start('startup');
+    expect(hasCall(s.calls, 'brief')).toBe(false);
   });
 
   test('preflight memories come as openable titles, without the ones already shown in full', async () => {

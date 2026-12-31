@@ -290,9 +290,11 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
     // ============ memory-load-context ============
     {
       name: 'memory-load-context',
-      description: 'Load deeper memory context for a topic.',
+      description:
+        'Load deeper memory context for a topic. Without a topic: the project brief (last session, decisions, ' +
+        'and an index of every memory to open with memory-get).',
       inputSchema: obj({
-        query: { schema: str('Topic or keyword') },
+        query: { schema: opt(str('Topic or keyword')), optional: true },
         deep: { schema: opt(bool('More results')), optional: true },
         token_budget: {
           schema: opt(num('Max tokens to use (default: the context budget, config.context.token_budget)', 8000)),
@@ -304,13 +306,20 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         // host that knows the model window scale it.
         const budget = getContextBudget({ contextWindow: ctx?.contextWindow }),
           tokenBudget = p.token_budget || budget.token_budget,
-          args = {
-            project: ctx.project || 'unknown',
-            query: p.query,
-            limit: String(budget.search_max_rows),
-            [kebab('token_budget')]: String(tokenBudget),
-            deep: p.deep ? 'true' : 'false',
+          project = ctx.project || 'unknown';
+        if (!p.query) {
+          return {
+            cmd: 'brief',
+            args: { project, style: budget.brief.style, [kebab('token_budget')]: String(tokenBudget) },
           };
+        }
+        const args = {
+          project,
+          query: p.query,
+          limit: String(budget.search_max_rows),
+          [kebab('token_budget')]: String(tokenBudget),
+          deep: p.deep ? 'true' : 'false',
+        };
         return { cmd: 'context', args };
       },
     },

@@ -42,6 +42,9 @@ const path = require('path'),
       snippet_chars: 600, // per-memory snippet length (was 180)
       preflight: { code: 10, memory: 5, docs: 3 }, // was 3/2/1
       search_max_rows: 200, // candidate rows fetched per search (was 50)
+      // Project brief at session start and after compaction: 'off', 'index'
+      // (last session + one line per memory) or 'full' (decisions in full too).
+      brief: 'off',
       // Model context window in tokens for hosts that cannot report it
       // (Claude Code, Hermes, MCP hooks). Unset → flat defaults. Prefer the
       // host-reported window where one exists (Pi ctx.model.contextWindow).
@@ -317,6 +320,10 @@ function applyEnvOverrides(config) {
       if (v !== null) {
         ctx[key] = v;
       }
+    }
+    const brief = (process.env.LAPIS_CONTEXT_BRIEF || '').trim().toLowerCase();
+    if (['off', 'index', 'full'].includes(brief)) {
+      ctx.brief = brief;
     }
     for (const [envName, section, key] of [
       ['LAPIS_DREAM_FIRST_TURN', 'dream', 'first_turn'],
