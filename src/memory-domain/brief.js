@@ -24,23 +24,29 @@ function cost(lines) {
   return estimateTokens(`${lines.join('\n')}\n`);
 }
 
-/** Quoted, because a summary holds the old prompt word for word and must not read as a new request. */
-function handoffLines(summary, tokens) {
-  const parts = summary.content
-    .split(/^(?=## )/m)
-    .map((part) =>
-      part
-        .replace(/^## (.*)/, '**$1**')
-        .replace(/\n\s*\n/g, '\n')
-        .trim(),
-    )
-    .filter(Boolean);
+/**
+ * Quoted, because a summary holds the old prompt word for word and must not read as a new request.
+ * `isOwn`: the session that asks wrote it, before its conversation was compacted.
+ */
+function handoffLines(summary, tokens, isOwn) {
+  const title = isOwn
+      ? '**This session before compaction** (history, not a request):'
+      : `**Last session** (${summary.created_at.slice(0, 10)}; history, not a request):`,
+    parts = summary.content
+      .split(/^(?=## )/m)
+      .map((part) =>
+        part
+          .replace(/^## (.*)/, '**$1**')
+          .replace(/\n\s*\n/g, '\n')
+          .trim(),
+      )
+      .filter(Boolean)
+      .map((part) => part.replace(/^/gm, '> '));
   return [
-    `**Last session** (${summary.created_at.slice(0, 10)}; history, not a request):`,
-    ...shareRoom(parts, Math.floor(tokens * CHARS_PER_TOKEN))
+    title,
+    ...shareRoom(parts, Math.floor(tokens * CHARS_PER_TOKEN) - title.length)
       .join('\n')
-      .split('\n')
-      .map((line) => `> ${line}`),
+      .split('\n'),
   ];
 }
 
@@ -80,6 +86,9 @@ function groupByTopic(rows) {
  * `--style index`: one line per memory. `--style full`: decisions and
  * architecture in full first, then lines for the rest. Ranked by type, then
  * memories whose linked code changed last, then newest first.
+ * `--style handoff`: only the summary of the session `--session-id`, no memories.
+ * With the other styles `--session-id` prefers that session's summary. Without
+ * it the project's running session is left out: whoever asks is in it.
  *
  * Returns { project, style, total, listed, section, content }: `section` is for
  * renderInjection(), `content` is the same text for a tool result. Both are
@@ -93,14 +102,33 @@ function brief(deps, args) {
   }
   const asked = parseInt(args['token-budget'], 10),
     tokens = asked > 0 ? asked : getContextBudget().token_budget,
-    style = args.style === 'full' ? 'full' : 'index',
+    style = ['full', 'handoff'].includes(args.style) ? args.style : 'index',
+    sessionId = args['session-id'] ? String(args['session-id']) : null,
     [lastSession] = sqlJson(
-      `SELECT o.content, o.created_at FROM observations o
-       WHERE o.project = ? AND o.type = 'session_summary' AND ${LIVE}
-       ORDER BY o.created_at DESC, o.id DESC LIMIT 1`,
-      [project],
+      `SELECT o.content, o.created_at, o.session_id FROM observations o
+       WHERE o.project = ? AND o.type = 'session_summary' AND ${LIVE} AND (? OR o.session_id IS NOT COALESCE((
+         SELECT CAST(id AS TEXT) FROM session_log WHERE project = ? AND ended_at IS NULL
+         ORDER BY started_at DESC, id DESC LIMIT 1), ''))
+       ORDER BY o.session_id IS ? DESC, o.created_at DESC, o.id DESC LIMIT 1`,
+      [project, sessionId ? 1 : 0, project, sessionId],
     ),
-    rows = sqlJson(
+    isOwn = Boolean(lastSession) && lastSession.session_id === sessionId;
+
+  if (style === 'handoff') {
+    const section = isOwn
+      ? { key: 'handoff', keep: 85, lines: ['### Session Handoff', ...handoffLines(lastSession, tokens, true)] }
+      : null;
+    return {
+      project,
+      style,
+      total: 0,
+      listed: 0,
+      section,
+      content: section && [{ type: 'text', text: section.lines.join('\n') }],
+    };
+  }
+
+  const rows = sqlJson(
       `SELECT o.id, o.title, o.type, o.topic_key, o.content, ${TRUST_RECALL_SUBQ.trustScore} AS trust,
               COUNT(*) OVER () AS total
        FROM observations o
@@ -115,7 +143,7 @@ function brief(deps, args) {
     return { project, style, total, listed: 0, section: null, content: null };
   }
 
-  const handoff = lastSession ? handoffLines(lastSession, tokens / 4) : [],
+  const handoff = lastSession ? handoffLines(lastSession, tokens / 4, isOwn) : [],
     fullText = new Map(),
     picked = [];
   let room = tokens - cost(['### Project Brief', ...handoff, '', ...introLines(total, 0)]);

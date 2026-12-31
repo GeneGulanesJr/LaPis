@@ -111,7 +111,7 @@ describe('#291 session-start does not set sessionId from a failed backend', () =
     );
     await handler({}, ctx);
 
-    expect(state.sessionId).toBeUndefined();
+    expect(state.sessionId).toBeNull();
     expect(notifications.some((m) => m.includes('failed to start session') && m.includes('SQLITE_BUSY'))).toBe(true);
     expect(notifications.some((m) => m.includes('session undefined'))).toBe(false);
   });

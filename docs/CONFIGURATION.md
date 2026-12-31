@@ -165,11 +165,13 @@ set the floors directly:
 
 - `enabled` (default `true`) — master toggle.
 - `mode` (default `auto`): `off` disables; `auto` skips compression when the host
-  window is ≥200k and the output is under ~1% of the window (cheaper to keep the
-  text verbatim); `aggressive` always compresses.
+  window is ≥200k tokens and the output is under 1% of it, in tokens (cheaper to
+  keep the text verbatim: about 8,000 characters at 200k, 40,000 at 1M);
+  `aggressive` always compresses.
 - Raw output is **always** spilled to `~/.pi/memory/spill/<hash>.txt` before
   compression, and the prefix names the file and its line count. If the spill
-  fails, the original output is kept untouched.
+  fails, the original output is kept untouched. Files not written again for 7 days
+  are deleted when a Pi session starts.
 
 ### Lifecycle cadence (`dream.*`, `checkpoint.*`, `retention.*`)
 
@@ -178,7 +180,8 @@ set the floors directly:
   (10) is the session-end fallback for a session that never dreamed.
 - `checkpoint.interval` (25) / `checkpoint.edit_trigger` (5): one shared
   checkpoint cadence for Pi and Claude Code — every 25 turns or after 5 new
-  edited files.
+  edited files. The session summary does not wait for a checkpoint: it is also
+  rewritten whenever the agent finishes its turn.
 - `retention.session_summaries` (10) / `retention.prompts` (50) /
   `retention.sessions` (25): history kept per project. Old session summaries are
   soft-deleted (recoverable) and purged 30 days later, never hard-deleted.
@@ -367,7 +370,8 @@ See [`CLAUDE_CODE.md`](CLAUDE_CODE.md) for install, hook mapping, and troublesho
 LaPis stores data locally in the configured SQLite database. It can store:
 
 - Explicit memories saved through `memory-save` or the `save` CLI command.
-- Session lifecycle records, summaries, recall metadata, and context ranking signals.
+- Session lifecycle records, recall metadata, and context ranking signals.
+- One summary per session: the first prompt and the last reply (up to 1,800 characters each), the first sentence of later prompts, paths of changed files, and memories saved.
 - Edited-file checkpoints containing file paths and brief progress metadata.
 - Auto-detected assistant decisions, bugfix notes, discoveries, and constraints inferred from assistant messages.
 - Indexed code/documentation metadata for repositories explicitly indexed with `memory-code` and `memory-doc`.

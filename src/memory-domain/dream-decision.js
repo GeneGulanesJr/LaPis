@@ -6,7 +6,7 @@
 // ok/unavailable report — the dream pipeline never depends on this module.
 //
 // Runs inside the gateway `dream` command (and scripts/cleanup-sessions.js;
-// Pi triggers `dream` once per session at turn 50): one request per 10
+// the hosts trigger `dream` at turn 50 of a session, then every 50 turns): one request per 10
 // candidates, each capped at judgment.surface_timeout_ms with no retries; the
 // createJudge() breaker stops after 3 consecutive failures.
 

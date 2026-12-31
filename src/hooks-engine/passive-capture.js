@@ -9,6 +9,9 @@
  * Claude Code bridge can reuse them.
  */
 
+const path = require('node:path'),
+  { uniqueEditedPaths } = require('../claude-code/file-keys');
+
 // A lead-in ("Here's what changed:"), a stock opener or a JSON blob says nothing as a title (#371).
 const WEAK_TITLE_RE = /:[\s*_]*$|^\s*\{|^[\s*_]*(?:all good|looking good|here['\u2019]s|here is|here are)\b/i,
   // Same marker memory-domain/context.js AUTO_CAPTURE_LAST matches in SQL.
@@ -57,6 +60,41 @@ function buildAutoDecisionPayload({ text, capture, project, sessionId }) {
       `${AUTO_CAPTURE_PREFIX} ${capture.pattern.label.toLowerCase()} (confidence: ${capture.confidence})`,
       `**Where**: Session ${sessionId || 'unknown'}`,
       `**Learned**: ${text.slice(0, 300)}`,
+    ].join('\n'),
+  };
+}
+
+/**
+ * Build the `progress` memory of a checkpoint, with the ten files edited last.
+ *
+ * @param {object} input
+ * @param {string} input.project
+ * @param {number|string|null} input.sessionId
+ * @param {number} input.turnCount
+ * @param {number} input.memoriesSaved
+ * @param {Iterable<string>} input.editedFiles  latest edit last
+ * @param {string} [input.auditNote]
+ */
+function buildCheckpointPayload({ project, sessionId, turnCount, memoriesSaved, editedFiles, auditNote = '' }) {
+  const files = uniqueEditedPaths(editedFiles).toReversed(),
+    more = files.length > 10 ? `\n- … (+${files.length - 10} more files)` : '';
+  return {
+    title: `Progress checkpoint (turn ${turnCount})`,
+    type: 'progress',
+    project,
+    scope: 'project',
+    force: 'true',
+    content: [
+      `**What**: Auto-checkpoint at turn ${turnCount}`,
+      `**Where**: Session ${sessionId}`,
+      `**Learned**: ${memoriesSaved} explicit memories saved, ${files.length} files edited`,
+      files.length > 0
+        ? `Files touched (newest first):\n${files
+            .slice(0, 10)
+            .map((file) => `- ${path.basename(file)}`)
+            .join('\n')}${more}`
+        : '',
+      auditNote,
     ].join('\n'),
   };
 }
@@ -162,6 +200,7 @@ module.exports = {
   DEFAULT_DREAM_EVERY,
   isAutoCaptured,
   buildAutoDecisionPayload,
+  buildCheckpointPayload,
   checkpointInterval,
   checkpointEditTrigger,
   shouldCheckpoint,

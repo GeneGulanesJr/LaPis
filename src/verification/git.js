@@ -1,6 +1,9 @@
-// Git helpers shared by verify-scan and proof-state.
+// Git helpers shared by verify-scan, proof-state and the session summary.
 
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process'),
+  fs = require('fs'),
+  path = require('path'),
+  { promisify } = require('util');
 
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
@@ -39,9 +42,53 @@ function changedFiles(root, rev) {
   return out;
 }
 
+/**
+ * Files changed in the work tree of `cwd` since `sinceMs`, whatever changed them, newest first:
+ * uncommitted ones by modification time, then those in commits made here. The reflog tells these
+ * apart from commits a pull or a branch switch brought in. [] outside git or when git is too slow.
+ */
+async function filesChangedSince(cwd, sinceMs) {
+  const run = (...args) =>
+      promisify(execFile)('git', ['--no-optional-locks', ...args], {
+        cwd,
+        timeout: 1000,
+        maxBuffer: GIT_MAX_BUFFER,
+      }).then(
+        ({ stdout }) => stdout,
+        () => '',
+      ),
+    [up, status, commits] = await Promise.all([
+      run('rev-parse', '--show-cdup'),
+      run('status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'),
+      run(
+        ...['log', '-g', `--since=${new Date(sinceMs).toISOString()}`, '--grep-reflog=^commit'],
+        ...['--format=', '--name-only', '-z', 'HEAD'],
+      ),
+    ]),
+    // Not `--show-toplevel`: that resolves symlinks, and the paths would no longer match `cwd`.
+    absolute = (file) => path.resolve(cwd, up.trim(), file),
+    uncommitted = status
+      .split('\0')
+      .filter(Boolean)
+      .map((line) => ({ file: absolute(line.slice(3)) }))
+      .map(({ file }) => ({ file, at: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+      .filter(({ at }) => at >= sinceMs)
+      .toSorted((a, b) => b.at - a.at)
+      .map(({ file }) => file);
+  return [
+    ...new Set([
+      ...uncommitted,
+      ...commits
+        .split(/[\0\n]/)
+        .filter(Boolean)
+        .map(absolute),
+    ]),
+  ];
+}
+
 // Tracked and untracked (not ignored) files.
 function repoFiles(root) {
   return git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
 }
 
-module.exports = { git, repoRoot, changedFiles, repoFiles };
+module.exports = { git, repoRoot, changedFiles, filesChangedSince, repoFiles };

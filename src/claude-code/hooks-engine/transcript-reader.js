@@ -14,7 +14,7 @@
 
 const fs = require('node:fs'),
   readline = require('node:readline'),
-  { extractMessageText } = require('../../hooks-engine/prompt-classifiers');
+  { extractMessageText, stripNotifications } = require('../../hooks-engine/prompt-classifiers');
 
 /**
  * Parse a single transcript line into an entry object, or null if it isn't a
@@ -40,7 +40,20 @@ function parseTranscriptLine(line) {
   return obj;
 }
 
-const NON_PROMPT_PREFIX = /^<(bash-|command-|local-command-|task-notification|system-reminder)/;
+// User-role text that no person typed: shell output, slash-command tags, notes from Claude Code itself.
+const NON_PROMPT_PREFIX =
+    /^(?:<(?:bash-|command-|local-command-|task-notification|system-reminder)|This session is being continued from a previous conversation|Tool loaded\.$)/,
+  // A message typed while the agent was working arrives inside this wrapper.
+  MID_TURN_RE = /^The user sent a new message while you were working:\n([\s\S]*?)\n\nThis is how Claude Code surfaces /;
+
+/** What the person typed: '' when the entry holds only text from Claude Code. */
+function typedText(message) {
+  const text = stripNotifications(extractMessageText(message) || ''),
+    typed = (MID_TURN_RE.exec(text)?.[1] ?? text)
+      .replace(/<\/?pasted_content\b[^>]*>|\[Request interrupted by user[^\]]*\]/g, '')
+      .trim();
+  return NON_PROMPT_PREFIX.test(typed) ? '' : typed;
+}
 
 /**
  * Reduce a parsed entry into the transcript summary accumulator. Mutates acc.
@@ -57,12 +70,12 @@ function classifyEntry(entry, acc) {
   if (role === 'user') {
     // Meta entries, slash-command tags, `! cmd` shell output and injected
     // notifications are user-role but not prompts; they can carry secrets.
-    if (entry.isMeta) {
+    if (entry.isMeta || entry.isCompactSummary) {
       return;
     }
-    const text = extractMessageText(message);
-    if (text && text.trim() && !NON_PROMPT_PREFIX.test(text.trim())) {
-      acc.userMessages.push({ message });
+    const content = typedText(message);
+    if (content) {
+      acc.userMessages.push({ message: { role, content } });
     }
     return;
   }

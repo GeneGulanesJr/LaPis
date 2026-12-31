@@ -1,4 +1,4 @@
-const { buildSessionSummary } = require('../../src/hooks-engine/session-summary');
+const { buildSessionSummary, summarizeSession } = require('../../src/hooks-engine/session-summary');
 
 describe('hooks-engine session-summary: buildSessionSummary', () => {
   const userMessages = [
@@ -77,6 +77,79 @@ describe('hooks-engine session-summary: buildSessionSummary', () => {
       cwd: '/',
     });
     expect(a).toContain('## Files Modified');
+  });
+
+  test('every list starts with the newest entry and says how many older ones it left out', () => {
+    const n = 100,
+      out = buildSessionSummary({
+        userMessages: Array.from({ length: n }, (_, i) => ({
+          message: { content: `Prompt ${i} about src/f${i}.js. More` },
+        })),
+        editedFiles: ['/r/f0.js', ...Array.from({ length: n }, (_, i) => `/r/f${i}.js`), '/r/f7.js'],
+        savedMemories: Array.from({ length: n }, (_, i) => ({
+          title: `Memory ${i}`,
+          content: `**What**: w${i} **Why**: y`,
+        })),
+        cwd: '/r',
+      }),
+      list = (title) =>
+        out
+          .split(/^## /m)
+          .find((part) => part.startsWith(title))
+          .trim()
+          .split('\n')
+          .slice(1);
+    expect(list('Topics Discussed').slice(0, 2)).toEqual([
+      '- Prompt 99 about src/f99.js',
+      '- Prompt 98 about src/f98.js',
+    ]);
+    expect(list('Files Modified').slice(0, 3)).toEqual(['- f7.js', '- f99.js', '- f98.js']);
+    expect(list('Files Modified').at(-1)).toBe('- … (+40 more files)');
+    expect(list('Memories Saved')[0]).toBe('- Memory 99 — What: w99 | Why: y');
+    expect(list('Memories Saved').at(-1)).toMatch(/more memories\)$/);
+    expect(out).toContain('## Goal\nPrompt 0');
+  });
+
+  test('keeps the last reply, and leaves its own headings as the only ones', () => {
+    const out = buildSessionSummary({
+      userMessages: [{ message: { content: '# Task\n## Objective\nFix the gate' } }],
+      lastReply: `## Done\nThe gate opens. ${'More text. '.repeat(500)}`,
+    });
+    expect(out.match(/^#+ .*/gm)).toEqual([
+      '## Goal',
+      '## Topics Discussed (newest first)',
+      '## Last Reply',
+      '## Accomplished',
+    ]);
+    expect(out).toContain('## Goal\nTask\nObjective\nFix the gate\n');
+    expect(out).toContain('## Last Reply\nDone\nThe gate opens.');
+    expect(out).toContain('…\n');
+    expect(out.length).toBeLessThan(2500);
+  });
+
+  test('names files changed by scripts apart from those the edit tools wrote', () => {
+    const out = buildSessionSummary({
+      editedFiles: ['a.js'],
+      otherFiles: ['/r/gen.js', '/r/a.js'],
+      cwd: '/r',
+    });
+    expect(out).toContain('## Files Modified (newest first)\n- a.js\n\n## Other Files Changed');
+    expect(out).toContain('by Scripts or Another Session (newest first)\n- gen.js\n\n');
+  });
+
+  test('is only worth saving when there is something to pick up later', async () => {
+    const session = {
+        userMessages: [{ message: { content: 'hi' } }],
+        assistantCount: 2,
+        memoriesSaved: 0,
+        editedFiles: [],
+      },
+      isSaved = async (extra) => (await summarizeSession({ ...session, cwd: '/', ...extra })) !== null;
+    expect(await isSaved({})).toBe(false);
+    expect(await isSaved({ userMessages: [...session.userMessages, ...session.userMessages] })).toBe(true);
+    expect(await isSaved({ assistantCount: 10 })).toBe(true);
+    expect(await isSaved({ memoriesSaved: 1 })).toBe(true);
+    expect(await isSaved({ editedFiles: new Set(['/a.js']) })).toBe(true);
   });
 
   test('lists same-named files in different folders once each', () => {

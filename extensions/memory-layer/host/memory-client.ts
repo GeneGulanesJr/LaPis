@@ -22,6 +22,8 @@ const MAIN_THREAD_BLOCKING_COMMANDS = new Set([
   'audit-diff',
   'dream',
   'log-negative-recall',
+  // Waits when another process is writing: quitting must not hang on that.
+  'session-summary',
 ]);
 
 async function getInProcessDispatch() {

@@ -110,21 +110,23 @@ export const AUTO_DECISION_COOLDOWN = 60000;
 // for backwards compatibility only.
 export const CHECKPOINT_INTERVAL = 25;
 
-export const state = {
-  nativeChecked: false as boolean,
+/** Everything that belongs to one session. Pi keeps this module loaded from one session to the next. */
+export const newSessionState = () => ({
   cachedRepos: null as RepoInfo[] | null,
   repoCacheTime: 0 as number,
-  cachedDocRepos: null as DocRepoInfo[] | null,
-  docRepoCacheTime: 0 as number,
   sessionId: null as number | null,
   currentProject: null as string | null,
   projectSessionCount: 0 as number,
+  // Files changed after it (ms) belong to the session's summary.
+  startedAt: Date.now() as number,
+  // The summary as last written, and for how many entries of the conversation.
+  summary: null as { entries: number; done: Promise<void> } | null,
   memoriesSavedThisSession: 0 as number,
   exploredFiles: new Set<string>(),
   turnCount: 0 as number,
   dreamTriggeredThisSession: false as boolean,
   // Turn the Dream Cycle last fired on (0 = never). Lets a long session dream
-  // again on the cadence instead of exactly once at turn 50.
+  // again on the cadence instead of exactly once.
   lastDreamTurn: 0 as number,
   // What/Why/Where of memories saved this session, for the session summary.
   savedMemoryNotes: [] as Array<{ title: string; content: string }>,
@@ -133,6 +135,7 @@ export const state = {
   lastAutoDecisionSave: 0 as number,
   /** What this session already received (src/hooks-engine/injection.js). */
   injected: {} as Record<string, string>,
+  // In the order of each file's latest edit.
   editedFiles: new Set<string>(),
   pendingRecallFeedback: new Map<number, { sessionId: number; query: string }>(),
   compressionStats: {
@@ -142,13 +145,18 @@ export const state = {
     totalSavedTokens: 0 as number,
   },
   /**
-   * Snapshot of memory titles visible at session start, refreshed after each
-   * session_compact. Used by the Decision post-compact integration to diff what
-   * was lost during compaction (input to question A — verdict). null = no
-   * baseline yet (initial snapshot failed or not yet taken).
+   * Titles of the memories sent after the latest session_compact, for the Decision
+   * post-compact check: it asks what the next compaction lost. null = no baseline yet.
    */
   preCompactTitles: null as string[] | null,
   /** Failing checks at session start (src/verification/gate.js); the stop gate blocks only on new ones. */
   checkBaseline: null as { keys: string[]; verifiers: string[] } | null,
   gateBlocks: 0 as number,
+});
+
+export const state = {
+  nativeChecked: false as boolean,
+  cachedDocRepos: null as DocRepoInfo[] | null,
+  docRepoCacheTime: 0 as number,
+  ...newSessionState(),
 };

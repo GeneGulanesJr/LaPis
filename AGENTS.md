@@ -23,14 +23,14 @@ If a repo isn't indexed yet, the tool will tell you exactly how to index it.
 Memory is handled automatically by the `memory-layer` extension. It:
 
 - **Injects context** at session start (decisions, preferences, recent memories)
-- **Re-injects context after compaction** — `/compact` no longer destroys memory awareness
+- **Re-injects context after compaction** — with the session's own handoff: goal, latest work, changed files
 - **Auto-detects decisions** — pattern-matches assistant messages for decisions, bugfixes, discoveries, and auto-saves them
-- **Periodic progress checkpoints** — every 10 turns, saves an auto-checkpoint with files edited
+- **Periodic progress checkpoints** — every `checkpoint.interval` turns (default 25) or `checkpoint.edit_trigger` edited files (default 5), saves an auto-checkpoint with the files edited last
 - **Git-triggered trust sync** — after git pull/checkout/merge/rebase, auto-syncs code trust scores
-- **Auto-saves session summaries** on shutdown with topics, files, and turn count
+- **Keeps one summary per session** up to date while the session runs: goal, latest prompts and last reply, files changed (also by scripts, from git), memories saved. A killed session leaves its last one
 - **Auto-recovers** incomplete sessions
 - **Detects stale indexes** and warns when code indexes are out of date
-- **Auto-dreams at turn 50 of each active session** — runs the Dream Cycle to clean stale memories (not just old). Targets superseded, zero-recall auto-saved, stale corrections, and replaced configs. Age alone is NOT a signal.
+- **Auto-dreams on a cadence** — runs the Dream Cycle at turn `dream.first_turn` (default 50), then every `dream.every_n_turns` (default 50), to clean stale memories (not just old). Targets superseded, zero-recall auto-saved, stale corrections, and replaced configs. Age alone is NOT a signal.
 
 ### When to use the tools
 

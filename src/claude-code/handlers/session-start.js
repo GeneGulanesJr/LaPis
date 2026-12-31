@@ -7,7 +7,8 @@
  *  - startup|resume|clear|fork → sweep stale state files, call `session-start`,
  *    store the returned numeric sessionId, then inject context.
  *  - compact → do NOT call `session-start` (would INSERT a spurious row);
- *    reuse the stored sessionId and re-inject context only.
+ *    reuse the stored sessionId, bring the session's summary up to date and
+ *    inject context again, with that summary as the handoff.
  *
  * Mirrors extensions/.../hooks/session-lifecycle.ts registerSessionStart +
  * registerSessionCompact.
@@ -18,6 +19,7 @@ const { resolveCwd } = require('../../hooks-engine/project'),
   { collectContext, contextSections, fetchBrief, fetchCheckState, getClaudeCodeBudget } = require('../context-inject'),
   { renderInjection } = require('../../hooks-engine/injection'),
   { gateBaseline } = require('../../verification/gate'),
+  { saveSummary } = require('../save-summary'),
   { maybeStartAutoIndex, maybeRefreshCodeIndex, maybeRefreshDocIndex, describeAutoIndex } = require('../auto-index');
 
 /**
@@ -84,6 +86,7 @@ async function handleSessionStart({
       // Return a fresh replacement.
       const next = {
         ...stateStore.defaultState(),
+        startedAt: Date.now(),
         nativeChecked: current.nativeChecked,
         // A resumed session replays the text it already received; every other source starts without it.
         injected: source === 'resume' ? current.injected || {} : {},
@@ -122,6 +125,9 @@ async function handleSessionStart({
       current.injected = {};
       return current;
     });
+    await saveSummary({ dispatch, state, project, cwd, transcriptPath: payload.transcript_path }).catch((err) => {
+      console.error(`[claude-code] session summary failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
   }
 
   // Unindexed git repo → kick off a detached background index (returns at once)
@@ -156,12 +162,16 @@ async function handleSessionStart({
       // A resumed session replays the brief it started with.
       brief =
         bag && source !== 'resume'
-          ? await fetchBrief({ dispatch, project, bag, reservedChars: indexNote ? indexNote.length + 2 : 0 }).catch(
-              (err) => {
-                console.error(`[claude-code] brief failed: ${err instanceof Error ? err.message : String(err)}`);
-                return null;
-              },
-            )
+          ? await fetchBrief({
+              dispatch,
+              project,
+              bag,
+              reservedChars: indexNote ? indexNote.length + 2 : 0,
+              compactedSessionId: isCompact ? state.sessionId : null,
+            }).catch((err) => {
+              console.error(`[claude-code] brief failed: ${err instanceof Error ? err.message : String(err)}`);
+              return null;
+            })
           : null,
       sections = [
         ...(bag ? contextSections({ ...bag, brief }) : []),

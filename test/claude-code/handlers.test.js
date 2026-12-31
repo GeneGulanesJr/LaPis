@@ -359,6 +359,7 @@ describe('claude-code handlers: what reaches the model', () => {
         box,
         calls,
         overrides,
+        stateStore: common.stateStore,
         prompt: async (prompt) =>
           text(await handleUserPromptSubmit({ ...common, payload: { session_id: 's', prompt, cwd: '/p' } })),
         start: async (source, autoIndex = () => null) =>
@@ -554,6 +555,27 @@ describe('claude-code handlers: what reaches the model', () => {
       expect(errors.mock.calls.flat().join(' ')).toContain('db locked');
       errors.mockRestore();
     });
+  });
+
+  test('compaction hands the session its own summary back, brought up to date first, also with the brief off', async () => {
+    const s = setup([], {
+      context: () => ({ observations: [memory(1)], personal: [], stats: { total_memories: 1 } }),
+      brief: (args) => ({ section: { key: 'handoff', keep: 85, lines: [`### Session Handoff ${args.style}`] } }),
+    });
+    await s.start('startup');
+    await s.stateStore.mutateState('s', (state) => {
+      state.sessionId = 42;
+      state.editedFiles = ['/p/gate.js'];
+    });
+    s.calls.length = 0;
+    const out = await s.start('compact');
+    expect(out).toContain('### Session Handoff handoff');
+    // The handoff comes on top of the memories, and leaves them their room.
+    expect(out).toContain('### Prompt-Matched Memory');
+    const order = s.calls.map((c) => c.cmd).filter((cmd) => ['session-summary', 'brief'].includes(cmd));
+    expect(order).toEqual(['session-summary', 'brief']);
+    expect(s.calls.find((c) => c.cmd === 'session-summary').args).toMatchObject({ 'session-id': '42' });
+    expect(s.calls.find((c) => c.cmd === 'brief').args).toMatchObject({ style: 'handoff', 'session-id': '42' });
   });
 
   test('the brief is off by default and not even asked for', async () => {
@@ -846,6 +868,47 @@ describe('claude-code handlers: SessionEnd', () => {
     expect(hasCall(calls, 'session-end', (a) => a.memories === '13' && a.id === '88')).toBe(true);
     // Back to defaults: a later SessionEnd must not close the same session again.
     expect(stateStore._peek('claude-11')).toEqual(realStateStore.defaultState());
+  });
+
+  test('writes the summary before the dream, so that a hook cut short still leaves it', async () => {
+    const stateStore = makeStateStore(),
+      { dispatch, calls } = makeFakeDispatch();
+    stateStore.saveState('claude-order', { ...realStateStore.defaultState(), sessionId: 3, turnCount: 30 });
+    await handleSessionEnd({
+      payload: {
+        session_id: 'claude-order',
+        cwd: '/p',
+        transcript_path: writeTranscript([
+          JSON.stringify({ message: { role: 'user', content: 'do work' } }),
+          JSON.stringify({ message: { role: 'user', content: 'and more' } }),
+        ]),
+      },
+      dispatch,
+      dispatchClient: { countSessionMemories: () => 0 },
+      stateStore,
+    });
+    expect(calls.map((c) => c.cmd)).toEqual(['session-summary', 'dream', 'session-end']);
+    expect(calls[0].args).toMatchObject({ 'session-id': '3' });
+  });
+
+  test('a session with nothing to pick up later is closed without a summary', async () => {
+    const stateStore = makeStateStore(),
+      { dispatch, calls } = makeFakeDispatch();
+    stateStore.saveState('claude-trivial', { ...realStateStore.defaultState(), sessionId: 4, turnCount: 1 });
+    await handleSessionEnd({
+      payload: {
+        session_id: 'claude-trivial',
+        cwd: '/p',
+        transcript_path: writeTranscript([
+          JSON.stringify({ message: { role: 'user', content: 'what is 2+2?' } }),
+          JSON.stringify({ message: { role: 'assistant', content: '4' } }),
+        ]),
+      },
+      dispatch,
+      dispatchClient: { countSessionMemories: () => 0 },
+      stateStore,
+    });
+    expect(calls.map((c) => c.cmd)).toEqual(['session-end']);
   });
 
   test('uses the DB count, not the in-process counter', async () => {

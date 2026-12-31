@@ -3,14 +3,17 @@
 /**
  * Hooks-engine: session-summary
  *
- * Pure session-summary builder extracted from
- * extensions/memory-layer/hooks/session-lifecycle.ts:176-208. Uses
- * extractMessageText from prompt-classifiers (de-duplicated).
+ * The handoff of a session: one `session_summary` row, rewritten while the
+ * session runs, so that a killed session leaves one too. Its lists start with the
+ * newest entry: whatever has to cut them later loses the oldest.
  */
 
 const path = require('node:path'),
-  { uniqueEditedPaths } = require('../claude-code/file-keys'),
-  { extractMessageText } = require('./prompt-classifiers');
+  { normalizePathForCompare, uniqueEditedPaths } = require('../claude-code/file-keys'),
+  { filesChangedSince } = require('../verification/git'),
+  { extractMessageText } = require('./prompt-classifiers'),
+  // One prompt with fewer replies than this, and nothing changed or saved: nothing to pick up later.
+  MIN_REPLIES = 10;
 
 // Config-driven summary size (config.context.snippet_chars scaled): a large
 // window gets a fuller handoff, a small one keeps the old compact shape.
@@ -26,7 +29,8 @@ function summaryLimits(config) {
     goalChars: Math.max(1000, snippet * 3),
     files: 20 * scale,
     memories: 10 * scale,
-    memoryChars: Math.max(240, snippet),
+    // Short, so that a handoff cut to its token budget still names several memories.
+    memoryChars: Math.max(240, Math.round(snippet / 2)),
   };
 }
 
@@ -43,7 +47,8 @@ function memoryHandoffLines(note, maxChars) {
   const content = typeof note?.content === 'string' ? note.content : '',
     pick = ['What', 'Why', 'Where']
       .map((key) => {
-        const re = new RegExp(`\\*\\*${key}\\*\\*:\\s*(.+)`, 'i'),
+        // Up to the next label, which may follow on the same line.
+        const re = new RegExp(`\\*\\*${key}\\*\\*:\\s*(.+?)(?=\\s*\\*\\*\\w+\\*\\*:|\\n|$)`, 'i'),
           m = re.exec(content);
         return m ? `${key}: ${m[1].trim()}` : null;
       })
@@ -53,15 +58,36 @@ function memoryHandoffLines(note, maxChars) {
   return line.length > maxChars ? `${line.slice(0, maxChars - 1)}…` : line;
 }
 
+/** Prose for the summary: the only headings in it are its own. */
+function plainText(text, maxChars) {
+  const plain = text.replace(/^#{1,6}\s+/gm, '').trim();
+  return plain.length > maxChars ? `${plain.slice(0, maxChars - 1).trimEnd()}…` : plain;
+}
+
+/** A heading with the first `max` of `entries` (newest first), and how many more there are. */
+function newestFirst(title, entries, max, noun) {
+  if (entries.length === 0) {
+    return [];
+  }
+  return [
+    '',
+    `## ${title} (newest first)`,
+    ...entries.slice(0, max).map((entry) => `- ${entry}`),
+    ...(entries.length > max ? [`- … (+${entries.length - max} more ${noun})`] : []),
+  ];
+}
+
 /**
  * Build the markdown session-summary body.
  *
  * @param {object} input
- * @param {Array} input.userMessages      raw user message entries (with .message)
+ * @param {Array} input.userMessages      raw user message entries (with .message), oldest first
  * @param {number} input.assistantCount
+ * @param {string} [input.lastReply]      the assistant's latest text
  * @param {number} input.turnCount
  * @param {number} input.memoriesSaved
- * @param {Set<string>|string[]} input.editedFiles
+ * @param {Set<string>|string[]} input.editedFiles  written with the edit tools, latest edit last
+ * @param {string[]} [input.otherFiles]   filesChangedSince() the session started, newest first
  * @param {Array<{title:string,content:string}>} [input.savedMemories] What/Why/Where of memories saved this session
  * @param {string} input.cwd              for path.relative
  * @param {object} [input.config]         config override (defaults to getConfig())
@@ -70,78 +96,72 @@ function memoryHandoffLines(note, maxChars) {
 function buildSessionSummary({
   userMessages = [],
   assistantCount = 0,
+  lastReply = '',
   turnCount = 0,
   memoriesSaved = 0,
   editedFiles = [],
+  otherFiles = [],
   savedMemories = [],
   cwd = process.cwd(),
   config,
 }) {
   const limits = summaryLimits(config),
-    topics = [];
-  for (const m of userMessages) {
-    const text = extractMessageText(m?.message);
-    if (text) {
-      const firstSentence = text.split(/[.!?\n]/)[0].slice(0, limits.topicChars);
-      if (firstSentence && !topics.includes(firstSentence)) {
-        topics.push(firstSentence);
-      }
-    }
-  }
+    prompts = userMessages.map((m) => extractMessageText(m?.message).trim()).filter(Boolean),
+    // A dot inside a file name does not end the sentence.
+    topics = prompts.toReversed().map((text) =>
+      plainText(text, limits.goalChars)
+        .split(/[.!?](?=\s|$)|\n/)[0]
+        .slice(0, limits.topicChars),
+    ),
+    files = uniqueEditedPaths(editedFiles)
+      .map((file) => path.resolve(cwd, file))
+      .toReversed(),
+    known = new Set(files.map(normalizePathForCompare)),
+    // Forward slashes on every OS, so saved summaries read and search the same everywhere.
+    show = (file) => {
+      const relative = path.relative(cwd, file).split(path.sep).join('/');
+      return !relative || relative.startsWith('../') ? file : relative;
+    };
 
-  // Goal: the first user message's text, regardless of whether `content` is a
-  // Plain string (Claude Code transcripts) or an array of parts (Pi extension).
-  // The previous `.content?.[0]?.text` chain only worked for the array shape and
-  // Fell back to "Session work" for string content — losing the goal for every
-  // Claude Code session. extractMessageText handles both shapes.
-  {
-    const goalText =
-        userMessages.length > 0
-          ? // Long enough to get past a shared preamble to the actual ask.
-            extractMessageText(userMessages[0]?.message)?.slice(0, limits.goalChars) || 'Session work'
-          : 'Session work',
-      summaryParts = [
-        '## Goal',
-        goalText,
-        '',
-        '## Topics Discussed',
-        ...topics.slice(0, limits.topics).map((t) => `- ${t}`),
-      ],
-      files = uniqueEditedPaths(editedFiles);
-    if (topics.length > limits.topics) {
-      summaryParts.push(`- … (+${topics.length - limits.topics} more topics)`);
-    }
-    if (files.length > 0) {
-      summaryParts.push('', '## Files Modified');
-      for (const f of files.slice(0, limits.files)) {
-        // Forward slashes on every OS, so saved summaries read and search the same everywhere.
-        summaryParts.push(`- ${path.relative(cwd, f).split(path.sep).join('/') || f}`);
-      }
-      if (files.length > limits.files) {
-        summaryParts.push(`- … (+${files.length - limits.files} more files)`);
-      }
-    }
-
+  return [
+    '## Goal',
+    // Long enough to get past a shared preamble to the actual ask.
+    plainText(prompts[0] || 'Session work', limits.goalChars),
+    ...newestFirst('Topics Discussed', [...new Set(topics)].filter(Boolean), limits.topics, 'topics'),
+    // Prompts late in a session are mostly "yes" and "merge it": the reply says where the work stands.
+    ...(lastReply.trim() ? ['', '## Last Reply', plainText(lastReply, limits.goalChars)] : []),
+    ...newestFirst('Files Modified', files.map(show), limits.files, 'files'),
+    ...newestFirst(
+      'Other Files Changed Since The Start, by Scripts or Another Session',
+      otherFiles.filter((file) => !known.has(normalizePathForCompare(file))).map(show),
+      limits.files,
+      'files',
+    ),
     // The handoff that matters: what was actually decided, with its What/Why/Where.
-    const notes = Array.isArray(savedMemories) ? savedMemories : [];
-    if (notes.length > 0) {
-      summaryParts.push('', '## Memories Saved');
-      for (const note of notes.slice(0, limits.memories)) {
-        summaryParts.push(`- ${memoryHandoffLines(note, limits.memoryChars)}`);
-      }
-      if (notes.length > limits.memories) {
-        summaryParts.push(`- … (+${notes.length - limits.memories} more memories)`);
-      }
-    }
-
-    summaryParts.push(
-      '',
-      '## Accomplished',
-      `${memoriesSaved} memories saved, ${assistantCount} assistant turns, ${turnCount} total turns`,
-    );
-
-    return summaryParts.join('\n');
-  }
+    ...newestFirst(
+      'Memories Saved',
+      savedMemories.map((note) => memoryHandoffLines(note, limits.memoryChars)).toReversed(),
+      limits.memories,
+      'memories',
+    ),
+    '',
+    '## Accomplished',
+    `${memoriesSaved} memories saved, ${assistantCount} assistant turns, ${turnCount} total turns`,
+  ].join('\n');
 }
 
-module.exports = { buildSessionSummary };
+/**
+ * The summary of a session so far, or null when there is nothing to hand off.
+ * `startedAt` (ms) adds the files that scripts and shell commands changed.
+ */
+async function summarizeSession({ startedAt, ...session }) {
+  const otherFiles = startedAt ? await filesChangedSince(session.cwd, startedAt) : [],
+    hasHandoff =
+      session.userMessages.length > 1 ||
+      session.assistantCount >= MIN_REPLIES ||
+      session.memoriesSaved > 0 ||
+      [...session.editedFiles, ...otherFiles].length > 0;
+  return hasHandoff ? buildSessionSummary({ ...session, otherFiles }) : null;
+}
+
+module.exports = { buildSessionSummary, summarizeSession };

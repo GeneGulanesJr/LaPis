@@ -6,8 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- **The Pi compaction planner** (`compaction.judg*` settings, `PI_COMPACTION_JUDG*`
+  and `DECISION_COMPACTION_ENABLED` variables, custom `judgPath` strategies). It was
+  off by default. When on, it replaced Pi's own compaction summary with one that only
+  counted messages. The settings are ignored now. The check after a compaction
+  (`DECISION_ENABLED`) stays.
+
 ### Changed
 
+- **Each session keeps one summary, up to date while it runs.** It was written once,
+  at the very end and after the Dream Cycle, so a killed or slowly closing session
+  left none. Claude Code now rewrites it at the end of every turn, Pi after every
+  run and at checkpoints; both also after a compaction and, first of all, at the end.
+- **Summaries hand off the latest work.** Topics, files and memories started with
+  the oldest and dropped the newest. They now start with the newest, and the
+  assistant's last reply is included. Files changed by scripts or shell commands are
+  listed from git. Checkpoints name the files edited last. A single short question
+  leaves no summary: ten of those used to push out the last useful one.
+- **After compaction the session gets its own handoff back,** in Claude Code and Pi.
+  Pi listed 15 memory titles without content, and held them until the next prompt,
+  so a run that compacted halfway went on without them.
+- **Pi compares output size with the model window in tokens.** `auto` compression
+  compared characters with a token window, so on 1M models it compressed everything
+  over 2,500 tokens instead of 10,000.
 - **Search finds partial matches beside full ones.** Memory and doc search showed
   partial matches only when nothing matched every word, so one weak hit could hide
   better ones. Memories and doc sections with more than half of the words now
@@ -90,6 +113,16 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Prompts in a Claude Code summary are the ones a person typed.** Compaction
+  summaries and "Tool loaded." counted as prompts, and a message typed while the
+  agent was working was listed under its wrapper text.
+- **Pi starts every session from a clean state.** Memories saved, recall feedback,
+  checkpoint and dream counters of the previous session leaked into the next one.
+- **Recovering a crashed session no longer hides the latest handoff.** The recovered
+  summary got today's date, and a session that had its own got a second one.
+- **Raw outputs in `~/.pi/memory/spill/` are deleted after 7 days.** They piled up
+  forever.
+- `pi --print` no longer waits 2 seconds after its work is done.
 - **Doc search accepts plain questions.** A `?`, quote, dot or hyphen was an FTS
   syntax error, so preflight never found a doc for a normal prompt.
 - **`memory-doc section` returns the whole section** (it was cut at 1,200

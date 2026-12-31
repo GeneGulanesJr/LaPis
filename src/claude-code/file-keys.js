@@ -64,9 +64,9 @@ function addNormalized(arr, p) {
 
 /**
  * Dedupe edited paths by full normalized path, keeping each file's first-seen
- * original-case spelling. Audit-diff matches file_path case-sensitively, and
- * same-named files in different folders (src/a/index.js, src/b/index.js) must
- * stay separate in summaries and checkpoints.
+ * original-case spelling, in the order of each file's LAST edit. Audit-diff
+ * matches file_path case-sensitively, and same-named files in different folders
+ * (src/a/index.js, src/b/index.js) must stay separate in summaries and checkpoints.
  *
  * @param {Iterable<string>|null|undefined} editedFiles
  * @returns {string[]}
@@ -78,8 +78,10 @@ function uniqueEditedPaths(editedFiles) {
   const byKey = new Map();
   for (const entry of editedFiles) {
     const key = normalizePathForCompare(entry);
-    if (key && !byKey.has(key)) {
-      byKey.set(key, entry);
+    if (key) {
+      const spelling = byKey.get(key) ?? entry;
+      byKey.delete(key);
+      byKey.set(key, spelling);
     }
   }
   return [...byKey.values()];

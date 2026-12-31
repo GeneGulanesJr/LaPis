@@ -20,7 +20,7 @@ Results are returned as JSON to stdout.
 | `get --id`              | Retrieve one observation by ID, or several (`--id 1,2,3`). `--full-history true` gives old values in full. |
 | `search`                | FTS5 full-text search with hybrid ranking.            |
 | `context`               | Load session context by project.                      |
-| `brief`                 | Project brief: last session plus ranked memories.     |
+| `brief`                 | Project brief: last session plus ranked memories. `--style handoff --session-id ID` gives only that session's summary. |
 | `timeline`              | List observations in chronological order.             |
 | `check-dup`             | Check if a candidate observation duplicates an existing one. |
 | `mark-dup`              | Mark an observation as a duplicate of another.        |
@@ -224,7 +224,7 @@ The verifier-neutral format, for other provers or your own converter:
 | -------------------------- | ---------------------------------------------------- |
 | `session-start --project`  | Start a session, auto-recover incomplete sessions.   |
 | `session-end --id`         | End a session with trust recovery.                   |
-| `session-summary`          | Save a session summary.                              |
+| `session-summary`          | Save a session summary. With `--session-id` it replaces that session's earlier one. |
 | `auto-recover --session`   | Auto-recover an incomplete session.                  |
 | `recover-orphans`          | Recover orphaned sessions.                           |
 | `trust-recovery`           | Run trust recovery for stale symbol links.           |

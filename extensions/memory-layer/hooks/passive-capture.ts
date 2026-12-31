@@ -3,11 +3,11 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { mem, memCmd } from '../host/memory-client';
 import type { findRepoForAnyFile, getKnownRepos } from '../host/project-detector';
 import { shouldAutoCapture, shouldAutoCaptureWithJudge } from './pattern-matcher';
+import { saveSummary } from './session-lifecycle';
 import { AUDIT_DIFF } from '../../../constants';
-import path from 'node:path';
 
 // `audit-diff` audits at most AUDIT_DIFF.MAX_FILES files per call, so a session
-// that edited more than that sends the first batch instead of skipping the
+// that edited more than that sends the latest ones instead of skipping the
 // audit entirely (the result reports files_skipped).
 const AUDIT_DIFF_MAX_FILES = AUDIT_DIFF.MAX_FILES;
 
@@ -15,6 +15,7 @@ const AUDIT_DIFF_MAX_FILES = AUDIT_DIFF.MAX_FILES;
 import { extractMessageText } from '../../../src/hooks-engine/prompt-classifiers.js';
 import {
   buildAutoDecisionPayload,
+  buildCheckpointPayload,
   checkpointInterval,
   isAutoDecisionCoolingDown,
   shouldCheckpoint,
@@ -59,6 +60,8 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
         return;
       }
 
+      // Moves a file that was edited before to the end: the latest edit comes last.
+      deps.state.editedFiles.delete(input.path);
       deps.state.editedFiles.add(input.path);
     }
   });
@@ -100,7 +103,9 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
   });
 
   // turn_end fires after every assistant message; only at agent_end has the agent had its chance to memory-get (#394).
-  pi.on('agent_end', async (_event, _ctx) => {
+  pi.on('agent_end', async (_event, ctx) => {
+    // Not awaited: the prompt comes back at once, and quitting waits for the write.
+    void saveSummary(deps, ctx);
     if (deps.state.pendingRecallFeedback.size === 0) {
       return;
     }
@@ -116,8 +121,18 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
     deps.state.pendingRecallFeedback.clear();
   });
 
-  pi.on('turn_end', async (_event, _ctx) => {
+  pi.on('turn_end', async (_event, ctx) => {
     deps.state.turnCount++;
+
+    // One shared cadence: turn interval OR the edit-count trigger.
+    const editedSince = Math.max(0, deps.state.editedFiles.size - (deps.state.editedAtLastCheckpoint || 0));
+    if (shouldCheckpoint(deps.state.turnCount, checkpointInterval(), editedSince)) {
+      deps.state.editedAtLastCheckpoint = deps.state.editedFiles.size;
+      if (deps.state.currentProject) {
+        void saveSummary(deps, ctx);
+        await saveCheckpoint(deps);
+      }
+    }
 
     // Dream Cycle: first at config.dream.first_turn, then every
     // config.dream.every_n_turns so a long session keeps getting cleaned.
@@ -136,70 +151,55 @@ export function registerPassiveCapture(pi: ExtensionAPI, deps: PassiveCaptureDep
         console.error(`[memory-layer] auto-dream at turn ${deps.state.turnCount} failed:`, e);
       }
     }
+  });
+}
 
-    // One shared cadence: turn interval OR the edit-count trigger.
-    const editedSince = Math.max(0, deps.state.editedFiles.size - (deps.state.editedAtLastCheckpoint || 0));
-    if (!shouldCheckpoint(deps.state.turnCount, checkpointInterval(), editedSince)) {
-      return;
-    }
-    deps.state.editedAtLastCheckpoint = deps.state.editedFiles.size;
-    if (!deps.state.currentProject) {
-      return;
-    }
-
-    const summaryFiles = [...deps.state.editedFiles]
-      .slice(0, 10)
-      .map((f) => `- ${path.basename(f)}`)
-      .join('\n');
-
-    // Run post-edit audit on edited files
-    let auditNote = '';
-    try {
-      const editedPaths = [...deps.state.editedFiles].slice(0, AUDIT_DIFF_MAX_FILES);
-      if (editedPaths.length > 0) {
-        // Resolve the edited files to the indexed code repo that actually
-        // Contains them. `currentProject` is the *memory project label*
-        // (a free-form scope string), which is NOT a code repo name;
-        // Substituting it directly causes `audit-diff` to fail with
-        // `{"error":"Repo \"<name>\" not found."}` every 10th turn when
-        // The two diverge (common on Windows when the cwd basename is
-        // `Desktop`, or when the user has multiple indexed repos).
-        // If no edited file lives inside any indexed repo we skip the
-        // Audit silently - that's the expected case for edits to memory,
-        // Pi config, or other extensions.
-        const codeRepos = await deps.getKnownRepos(),
-          repoInfo = deps.findRepoForAnyFile(editedPaths, codeRepos);
-        if (repoInfo) {
-          const auditResult = await deps.mem('audit-diff', {
-            repo: repoInfo.name,
-            files: editedPaths.join(','),
-            task: `checkpoint turn ${deps.state.turnCount}`,
-          });
-          if (auditResult && !auditResult.error && auditResult.violations && auditResult.violations.length > 0) {
-            auditNote = `\n\n**Post-edit audit**: ${auditResult.risk} risk, ${auditResult.violations.length} violation(s): ${auditResult.violations
-              .slice(0, 3)
-              .map((v: any) => v.message)
-              .join('; ')}`;
-          }
+/** Progress checkpoint: audits and saves the files edited last. */
+async function saveCheckpoint(deps: PassiveCaptureDeps) {
+  // Run post-edit audit on edited files
+  let auditNote = '';
+  try {
+    const editedPaths = [...deps.state.editedFiles].slice(-AUDIT_DIFF_MAX_FILES);
+    if (editedPaths.length > 0) {
+      // Resolve the edited files to the indexed code repo that actually
+      // Contains them. `currentProject` is the *memory project label*
+      // (a free-form scope string), which is NOT a code repo name;
+      // Substituting it directly causes `audit-diff` to fail with
+      // `{"error":"Repo \"<name>\" not found."}` at every checkpoint when
+      // The two diverge (common on Windows when the cwd basename is
+      // `Desktop`, or when the user has multiple indexed repos).
+      // If no edited file lives inside any indexed repo we skip the
+      // Audit silently - that's the expected case for edits to memory,
+      // Pi config, or other extensions.
+      const codeRepos = await deps.getKnownRepos(),
+        repoInfo = deps.findRepoForAnyFile(editedPaths, codeRepos);
+      if (repoInfo) {
+        const auditResult = await deps.mem('audit-diff', {
+          repo: repoInfo.name,
+          files: editedPaths.join(','),
+          task: `checkpoint turn ${deps.state.turnCount}`,
+        });
+        if (auditResult && !auditResult.error && auditResult.violations && auditResult.violations.length > 0) {
+          auditNote = `\n\n**Post-edit audit**: ${auditResult.risk} risk, ${auditResult.violations.length} violation(s): ${auditResult.violations
+            .slice(0, 3)
+            .map((v: any) => v.message)
+            .join('; ')}`;
         }
       }
-    } catch {
-      // Audit-diff is optional — do not block passive capture
     }
+  } catch {
+    // Audit-diff is optional — do not block passive capture
+  }
 
-    await deps.mem('save', {
-      title: `Progress checkpoint (turn ${deps.state.turnCount})`,
-      type: 'progress',
+  await deps.mem(
+    'save',
+    buildCheckpointPayload({
       project: deps.state.currentProject,
-      scope: 'project',
-      force: 'true',
-      content: [
-        `**What**: Auto-checkpoint at turn ${deps.state.turnCount}`,
-        `**Where**: Session ${deps.state.sessionId}`,
-        `**Learned**: ${deps.state.memoriesSavedThisSession} explicit memories saved, ${deps.state.editedFiles.size} files edited`,
-        summaryFiles ? `Files touched:\n${summaryFiles}` : '',
-        auditNote,
-      ].join('\n'),
-    });
-  });
+      sessionId: deps.state.sessionId,
+      turnCount: deps.state.turnCount,
+      memoriesSaved: deps.state.memoriesSavedThisSession,
+      editedFiles: deps.state.editedFiles,
+      auditNote,
+    }),
+  );
 }

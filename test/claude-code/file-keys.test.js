@@ -41,6 +41,10 @@ describe('claude-code file-keys: shared normalization', () => {
     ).toEqual(['C:\\Proj\\src\\a\\index.js', 'C:\\Proj\\src\\b\\index.js']);
   });
 
+  test('uniqueEditedPaths orders by the last edit, with the first spelling', () => {
+    expect(uniqueEditedPaths(['/p/A.js', '/p/b.js', '/p/a.js'])).toEqual(['/p/b.js', '/p/A.js']);
+  });
+
   test('uniqueEditedPaths accepts a Set and ignores empty entries', () => {
     expect(uniqueEditedPaths(new Set(['/x/Foo.js', '/X/foo.js', '']))).toEqual(['/x/Foo.js']);
   });

@@ -14,7 +14,12 @@
 
 const path = require('node:path'),
   { CONTEXT } = require('../../constants'),
-  { buildContextSections, appendExtensionHint, getContextBudget } = require('../hooks-engine/context-builder'),
+  {
+    buildContextSections,
+    appendExtensionHint,
+    briefAfterCompaction,
+    getContextBudget,
+  } = require('../hooks-engine/context-builder'),
   { flattenSections, sectionOf } = require('../hooks-engine/injection'),
   { CHARS_PER_TOKEN } = require('../../utils'),
   { findMatchingRepo, resolveCwd } = require('../hooks-engine/project'),
@@ -62,19 +67,26 @@ async function fetchContext({ dispatch, project, limit, query, sessionId, extraA
 /**
  * The project brief for a session-start block, sized to what the rest of the
  * block leaves under the host's limit. Null when it is off, empty or failed.
+ * `compactedSessionId`: the block follows a compaction, so the session's own handoff goes in too.
  */
-async function fetchBrief({ dispatch, project, bag, reservedChars = 0 }) {
-  const { style, tokens } = bag.budget.brief;
+async function fetchBrief({ dispatch, project, bag, reservedChars = 0, compactedSessionId = null }) {
+  const { style, tokens } = compactedSessionId ? briefAfterCompaction(bag.budget) : bag.budget.brief;
   if (style === 'off') {
     return null;
   }
-  // The brief replaces the memories a block without a prompt would list.
-  const rest = flattenSections(contextSections({ ...bag, effectiveObservations: [] })).join('\n').length,
+  // The brief replaces the memories a block without a prompt would list; a bare handoff does not.
+  const others = style === 'handoff' ? bag : { ...bag, effectiveObservations: [] },
+    rest = flattenSections(contextSections(others)).join('\n').length,
     room = Math.floor((bag.budget.max_injected_chars - rest - reservedChars) / CHARS_PER_TOKEN);
   if (room <= 0) {
     return null;
   }
-  const result = await dispatch('brief', { project, style, 'token-budget': String(Math.min(tokens, room)) });
+  const result = await dispatch('brief', {
+    project,
+    style,
+    'token-budget': String(Math.min(tokens, room)),
+    ...(compactedSessionId ? { 'session-id': String(compactedSessionId) } : {}),
+  });
   if (!result || result.error) {
     console.error(`[claude-code] brief failed: ${result ? result.error : 'no result'}`);
     return null;

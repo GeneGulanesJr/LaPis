@@ -71,6 +71,37 @@ describe('claude-code transcript-reader', () => {
     expect(summary.userMessages[0].message.content).toBe('Fix the login bug.');
   });
 
+  test('returns only what the person typed, without the text Claude Code wraps around it', () => {
+    const user = (content, extra = {}) =>
+        JSON.stringify({ type: 'user', ...extra, message: { role: 'user', content } }),
+      beside = (text) => [
+        { type: 'tool_result', tool_use_id: 't', content: 'output' },
+        { type: 'text', text },
+      ],
+      summary = readTranscript(
+        writeTranscript([
+          user('\n\n<pasted_content id="1a">\n# Task: fix the gate\n</pasted_content id="1a">'),
+          user('This session is being continued from a previous conversation that ran out of context.', {
+            isCompactSummary: true,
+          }),
+          user('This session is being continued from a previous conversation that ran out of context.'),
+          user(beside('Tool loaded.')),
+          user(
+            beside(
+              'The user sent a new message while you were working:\nand the door too\n\nThis is how Claude Code surfaces messages the user sends mid-turn.',
+            ),
+          ),
+          user([{ type: 'text', text: '[Request interrupted by user for tool use]' }]),
+          user('<system-reminder>context</system-reminder>\nmerge it'),
+        ]),
+      );
+    expect(summary.userMessages.map((m) => m.message.content)).toEqual([
+      '# Task: fix the gate',
+      'and the door too',
+      'merge it',
+    ]);
+  });
+
   test('returns empty summary for a missing/absent path', () => {
     const summary = readTranscript('/does/not/exist.jsonl');
     expect(summary.userMessages).toEqual([]);

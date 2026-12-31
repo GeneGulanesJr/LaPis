@@ -196,8 +196,12 @@ describe('rich context injection', () => {
 
     let compact;
     registerSessionCompact({ on: (_e, cb) => (compact = cb), sendMessage: vi.fn() }, deps);
-    await compact({}, { cwd: process.cwd() });
-    expect((await ask()).message.content).toContain('Use FTS5');
+    const { messages } = await compact({}, { cwd: process.cwd() });
+    expect(messages[0].content).toContain('Use FTS5');
+    // The next prompt brings the project facts back, not what the compaction message already said.
+    const next = (await ask()).message.content;
+    expect(next).toContain('### Project Context');
+    expect(next).not.toContain('Use FTS5');
   });
 
   describe('project brief', () => {
@@ -251,8 +255,9 @@ describe('rich context injection', () => {
       let compact;
       registerSessionCompact({ on: (_e, cb) => (compact = cb), sendMessage: vi.fn() }, s.deps);
       await s.ask('why fts5');
-      await compact({}, { cwd: process.cwd() });
-      expect(await s.ask('why fts5', 200_000)).toContain('### Project Brief');
+      const { messages } = await compact({}, { cwd: process.cwd(), model: { contextWindow: 200_000 } });
+      expect(messages[0].content).toContain('### Project Brief');
+      expect(await s.ask('why fts5', 200_000)).not.toContain('### Project Brief');
       expect(s.briefCalls().map((args) => args['token-budget'])).toEqual(['15000', '3000']);
     });
 

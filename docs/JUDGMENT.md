@@ -75,7 +75,7 @@ calls per surface.
 | `trust` | nothing calls it yet | 1 per 10 links | 0.38 s / 0.62 s (direct call) | `unavailable` | no |
 | `guard` | `lapis run <command>`, before the command, only when no `COMMAND_RULES` regex matched | 1 | 0.37 s / 0.53 s | the sync type (`generic`) | no — picks the output compressor |
 | `autosave` | Pi `message_end`, assistant messages ≥ 150 chars that the regex missed, outside the save cooldown | 1 | 0.36 s / 0.47 s | the regex result | **yes** — a confident pick (≥ 0.6, not `nothing`) saves an auto-decision memory, as Slice 2 documents |
-| `dream` | the gateway `dream` command (Pi: once per session at turn 50; `scripts/cleanup-sessions.js`) | 1 per 10 candidates | 0.37 s / 0.51 s per request | `unavailable` in the report | no — annotates `dreamDecisionReview`; dream's own deletions do not read it |
+| `dream` | the gateway `dream` command (at turn 50 of a session, then every 50 turns; `scripts/cleanup-sessions.js`) | 1 per 10 candidates | 0.37 s / 0.51 s per request | `unavailable` in the report | no — annotates `dreamDecisionReview`; dream's own deletions do not read it |
 | `context` | see the prompt filter below and the gateway `context` selection | 1 per 10 candidates | see below | the builder's selection | no |
 
 Cap: `judgment.surface_timeout_ms` (2000 ms; `context`: `prompt_filter_timeout_ms`). The breaker
@@ -146,18 +146,12 @@ Wire limits (HTTP 422 `invalid_request_error`, `error.param` names the field):
 
 ## Compaction integration
 
-The same judgment primitives power the **Decision-driven compaction** feature in
-`extensions/memory-layer/`. It uses a `CompactionJudg` strategy to score each
-candidate message before summarization (verdict = drop / summarize /
-keep-verbatim / keep-with-tools) and assembles a custom summary from those
-per-message decisions. The post-compact C+A integration in
-`extensions/memory-layer/hooks/decision-post-compact.ts` then validates the
-re-injected slice against pinned policies and lost topics — closing a
-decides-in / validates-out loop. Both extension features share
-`DECISION_ENABLED` / `DECISION_DRY_RUN` / `LIQUID_API_KEY` gating (the `src/judgment` surfaces
-above gate on `LAPIS_JUDGE_PROVIDER=decision` + `LIQUID_API_KEY` instead) and the
-never-throw guarantee. **Off
-by default.** See [`DECISION_DRIVEN_COMPACTION.md`](./DECISION_DRIVEN_COMPACTION.md).
+The post-compact C+A integration in
+`extensions/memory-layer/hooks/decision-post-compact.ts` validates the
+re-injected slice against pinned policies and lost topics. It is gated on
+`DECISION_ENABLED` / `DECISION_DRY_RUN` / `LIQUID_API_KEY` (the `src/judgment`
+surfaces above gate on `LAPIS_JUDGE_PROVIDER=decision` + `LIQUID_API_KEY`
+instead) and never throws. **Off by default.**
 
 ## Module map
 

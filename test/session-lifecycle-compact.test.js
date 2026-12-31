@@ -60,11 +60,13 @@ describe('session_compact re-injection', () => {
 
     expect(content).toContain('Project pattern');
     expect(content).toContain('5 memories');
-    // #393: Pi ignores the return value, so the message must actually be sent.
-    expect(sendMessage).toHaveBeenCalledWith(result.messages[0], { deliverAs: 'nextTurn' });
+    // #393: Pi ignores the return value, so the message must actually be sent. Not with 'nextTurn': a run
+    // that compacts halfway would go on without it.
+    expect(sendMessage).toHaveBeenCalledWith(result.messages[0], { triggerTurn: false });
     // Only the project context call should have been made.
-    expect(mem).toHaveBeenCalledTimes(1);
-    expect((mem.mock.calls[0][1] || {})['all-projects']).toBeUndefined();
+    const contextCalls = mem.mock.calls.filter(([cmd]) => cmd === 'context');
+    expect(contextCalls).toHaveLength(1);
+    expect(contextCalls[0][1]['all-projects']).toBeUndefined();
   });
 
   test('handles truly new project (null project context)', async () => {
@@ -82,7 +84,7 @@ describe('session_compact re-injection', () => {
       result = await handler({}, {}),
       content = result.messages[0].content;
 
-    expect(content).toContain('🆕 new project');
+    expect(content).toContain('new project');
     expect(content).toContain('Related from elsewhere');
   });
 });
