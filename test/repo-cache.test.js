@@ -1,4 +1,9 @@
-import { getKnownRepos, invalidateRepoCache, isRepoStale } from '../extensions/memory-layer/host/project-detector.ts';
+import {
+  detectProject,
+  getKnownRepos,
+  invalidateRepoCache,
+  isRepoStale,
+} from '../extensions/memory-layer/host/project-detector.ts';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -83,6 +88,21 @@ describe('repo-cache', () => {
       git('add', '-A');
       commit('first');
       expect(isRepoStale(repo(undefined))).toBe(false);
+    });
+  });
+
+  describe('detectProject', () => {
+    it('gives a second repo with the same folder name the project that both share', async () => {
+      state.cachedRepos = [
+        { name: 'api', path: '/work/api' },
+        { name: 'home-api', path: '/home/api' },
+      ];
+      state.repoCacheTime = Date.now();
+      try {
+        expect(await detectProject('/home/api/src')).toBe('api');
+      } finally {
+        invalidateRepoCache();
+      }
     });
   });
 

@@ -34,7 +34,7 @@ const { findMatchingRepo } = require('../../hooks-engine/project'),
   BUDGET_MS = 30000;
 
 /** Preflight dispatch for a preflight-worthy prompt (best-effort; null when skipped/failed). */
-async function fetchPreflight({ dispatch, cwdRepo, prompt }) {
+async function fetchPreflight({ dispatch, cwdRepo, project, prompt }) {
   if (!cwdRepo || !isPreflightWorthyPrompt(prompt)) {
     return { ran: false, result: null };
   }
@@ -42,6 +42,7 @@ async function fetchPreflight({ dispatch, cwdRepo, prompt }) {
     const budget = getClaudeCodeBudget(),
       result = await dispatch('preflight', {
         repo: cwdRepo.name,
+        project,
         task: prompt,
         'code-limit': String(budget.preflight.code),
         'memory-limit': String(budget.preflight.memory),
@@ -141,7 +142,7 @@ async function run({ payload, dispatch, getKnownRepos, getKnownProjects, stateSt
 
   {
     const cwdRepo = collected ? collected.cwdRepo : findMatchingRepo(resolvedCwd, repos),
-      preflight = await fetchPreflight({ dispatch, cwdRepo, prompt });
+      preflight = await fetchPreflight({ dispatch, cwdRepo, project, prompt });
 
     if (isCancelled?.()) {
       return null;

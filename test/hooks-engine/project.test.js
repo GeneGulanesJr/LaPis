@@ -125,6 +125,15 @@ describe('hooks-engine project: resolveProjectKey', () => {
     expect(resolveProjectKey('/repos/my-monorepo/packages/foo', repos)).toBe('my-monorepo');
   });
 
+  test('a repo that is indexed as <parent>-<folder> has the project of its folder name', () => {
+    const second = [
+      { name: 'api', path: '/work/api' },
+      { name: 'home-api', path: '/home/api' },
+    ];
+    expect(resolveProjectKey('/home/api/src', second, ['api'])).toBe('api');
+    expect(resolveProjectKey('/home/api/src', second)).toBe(resolveProjectKey('/work/api', second));
+  });
+
   test('falls back to basename when no repo matches', () => {
     expect(resolveProjectKey('/tmp/standalone', repos)).toBe('standalone');
   });

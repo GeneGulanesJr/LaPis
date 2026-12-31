@@ -1,7 +1,13 @@
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
-  { freeRepoName, nameConflict, notIndexedHint, repoForFolder } = require('../../src/platform/repo-names');
+  {
+    freeRepoName,
+    memoryProject,
+    nameConflict,
+    notIndexedHint,
+    repoForFolder,
+  } = require('../../src/platform/repo-names');
 
 describe('repo names', () => {
   let tmp;
@@ -62,14 +68,26 @@ describe('repo names', () => {
     expect(message).toContain('"home-api"');
   });
 
-  test('the hint for an agent asks for the user when another name would move the memories', () => {
+  test('the hint for an agent is a command that works', () => {
     const work = folder('work', 'api'),
       home = folder('home', 'api');
-    expect(notIndexedHint('api', home, [])).toMatch(/--name api`$/);
-    const hint = notIndexedHint('api', home, [{ name: 'api', path: work }]);
-    expect(hint).toContain(`index-repo --path ${home} --name home-api\``);
-    expect(hint).toContain(`belongs to ${work}`);
-    expect(hint).toContain('filed under "home-api", and the older ones stay under "api", so ask the user first.');
+    expect(notIndexedHint('api', home, [])).toMatch(/index-repo --path .+ --name api`$/);
+    expect(notIndexedHint('api', home, [{ name: 'api', path: work }])).toMatch(
+      /index-repo --path .+ --name home-api`$/,
+    );
+  });
+
+  test('folders with the same name share their memories, whatever LaPis called the index of the second one', () => {
+    const project = (name, known) => memoryProject({ name, path: path.join(tmp, 'home', 'api') }, known);
+    expect(project('api')).toBe('api');
+    expect(project('home-api')).toBe('api');
+    expect(project('home-api-2')).toBe('api');
+    // The other folder can be spelled `API`, and memories are found by the exact name.
+    expect(project('home-api', ['API'])).toBe('API');
+    // A name chosen by hand is the project's, and so is one that memories are filed under already.
+    expect(project('backend', ['api'])).toBe('backend');
+    expect(project('home-api-server', ['api'])).toBe('home-api-server');
+    expect(project('home-api', ['api', 'home-api'])).toBe('home-api');
   });
 
   test('a git work tree shares the index of the checkout with the same folder name, in both directions', () => {

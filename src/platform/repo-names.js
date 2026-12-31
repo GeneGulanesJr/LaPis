@@ -3,8 +3,8 @@
 const fs = require('node:fs'),
   path = require('node:path');
 
-// Every repo has one name, and its agents file their memories under it. A name is taken as long as the folder of the
-// repo that uses it exists; when that folder is gone, the repo has moved and its name is free for the new folder.
+// Every index has one name. It is taken as long as the folder of the repo that uses it exists; when that folder is gone,
+// the repo has moved and its name is free for the new folder. Memories belong to a project: see memoryProject().
 
 /** The same for every spelling of a path (symlink, upper and lower case); null when nothing is there. */
 function folderId(folder) {
@@ -46,7 +46,7 @@ function repoAt(folder, repos) {
 
 /**
  * The indexed repo that a repo root already belongs to: its own index, or the one of another work tree of the same
- * git repository that has the root's folder name. That one is shared, or the work tree would lose the repo's memories.
+ * git repository that has the root's folder name. Both hold the same code, so they share one index.
  */
 function repoForFolder(folder, repos) {
   const owner = nameOwner(path.basename(path.resolve(folder)), folder, repos),
@@ -54,15 +54,33 @@ function repoForFolder(folder, repos) {
   return repoAt(folder, repos) || (gitDir && gitDir === gitDirId(owner.path) ? owner : undefined);
 }
 
-/** The name to index `folder` under: the one its index has, else its own, else `<parent>-<folder>`, then with a number. */
+/** What an index is called when another folder has the folder's own name: `<parent>-<folder>`, then with a number. */
+function longName(root) {
+  return [path.basename(path.dirname(root)), path.basename(root)].filter(Boolean).join('-');
+}
+
+/** The name to index `folder` under: the one its index has, else its own, else a long one that is free. */
 function freeRepoName(folder, repos) {
-  const root = path.resolve(folder),
-    long = [path.basename(path.dirname(root)), path.basename(root)].filter(Boolean).join('-');
+  const root = path.resolve(folder);
   let name = repoAt(root, repos)?.name || path.basename(root);
   for (let n = 1; nameOwner(name, root, repos); n++) {
-    name = n === 1 ? long : `${long}-${n}`;
+    name = n === 1 ? longName(root) : `${longName(root)}-${n}`;
   }
   return name;
+}
+
+/**
+ * The project that the memories of an indexed repo belong to: the name of its index. But folders with the same name
+ * share their memories, so a long name (see longName) doesn't count, unless memories are filed under it already.
+ */
+function memoryProject(repo, knownProjects = []) {
+  const root = path.resolve(repo.path),
+    long = longName(root),
+    known = (name) => knownProjects.find((project) => project?.toLowerCase() === name.toLowerCase());
+  if (!repo.name.startsWith(long) || !/^(?:-\d+)?$/.test(repo.name.slice(long.length))) {
+    return repo.name;
+  }
+  return known(repo.name) || known(path.basename(root)) || path.basename(root);
 }
 
 /** Why `folder` cannot be indexed as `name`, with a name that works; null when it can. */
@@ -73,20 +91,9 @@ function nameConflict(name, folder, repos) {
     : null;
 }
 
-/** An index under another name than the folder's own also moves the memories of that folder: not without its user. */
-function memoryNote(folder, repos) {
-  const own = path.basename(path.resolve(folder)),
-    name = freeRepoName(folder, repos);
-  return `New memories of that folder are then filed under "${name}", and the older ones stay under "${own}", so ask the user first.`;
-}
-
-/** The command that an agent indexes `folder` with, and what to settle before. */
+/** The command that an agent indexes `folder` with. */
 function howToIndex(folder, repos) {
-  const conflict = repoAt(folder, repos) ? null : nameConflict(path.basename(path.resolve(folder)), folder, repos);
-  return (
-    `\`memory-code index-repo --path ${folder} --name ${freeRepoName(folder, repos)}\`` +
-    (conflict ? `. ${conflict} ${memoryNote(folder, repos)}` : '')
-  );
+  return `\`memory-code index-repo --path ${folder} --name ${freeRepoName(folder, repos)}\``;
 }
 
 /** The line that tells an agent to index `folder`. */
@@ -94,13 +101,4 @@ function notIndexedHint(project, folder, repos) {
   return `⚠️ **Code not indexed:** Project "${project}" has no code index yet. Index it first: ${howToIndex(folder, repos)}`;
 }
 
-module.exports = {
-  freeRepoName,
-  howToIndex,
-  memoryNote,
-  nameConflict,
-  nameOwner,
-  notIndexedHint,
-  repoAt,
-  repoForFolder,
-};
+module.exports = { freeRepoName, howToIndex, memoryProject, nameConflict, nameOwner, notIndexedHint, repoForFolder };

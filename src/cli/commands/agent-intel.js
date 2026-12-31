@@ -1,7 +1,9 @@
 const agentIntel = require('../../agent-intel/preflight'),
   USAGE = {
-    preflight: '--repo X --task "what to implement" [--code-limit N] [--memory-limit N] [--doc-limit N]',
-    'agent-pack': '--repo X --task "what to implement" [--code-limit N] [--memory-limit N] [--doc-limit N]',
+    preflight:
+      '--repo X --task "what to implement" [--project NAME] [--code-limit N] [--memory-limit N] [--doc-limit N]',
+    'agent-pack':
+      '--repo X --task "what to implement" [--project NAME] [--code-limit N] [--memory-limit N] [--doc-limit N]',
     dupes: '--repo X [--threshold 0.65] [--top 20]',
     'enrich-symbols': '--repo X',
     'symbol-meta': '--symbol-id N',

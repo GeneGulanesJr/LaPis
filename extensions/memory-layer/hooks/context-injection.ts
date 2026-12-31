@@ -27,7 +27,7 @@ import {
   isSourceAuthoritativePrompt,
 } from '../../../src/hooks-engine/prompt-classifiers.js';
 import { findMatchingRepo, findRepoRoot } from '../../../src/hooks-engine/project.js';
-import { notIndexedHint, repoForFolder } from '../../../src/platform/repo-names.js';
+import { memoryProject, notIndexedHint, repoForFolder } from '../../../src/platform/repo-names.js';
 import { fetchCheckState } from './checks';
 
 // Re-exported for existing tests that import from this file.
@@ -139,16 +139,17 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       // By folder, not by name: another repo with the project's name is not this one.
       cwdRepo = findMatchingRepo(resolvedCwd, repos) || repoForFolder(repoRoot, repos) || null,
       isStale = cwdRepo ? deps.isRepoStale(cwdRepo) : false,
+      project = cwdRepo ? memoryProject(cwdRepo, [deps.state.currentProject]) : null,
       isNewProject = (() => {
         // Self-heal stale session-start project key when path-resolved repo name differs.
         // Context for this turn was fetched with the stale key; counts catch up next turn.
         // A key set by hand is never stale: it keeps people apart who share a repo.
         if (
-          cwdRepo &&
+          project &&
           !process.env.LAPIS_PROJECT_KEY?.trim() &&
-          cwdRepo.name.toLowerCase() !== (deps.state.currentProject || '').toLowerCase()
+          project.toLowerCase() !== (deps.state.currentProject || '').toLowerCase()
         ) {
-          deps.state.currentProject = cwdRepo.name;
+          deps.state.currentProject = project;
         }
 
         return crossProjectResult !== null && !projectContext;

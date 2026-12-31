@@ -30,7 +30,7 @@ const fs = require('node:fs'),
   { spawn } = require('node:child_process'),
   { makePrivate } = require('../../config'),
   { findMatchingRepo, findRepoRoot, normalizeRepoPath } = require('../hooks-engine/project'),
-  { nameOwner, repoAt } = require('../platform/repo-names'),
+  { freeRepoName, nameOwner, repoForFolder } = require('../platform/repo-names'),
   // A live indexer younger than this is treated as still running.
   IN_PROGRESS_MS = 30 * 60 * 1000,
   // How long a bare claim (no pid yet) is trusted before it is considered crashed.
@@ -39,7 +39,8 @@ const fs = require('node:fs'),
   COOLDOWN_MS = 10 * 60 * 1000,
   // What each background job runs, and the suffix of its marker and log.
   JOBS = {
-    index: { suffix: '', command: (root, name) => ['index-repo', '--path', root, '--name', name] },
+    // Without a name: the hook's list of repos can be minutes old, index-repo picks a free one from the database.
+    index: { suffix: '', command: (root) => ['index-repo', '--path', root] },
     refresh: {
       suffix: '-refresh',
       command: (_root, name) => ['reindex-repo', '--repo', name, '--mode', 'incremental'],
@@ -138,14 +139,11 @@ function maybeStartAutoIndex(opts) {
     if (!repoRoot) {
       return { status: 'not-a-repo' };
     }
-    // Indexed under another spelling of its path, or another folder has its name. Then only the user can decide:
-    // The memories of this repo would be filed under the new name.
-    const name = path.basename(repoRoot);
-    if (repoAt(repoRoot, repos) || nameOwner(name, repoRoot, repos)) {
+    if (repoForFolder(repoRoot, repos)) {
       return { status: 'indexed' };
     }
 
-    return startOnce(opts, { repoRoot, name });
+    return startOnce(opts, { repoRoot, name: freeRepoName(repoRoot, repos) });
   } catch (e) {
     process.stderr.write(`claude-code: auto-index skipped: ${e instanceof Error ? e.message : String(e)}\n`);
     return { status: 'error' };
@@ -203,15 +201,15 @@ function maybeRefreshDocIndex(opts) {
     if (!gitRoot) {
       return { status: 'not-a-repo' };
     }
-    if (!cwdRepo && repoAt(gitRoot, repos)) {
+    if (!cwdRepo && repoForFolder(gitRoot, repos)) {
       return { status: 'indexed' };
     }
     // Same folder and name as the code index, so `--repo <name>` works for both.
-    const { path: repoRoot, name } = cwdRepo || { path: gitRoot, name: path.basename(gitRoot) },
+    const { path: repoRoot, name } = cwdRepo || { path: gitRoot, name: freeRepoName(gitRoot, repos) },
       isOurs = fs.existsSync(markerFile(opts.dir || defaultMarkerDir(env), repoRoot, 'docs')),
       // An index made by hand may leave files out on purpose.
       leaveAlone =
-        nameOwner(name, repoRoot, [...opts.docRepos, ...repos]) ||
+        nameOwner(name, repoRoot, opts.docRepos) ||
         (!isOurs && opts.docRepos.some((doc) => findMatchingRepo(doc.path, [{ path: repoRoot }])));
     return leaveAlone ? { status: 'indexed' } : startOnce(opts, { repoRoot, name, job: 'docs' });
   } catch (e) {

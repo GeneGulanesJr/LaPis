@@ -13,7 +13,7 @@ import {
 import { findRepoForFile, getKnownRepos, invalidateRepoCache } from '../host/project-detector';
 import { memStreaming } from '../host/memory-client';
 import { findRepoRoot } from '../../../src/hooks-engine/project.js';
-import { nameOwner } from '../../../src/platform/repo-names.js';
+import { freeRepoName } from '../../../src/platform/repo-names.js';
 import path from 'node:path';
 
 interface GuardrailsDeps {
@@ -62,11 +62,10 @@ function ensureIndexed(deps: GuardrailsDeps, resolvedCwd: string, projectName: s
   }
 }
 
-/** The unindexed repo around `cwd` and its name. Null when another folder has the name: then the user has to choose one. */
+/** The unindexed repo around `cwd`, and the name for its index. */
 function repoToIndex(cwd: string, repos: Array<{ name: string; path: string }>) {
-  const root = findRepoRoot(cwd) || cwd,
-    name = path.basename(root);
-  return nameOwner(name, root, repos) ? null : { root, name };
+  const root = findRepoRoot(cwd) || cwd;
+  return { root, name: freeRepoName(root, repos) };
 }
 
 export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
@@ -136,11 +135,7 @@ export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
               `• \`memory-code importance --repo ${matchedRepo.name}\` — hotspots & churn`,
           };
         }
-        const target = repoToIndex(resolvedCwd, repos);
-        if (!target) {
-          return;
-        }
-        const { root, name: projectName } = target,
+        const { root, name: projectName } = repoToIndex(resolvedCwd, repos),
           searchHint = CODE_PATH_HINT_RE.test(cmd) ? 'Code search' : 'Raw repository search',
           indexResult = await ensureIndexed(deps, root, projectName);
         if (indexResult?.ok) {
@@ -198,11 +193,10 @@ export function registerToolGuardrails(pi: ExtensionAPI, deps: GuardrailsDeps) {
       if (!matchedRepo) {
         // Prefer cwd (project root) to match the bash guardrail behavior.
         // Fall back to the file's directory only when the file lives outside cwd.
-        const target = repoToIndex(absPath.startsWith(cwd) ? cwd : path.dirname(absPath), repos);
-        if (!target) {
-          return;
-        }
-        const { root: projectDir, name: projectName } = target,
+        const { root: projectDir, name: projectName } = repoToIndex(
+            absPath.startsWith(cwd) ? cwd : path.dirname(absPath),
+            repos,
+          ),
           indexResult = await ensureIndexed(deps, projectDir, projectName);
         if (indexResult?.ok) {
           return {
