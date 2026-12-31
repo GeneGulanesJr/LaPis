@@ -111,7 +111,7 @@ Many mission routes leave the check of their fields to the database. There, a mi
 | POST | `/dispatch` | `cmd`, `args?`, `project?` | Run a CLI command and return its result. |
 
 - `cmd` is any command in [`COMMANDS.md`](COMMANDS.md) except `run`, `serve`, `mcp`, `claude-code` and `hermes`.
-- `args` holds the command's flags without the leading `--`. Send every value as a string, except `yes`, `include-dream` and `bypass-age-gates`: these must be the JSON value `true`, or the command only reports. `project` is used when `args.project` is missing.
+- `args` holds the command's flags without the leading `--`. Send every value as a string, switches as `"true"`. `project` is used when `args.project` is missing.
 - A command that works on the current folder uses the folder where the server was started.
 - Code analysis commands return the bare result, without the `_meta` wrapper that the CLI prints.
 - A command that is unknown or reports an error answers **200** with `{"error": "<text>"}`. A missing `cmd` is a 400.

@@ -33,7 +33,7 @@ An observation is one saved memory: a title, a text, a type, a project, a scope 
 | `save --title T --content C [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--session-id ID] [--force]` | Save a memory. Defaults: type `manual`, scope `project`, no project, the latest session. If a memory with a similar title exists, nothing is saved: see [Duplicates](#duplicates). |
 | `save-classified --title T --content C [--classification auto\|guard\|moderate\|triage\|email] [--on-injection refuse\|save_as_security_block] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--force]` | Let a DecisionMCP service judge the text, then save it. Without that service it refuses short texts and relabels long ones: see [Classified saves](#classified-saves). |
 | `update --id ID [--title T] [--content C] [--type TYPE] [--project NAME] [--scope project\|personal] [--topic-key KEY] [--expires-in DUR] [--expires-at TIME] [--clear-expiry] [--current-project NAME] [--allow-cross-project]` | Change the given fields of a memory in place. The edit history keeps the old title, text, type, scope and expiry. |
-| `delete --id ID [--hard] [--current-project NAME] [--allow-cross-project]` | Hide a memory from search and context. `get` still shows it until a cleanup purges it after 30 days, but no command restores it. `--hard` removes it and its history from LaPis at once, but the text stays readable in the file `memory.db`. If it held a password or a key, run `lapis compact` twice, because the first run leaves its words in the file, and change the password or key too. |
+| `delete --id ID [--hard] [--current-project NAME] [--allow-cross-project]` | Hide a memory from search and context. `get` still shows it until a cleanup purges it after 30 days, but no command restores it. `--hard` removes it and its history from LaPis at once, but the text stays readable in the file `memory.db` until the next `lapis compact`. If it held a password or a key, run that right away, and change the password or key too. |
 | `get --id ID[,ID…] [--full-history true] [--session-id ID] [--current-project NAME] [--allow-cross-project]` | Show a memory in full, with edit history, relations and linked code. Several IDs return `{ memories, errors }`. Old values are cut to 200 characters unless you pass `--full-history true`; `--session-id` records that the memory was useful. |
 | `search --query TEXT [--project NAME] [--type TYPE] [--scope project\|personal] [--limit N] [--session-id ID] [--include-code]` | Find memories by their words, 10 by default, in all projects unless you name one. See [How search works](#how-search-works). |
 | `context [--project NAME] [--query TEXT] [--topic-key KEY] [--limit N] [--token-budget N] [--truncate-chars N] [--context-window N] [--deep] [--all-projects]` | Load a project's memories (5 by default, `context_limit`), its last 5 sessions and 3 personal memories. `--query` picks memories that contain any of its words and adds up to 3 from other projects and matches topic keys too; `--topic-key` only decides between memories that were recalled equally often. Without `--project`, or with `--all-projects`, it ignores the query and lists the most recalled memories of every project. |
@@ -563,8 +563,8 @@ Workspaces are a list of names that you keep by hand. No other command reads tha
 | --- | --- |
 | `init` | Create the database or upgrade its schema, and print its path. Other commands do this by themselves. |
 | `dream` | Run the [Dream Cycle](DREAM_CYCLE.md) now, over all projects: hide replaced memories and automatic ones that nobody used, and merge three or more on one topic. Prints every memory it hid, with id and reason. In Pi: `/memory-dream`. |
-| `compact` | Run the full [compaction](DREAM_CYCLE.md#compaction) now: delete expired and old rows, shrink the database file and optimize the search indexes. LaPis does most of this whenever a session ends. |
-| `cleanup-sessions [--yes] [--project NAME] [--keep-last N] [--include-dream] [--bypass-age-gates]` | Report the session records of each project. Changes nothing without `--yes`; see [below](#cleaning-up-sessions). |
+| `compact` | Run the full [compaction](DREAM_CYCLE.md#compaction) now: delete expired and old rows, optimize the search indexes and rewrite the database file, so that nothing deleted can be read in it any more. LaPis does most of this whenever a session ends. |
+| `cleanup-sessions [--yes] [--dry-run] [--project NAME] [--keep-last N] [--include-dream] [--bypass-age-gates]` | Report the session records of each project. Changes nothing without `--yes`, or with `--dry-run`; see [below](#cleaning-up-sessions). |
 | `prune-orphan-rows [--yes]` | Report rows whose parent row is gone (left by deletes made with foreign keys off). With `--yes`, apply each foreign key's own `ON DELETE` rule: delete the row or clear the reference. Rows without such a rule stay and are listed as `remaining`. |
 | `dashboard` | Print memory health as JSON; see [below](#dashboard-output). No options. In Pi: `/dashboard`. |
 
@@ -572,11 +572,11 @@ Workspaces are a list of names that you keep by hand. No other command reads tha
 
 `cleanup-sessions --yes` does this:
 
-1. Deletes all but the newest 10 session records of each project, with their stored prompts. Open sessions and sessions with saved memories are deleted too; the memories stay. `--keep-last` changes the 10. At least 5 are kept. Above 25 it has no effect, because step 3 deletes ended sessions beyond the newest 25: raise `retention.sessions` first to keep more. `--project` limits this step to one project.
+1. Deletes all but the newest 10 records of ended sessions in each project, with their stored prompts. Sessions with saved memories are deleted too; the memories stay, and so does every open session. `--keep-last` changes the 10. At least 5 are kept. Above 25 it has no effect, because step 3 deletes ended sessions beyond the newest 25: raise `retention.sessions` first to keep more. `--project` limits this step to one project.
 2. With `--include-dream`, runs the Dream Cycle over all projects. `--bypass-age-gates` drops its 7-day waiting periods.
 3. Runs `compact` over all projects.
 
-There is no undo for the deleted records. The help also lists `--dry-run`, but the command ignores it: `--dry-run --yes` deletes. Leave out `--yes` for a dry run. Its `sessionsToPrune` can be a few too high.
+There is no undo for the deleted records. Without `--yes`, or with `--dry-run`, the command only reports: `sessionsToPrune` is the number of records that step 1 would delete in a project.
 
 ### Dashboard output
 
