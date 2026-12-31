@@ -106,14 +106,13 @@ function fitJson(value, max = MAX_CHARS) {
 }
 
 /**
- * One text line when the envelope's freshness is stale or its confidence is
- * low: the model should know the answer may not match current source.
+ * One text line when the index is behind the code or the confidence is low: the
+ * model should know the answer may not match current source. A command's own
+ * envelope (`_meta`) wins over the `freshness` that the server found.
  */
-function metaWarning(result) {
-  const meta = result && typeof result === 'object' ? result._meta : null;
-  if (!meta || typeof meta !== 'object') {
-    return null;
-  }
+function metaWarning(result, freshness) {
+  const own = result && typeof result === 'object' ? result._meta : null,
+    meta = own && typeof own === 'object' ? own : { freshness };
   const bits = [];
   if (meta.freshness && meta.freshness !== 'fresh') {
     bits.push(`freshness: ${meta.freshness}`);
@@ -128,9 +127,10 @@ function metaWarning(result) {
 
 /**
  * @param {unknown} result - output from gateway.dispatch(cmd, args)
+ * @param {{ freshness?: string }} [opts] - state of the code index behind the result
  * @returns {{ content: Array<{type:'text', text:string}>, isError?: boolean }}
  */
-function toCallToolResult(result) {
+function toCallToolResult(result, { freshness } = {}) {
   // Null/undefined — dispatch treats this as a failure
   if (result === null || result === undefined) {
     return {
@@ -145,12 +145,13 @@ function toCallToolResult(result) {
     };
   }
 
-  const r = result;
+  const r = result,
+    warning = metaWarning(r, freshness);
 
-  // Explicit error envelope from dispatch
+  // Explicit error envelope from dispatch. A symbol that is not found may be new.
   if (Object.hasOwn(r, 'error') && r.error) {
     return {
-      content: [{ type: 'text', text: truncate(`Error: ${r.error}`) }],
+      content: [{ type: 'text', text: [truncate(`Error: ${r.error}`), warning].filter(Boolean).join('\n') }],
       isError: true,
     };
   }
@@ -172,7 +173,6 @@ function toCallToolResult(result) {
   // Dispatch results (search results, outlines, analysis, etc.). Compact, not
   // pretty-printed: the indentation was ~20% of every payload and the model
   // reads JSON either way.
-  const warning = metaWarning(r);
   let text;
   try {
     text = fitJson(r);

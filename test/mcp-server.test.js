@@ -264,6 +264,92 @@ describe('MCP arguments and paths', () => {
   });
 });
 
+describe('memory-code and the indexed repo', () => {
+  const fs = require('node:fs'),
+    os = require('node:os'),
+    path = require('node:path'),
+    { execFileSync } = require('node:child_process');
+  let folder, db, calls, answer, client;
+  const git = (...args) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder, encoding: 'utf8' }),
+    index = (name) => {
+      const head = git('rev-parse', 'HEAD').trim();
+      db.sqlRun('DELETE FROM code_repos WHERE name = ?', [name]);
+      db.sqlRun('INSERT INTO code_repos (name, path, head_commit) VALUES (?, ?, ?)', [name, folder, head]);
+    },
+    call = async (args) => (await client.callTool({ name: 'memory-code', arguments: args })).content[0].text;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-mcp-repo-'));
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    db = require('../db');
+    db.ensureDb();
+    calls = [];
+    answer = { ok: true };
+    vi.stubEnv('CLAUDE_PROJECT_DIR', path.join(folder, 'src'));
+    const { createServer } = require('../src/mcp/server'),
+      { Client } = require('@modelcontextprotocol/sdk/client/index.js'),
+      { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js'),
+      [a, b] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: 't', version: '0' });
+    await Promise.all([
+      client.connect(a),
+      createServer({
+        dispatch: async (cmd, args) => {
+          calls.push([cmd, args.repo]);
+          return answer;
+        },
+      }).connect(b),
+    ]);
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await client.close();
+    db.sqlRun('DELETE FROM code_repos');
+    fs.rmSync(folder, { recursive: true });
+  });
+
+  it('a call without a repo means the one that contains the folder, also when it was indexed just now', async () => {
+    await call({ mode: 'callers', symbol: 'x' });
+    index('here');
+    await call({ mode: 'callers', symbol: 'x' });
+    await call({ mode: 'reindex-repo' });
+    await call({ mode: 'callers', symbol: 'x', repo: 'other' });
+    // These are about another folder, or about no index at all.
+    await call({ mode: 'index-repo', path: '/elsewhere' });
+    await call({ mode: 'reindex-repo', name: 'elsewhere' });
+    await call({ mode: 'proof-state' });
+    expect(calls).toEqual([
+      ['call-hierarchy', undefined],
+      ['call-hierarchy', 'here'],
+      ['reindex-repo', 'here'],
+      ['call-hierarchy', 'other'],
+      ['index-repo', undefined],
+      ['reindex-repo', undefined],
+      ['proof-state', undefined],
+    ]);
+  });
+
+  it('warns while the repo has commits that the index has not seen', async () => {
+    const warning = /^_meta: freshness: stale_index — .*reindex/m;
+    index('here');
+    fs.writeFileSync(path.join(folder, 'new.js'), '//\n'); // not committed: says nothing about the index
+    expect(await call({ mode: 'callers', symbol: 'x' })).not.toMatch(warning);
+
+    git('commit', '-q', '--allow-empty', '-m', 'two');
+    expect(await call({ mode: 'callers', symbol: 'x' })).toMatch(warning);
+    expect(await call({ mode: 'proof-state' })).not.toMatch(warning);
+    answer = { error: 'Symbol "x" not found' };
+    expect(await call({ mode: 'callers', symbol: 'x' })).toMatch(warning);
+
+    answer = { ok: true };
+    index('here');
+    expect(await call({ mode: 'callers', symbol: 'x' })).not.toMatch(warning);
+  });
+});
+
 // --- end-to-end through SDK InMemoryTransport ---
 
 describe('MCP server end-to-end (InMemoryTransport)', () => {
