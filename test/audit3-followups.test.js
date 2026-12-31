@@ -85,6 +85,9 @@ describe('session-end VACUUM gate', () => {
     expect(report.ok).toBe(true);
     expect(report.steps.vacuumed).toBe(false);
     expect(deps.raw).not.toContain('VACUUM;');
+    // The code index can take seconds: it waits for a run that rewrites the file.
+    expect(deps.raw.join()).toContain('observations_fts');
+    expect(deps.raw.join()).not.toContain('code_symbols_fts');
   });
 
   it('runs it when free pages pass 10%, or when forced', () => {
@@ -92,8 +95,10 @@ describe('session-end VACUUM gate', () => {
       forced = fakeDeps(1000, 0);
     expect(runVacuum(fragmented).steps.vacuumed).toBe(true);
     expect(runVacuum(forced, { force: true }).steps.vacuumed).toBe(true);
-    expect(fragmented.raw).toContain('VACUUM;');
-    expect(forced.raw).toContain('VACUUM;');
+    for (const { raw } of [fragmented, forced]) {
+      expect(raw.findIndex((sql) => sql.includes('code_symbols_fts'))).toBeGreaterThan(-1);
+      expect(raw.indexOf('VACUUM;')).toBeGreaterThan(raw.findIndex((sql) => sql.includes('doc_sections_fts')));
+    }
   });
 });
 

@@ -5,7 +5,8 @@ const { TRUST_DELTA, DEDUP, TIME_WINDOWS } = require('../../constants'),
   { getConfig } = require('../../config');
 
 const TRUST_DECAY_INTERVAL_HOURS = 24,
-  FTS_TABLES = ['observations_fts', 'prompts_fts', 'code_symbols_fts', 'doc_sections_fts'];
+  MEMORY_FTS = ['observations_fts', 'prompts_fts'],
+  INDEX_FTS = ['code_symbols_fts', 'doc_sections_fts'];
 
 // History retention (config.retention.*), with the old constants as the floor.
 function retentionOf(config = getConfig()) {
@@ -170,15 +171,17 @@ function runVacuum(deps, { force = false } = {}) {
     startedAt = new Date().toISOString(),
     report = { startedAt, steps: {} };
   try {
+    const pages = !force && sqlJson ? sqlJson('PRAGMA page_count')[0]?.page_count : 0,
+      free = pages ? sqlJson('PRAGMA freelist_count')[0]?.freelist_count : 0,
+      skipVacuum = pages && free / pages < minFreeRatio;
     // Deleted words leave a search index only with 'optimize', and the file only with a VACUUM after it.
-    for (const fts of FTS_TABLES) {
+    // Without the VACUUM the big indexes can wait: 860,000 symbols take 2 seconds.
+    for (const fts of skipVacuum ? MEMORY_FTS : [...MEMORY_FTS, ...INDEX_FTS]) {
       sqlRaw(`INSERT INTO ${fts}(${fts}) VALUES('optimize')`);
     }
     report.steps.ftsOptimized = true;
 
-    const pages = !force && sqlJson ? sqlJson('PRAGMA page_count')[0]?.page_count : 0,
-      free = pages ? sqlJson('PRAGMA freelist_count')[0]?.freelist_count : 0;
-    if (pages && free / pages < minFreeRatio) {
+    if (skipVacuum) {
       report.steps.vacuumed = false;
       report.steps.vacuumSkipped = `free pages ${free}/${pages} below ${minFreeRatio * 100}%`;
     } else {

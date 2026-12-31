@@ -76,7 +76,7 @@ Compaction is the housekeeping part. It runs as the last step of every Dream Cyc
 
 The limits per project are the `retention.*` settings.
 
-At the end of every fifth session, counted over all projects (`compact_every_n_sessions`), LaPis also optimizes the search indexes of memories, prompts, code and docs, and shrinks the database file. It skips the shrinking when less than 10% of the file is free space. If the write-ahead log (`memory.db-wal`) is larger than 256 MB when a session ends, LaPis tries to empty it.
+At the end of every fifth session, counted over all projects (`compact_every_n_sessions`), LaPis also optimizes the search indexes of memories and prompts. If at least 10% of the database file is free space, it does the same for the indexes of code and docs and shrinks the file. If the write-ahead log (`memory.db-wal`) is larger than 256 MB when a session ends, LaPis tries to empty it.
 
 `lapis compact` does all of this at once. It always rewrites the file and empties the write-ahead log, so afterwards no deleted text is left in either.
 
