@@ -21,6 +21,7 @@
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os'),
+  { HOME, getConfig } = require('../../config'),
   { yamlScalar, upsertSubBlock, upsertListItem, upsertScalar, readText, writeTextAtomic } = require('./config-editor'),
   DEFAULT_MCP_NAME = 'lapis',
   ALLOWLIST_FILENAME = 'shell-hooks-allowlist.json',
@@ -121,18 +122,18 @@ function isLapisHook(text) {
 }
 
 /** The `mcp_servers.<name>` entry (body lines relative to the sub-key). */
-function buildMcpEntry(flags, home) {
+function buildMcpEntry() {
   const script = lapisEntryPoint();
   return {
     command: yamlScalar(process.execPath),
     args: [yamlScalar(script), 'mcp'],
-    env: { LAPIS_HOME: home },
+    env: { LAPIS_HOME: path.resolve(HOME) },
     enabled: true,
   };
 }
 
-function mcpBodyLines(flags, home) {
-  const entry = buildMcpEntry(flags, home),
+function mcpBodyLines() {
+  const entry = buildMcpEntry(),
     lines = [`command: ${entry.command}`, 'args:'];
   for (const a of entry.args) {
     lines.push(`  - ${a}`);
@@ -192,14 +193,17 @@ async function runInstall(argv, io = {}) {
     paths = hermesPaths(home),
     log = io.log || ((l) => console.log(l)),
     written = [],
-    command = hookCommand();
+    command = hookCommand(),
+    // Where LaPis up to 1.4.0 made Hermes' tools save memories.
+    oldDb = path.join(home, '.pi', 'memory', 'memory.db'),
+    hasOldDb = oldDb !== path.resolve(getConfig().db_path) && fs.existsSync(oldDb);
 
   // READ + WRITE phase: single read, then staged text edits, then one atomic
   // Write. A corrupt/absent config starts empty — install never crashes the
   // User's config, and only touches the keys LaPis owns.
   let text = readText(paths.config),
     skillInstalled = (() => {
-      text = upsertSubBlock(text, 'mcp_servers', flags.mcpName, mcpBodyLines(flags, home));
+      text = upsertSubBlock(text, 'mcp_servers', flags.mcpName, mcpBodyLines());
       written.push(paths.config);
 
       if (flags.hooks) {
@@ -237,6 +241,9 @@ async function runInstall(argv, io = {}) {
   }
   if (skillInstalled) {
     log(`  Skill → ${paths.skillFile}`);
+  }
+  if (hasOldDb) {
+    log(`  Memories that Hermes' tools saved before stay in ${oldDb}, which LaPis no longer reads.`);
   }
   log('');
   log('Next steps:');
