@@ -28,6 +28,7 @@ const fs = require('node:fs'),
   os = require('node:os'),
   crypto = require('node:crypto'),
   { spawn } = require('node:child_process'),
+  { makePrivate } = require('../../config'),
   { resolveIndexedRepo, findMatchingRepo, normalizeRepoPath } = require('../hooks-engine/project'),
   // A live indexer younger than this is treated as still running.
   IN_PROGRESS_MS = 30 * 60 * 1000,
@@ -118,6 +119,7 @@ function isProcessAlive(pid) {
 function spawnDetachedIndex({ repoRoot, name, logFile, job = 'index' }) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const out = fs.openSync(logFile, 'a');
+  makePrivate(path.dirname(logFile), logFile);
   try {
     const child = spawn(
       process.execPath,

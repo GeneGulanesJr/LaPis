@@ -108,6 +108,46 @@ describe('claude-code state-store', () => {
   });
 });
 
+describe('claude-code state-store: where the files are', () => {
+  const { spawnSync } = require('node:child_process'),
+    root = path.join(__dirname, '..', '..');
+
+  test('with LAPIS_HOME set, the hooks and the daemon write nothing below HOME', () => {
+    const home = tmpDir(),
+      lapisHome = tmpDir(),
+      cwd = path.join(lapisHome, 'work'),
+      env = { ...process.env, HOME: home, USERPROFILE: home, LAPIS_HOME: lapisHome },
+      hook = (event, payload) =>
+        spawnSync(process.execPath, [path.join(root, 'memory-store.js'), 'claude-code', 'hook', event], {
+          cwd,
+          env,
+          encoding: 'utf8',
+          input: JSON.stringify({ session_id: 's1', cwd, ...payload }),
+        }),
+      memory = path.join(lapisHome, '.pi', 'memory');
+    fs.mkdirSync(cwd);
+    try {
+      expect(hook('SessionStart', { source: 'startup' }).status).toBe(0);
+      expect(hook('UserPromptSubmit', { prompt: 'fix the parser' }).status).toBe(0);
+      expect(fs.readdirSync(path.join(memory, 'claude-sessions'))).toEqual(['s1.json']);
+      if (process.platform !== 'win32') {
+        expect(fs.statSync(path.join(memory, 'claude-sessions')).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(memory, 'claude-sessions', 's1.json')).mode & 0o777).toBe(0o600);
+      }
+      const { stdout } = spawnSync(
+        process.execPath,
+        ['-p', `require(${JSON.stringify(path.join(root, 'src/claude-code/daemon.js'))}).defaultLockfilePath()`],
+        { env: { ...env, LAPIS_DAEMON_LOCKFILE: '' }, encoding: 'utf8' },
+      );
+      expect(stdout.trim()).toBe(path.join(memory, 'claude-daemon.json'));
+      expect(fs.readdirSync(home)).toEqual([]);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(lapisHome, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('claude-code state-store: unusable session_id (fail-open)', () => {
   let dir;
   beforeEach(() => {

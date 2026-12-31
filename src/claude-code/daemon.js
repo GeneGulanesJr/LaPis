@@ -11,11 +11,10 @@
 
 const fs = require('node:fs'),
   path = require('node:path'),
-  os = require('node:os'),
   http = require('node:http'),
   { spawn } = require('node:child_process'),
-  HOME = process.env.HOME || process.env.USERPROFILE || os.homedir(),
-  DEFAULT_LOCKFILE = path.join(HOME, '.pi', 'memory', 'claude-daemon.json'),
+  { MEMORY_DIR } = require('../../config'),
+  DEFAULT_LOCKFILE = path.join(MEMORY_DIR, 'claude-daemon.json'),
   DEFAULT_HOST = '127.0.0.1',
   DEFAULT_PORT = 9100,
   HEALTH_POLL_MS = 100,

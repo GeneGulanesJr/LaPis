@@ -2,8 +2,8 @@ const path = require('path'),
   fs = require('fs'),
   os = require('os'),
   HOME = process.env.LAPIS_HOME || process.env.HOME || process.env.USERPROFILE || os.homedir(),
-  CONFIG_DIR = path.join(HOME, '.pi', 'memory'),
-  CONFIG_PATH = path.join(CONFIG_DIR, 'config.jsonc'),
+  MEMORY_DIR = path.join(HOME, '.pi', 'memory'),
+  CONFIG_PATH = path.join(MEMORY_DIR, 'config.jsonc'),
   DEFAULTS = {
     db_path: path.join(HOME, '.pi', 'memory', 'memory.db'),
     wal_autocheckpoint: 1000,
@@ -503,7 +503,27 @@ function resetConfigCache() {
   getConfig._cached = null;
 }
 
+/** Take away everyone else's access. Only for LaPis' own files and folders: `db_path` can point into a shared one. */
+function makePrivate(...paths) {
+  if (process.platform === 'win32') {
+    return;
+  }
+  for (const p of paths) {
+    try {
+      const { mode } = fs.statSync(p);
+      if (mode & 0o077) {
+        fs.chmodSync(p, mode & 0o700);
+      }
+    } catch {
+      // Not there, or another user's.
+    }
+  }
+}
+
 module.exports = {
+  HOME,
+  MEMORY_DIR,
+  makePrivate,
   getConfig,
   loadConfig,
   resetConfigCache,

@@ -193,6 +193,53 @@ describe('db.js (database layer)', () => {
     });
   });
 
+  describe.skipIf(process.platform === 'win32')('file permissions', () => {
+    const { spawnSync } = require('child_process'),
+      modeOf = (file) => fs.statSync(file).mode & 0o777;
+    let home;
+    beforeEach(() => {
+      home = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-modes-'));
+    });
+    afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+    // Opens the database in a process of its own and prints the modes while it is open.
+    const open = (files) => {
+      const { stdout, stderr } = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          `require(${JSON.stringify(path.join(__dirname, '..', 'db.js'))}).ensureDb();
+           const fs = require('fs');
+           console.log(JSON.stringify(${JSON.stringify(files)}.map((f) => fs.statSync(f).mode & 0o777)))`,
+        ],
+        { encoding: 'utf8', env: { ...process.env, LAPIS_HOME: home } },
+      );
+      expect(stderr).toBe('');
+      return JSON.parse(stdout);
+    };
+
+    it("LaPis' own folder and the database are for their owner only, also when they were not before", () => {
+      const dir = path.join(home, '.pi', 'memory'),
+        db = path.join(dir, 'memory.db'),
+        all = [dir, db, `${db}-wal`, `${db}-shm`];
+      expect(open(all)).toEqual([0o700, 0o600, 0o600, 0o600]);
+      fs.chmodSync(dir, 0o755);
+      fs.chmodSync(db, 0o644);
+      expect(open(all)).toEqual([0o700, 0o600, 0o600, 0o600]);
+      expect(modeOf(path.join(home, '.pi'))).toBe(0o777 & ~process.umask());
+    });
+
+    it('a folder that db_path points into keeps its mode', () => {
+      const shared = path.join(home, 'shared'),
+        db = path.join(shared, 'team.db');
+      fs.mkdirSync(shared);
+      fs.chmodSync(shared, 0o775);
+      fs.mkdirSync(path.join(home, '.pi', 'memory'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.pi', 'memory', 'config.jsonc'), JSON.stringify({ db_path: db }));
+      expect(open([shared, db])).toEqual([0o775, 0o600]);
+    });
+  });
+
   describe('MemoryError', () => {
     it('should be an Error subclass with context', () => {
       const err = new dbModule.MemoryError('test', { code: 'TEST' });

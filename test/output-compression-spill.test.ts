@@ -104,6 +104,24 @@ describe('output compression spill', () => {
     expect(spilled!.lines).toBe(4);
   });
 
+  test.skipIf(process.platform === 'win32')(
+    'raw outputs are private, the folder of the database keeps its mode',
+    () => {
+      const dbPath = tmpDb(),
+        config = { db_path: dbPath },
+        dir = path.dirname(dbPath),
+        modeOf = (file: string) => fs.statSync(file).mode & 0o777;
+      fs.chmodSync(dir, 0o755);
+      const spilled = spillRawOutput('token=abc', config)!.path;
+      expect([dir, path.dirname(spilled), spilled].map(modeOf)).toEqual([0o755, 0o700, 0o600]);
+      // Written by an older version.
+      fs.chmodSync(path.dirname(spilled), 0o755);
+      fs.chmodSync(spilled, 0o644);
+      spillRawOutput('token=abc', config);
+      expect([path.dirname(spilled), spilled].map(modeOf)).toEqual([0o700, 0o600]);
+    },
+  );
+
   test('prunes raw outputs that are a week old, and only those', async () => {
     const dbPath = tmpDb(),
       config = { db_path: dbPath },

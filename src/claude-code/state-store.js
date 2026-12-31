@@ -23,9 +23,8 @@
 
 const fs = require('node:fs'),
   path = require('node:path'),
-  os = require('node:os'),
-  HOME = process.env.HOME || process.env.USERPROFILE || os.homedir(),
-  DEFAULT_DIR = path.join(HOME, '.pi', 'memory', 'claude-sessions'),
+  { MEMORY_DIR, makePrivate } = require('../../config'),
+  DEFAULT_DIR = path.join(MEMORY_DIR, 'claude-sessions'),
   DEFAULT_TTL_HOURS = 24,
   // Lock tuning for mutateState (#228). A crashed holder leaves a lockfile; it is
   // Broken once older than LOCK_STALE_MS so a wedged lock never permanently
@@ -157,10 +156,11 @@ function atomicWrite(filePath, state) {
   const dir = path.dirname(filePath),
     tmpPath = (() => {
       fs.mkdirSync(dir, { recursive: true });
+      makePrivate(dir);
 
       return `${filePath}.${process.pid}.tmp`;
     })();
-  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 0), 'utf8');
+  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 0), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmpPath, filePath);
 }
 
