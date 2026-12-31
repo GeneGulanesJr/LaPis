@@ -61,7 +61,7 @@ Nothing is added before your first prompt. With each prompt the agent gets a hid
 - the latest check results;
 - up to 5 saved memories that match the prompt, or 8 when you ask where something is;
 - the titles of your 3 newest personal memories and, if a memory of this project matches too, of up to 3 matching memories from other projects;
-- for [many coding tasks](COMMANDS.md#preflight-results) in an indexed repository: code and docs that may already cover it, and the most likely target with its risk, related files, tests and map cards.
+- for [coding tasks](COMMANDS.md#preflight-results) in an indexed repository: code and docs that may already cover it, and the most likely target with its risk, related files, tests and map cards.
 
 Each part is sent once per session, and again only when it changed. If nothing is new, nothing is added. Resuming, forking or reloading a session starts over.
 
@@ -86,7 +86,7 @@ These saves are hints. They are never injected; `memory-search` and `memory-load
 | `memory-search` | Finds memories of this project, or of all projects when this one has no match |
 | `memory-get`, `memory-related`, `memory-load-context` | Reads memories in full, finds memories about the same code, loads everything on a topic or an overview of the project |
 | `memory-save`, `memory-update`, `memory-delete` | Saves (and warns about near duplicates), corrects, removes |
-| `memory-save-classified` | Saves after a check by a separate DecisionMCP service, for example for prompt injection. Without that service, use `memory-save` |
+| `memory-save-classified` | Saves after a check by a separate DecisionMCP service, for example for prompt injection. Without that service it saves unchecked, with a warning |
 | `memory-sync-code-trust` | Updates trust scores after git changes made outside Pi |
 | `memory-code`, `memory-doc` | Answers questions about indexed code and docs: search, callers, what a change breaks, broken links |
 | `index-status`, `cancel-index` | Shows the progress of a background indexing job. `cancel-index` has no effect in Pi |

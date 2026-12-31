@@ -75,7 +75,7 @@ Most errors look like this. The `/settings` and `/code` routes answer `{"error":
 | 413 | `payload_too_large` | The body is over 1 MB. |
 | 500 | `internal_error` | Anything else. |
 
-Many mission routes leave the check of their fields to the database. There, a missing required field, an id that is already taken, or a mission, milestone, unit or contract that does not exist gives a 500, with SQLite's constraint error as the message. The ledger and todo routes answer 400 for these errors. Other routes that answer 400 or 404 say so below.
+A missing required field or an id that is already taken is a 400; a mission, milestone, unit, contract or todo ledger that does not exist is a 404. The message says what is wrong. A refused request changes nothing, except for the bulk route for [todos](#todo-items).
 
 ## Terms
 
@@ -227,7 +227,7 @@ A missing required field is a 400. `missionId` and `milestoneId` default to thos
 | POST | `/milestones/:milestoneId/retry` | | Raise the retry count by one. Answers `{ retries, rescopes }`. |
 | POST | `/milestones/:milestoneId/rescope` | `contractId`, `reason?`, `previousScope?`, `newScope?` | Raise the rescope count by one and store the change. Answers 200 with `{ "ok": true }`. |
 
-An unknown milestone is a 404. A missing or unknown `contractId` is a 500, and the rescope count still goes up. No route lists stored rescopes.
+An unknown milestone or contract is a 404, a missing `contractId` a 400; the count then stays as it was. No route lists stored rescopes.
 
 ### Compression
 
@@ -262,7 +262,7 @@ A digest over 240 lines keeps its first and last 120 lines, plus up to 50 lines 
 | POST | `/missions/:missionId/todo-events` | `eventType?` (`mission_event`), `actorId?`, `payload?` (`{}`) | Add an event to the ledger's history. |
 | GET | `/missions/:missionId/todo-events` | | List the events of the ledger and its todos, oldest first. |
 
-There is one ledger per `missionId`. The id can be any text: a mission with that id does not have to exist. When there is no ledger, `todo-ledger` answers 404, `todo-ledger/status` 400, and a new event 500.
+There is one ledger per `missionId`. The id can be any text: a mission with that id does not have to exist. When there is no ledger, reading it, changing it and adding an event answer 404.
 
 `status` is `planning`, `ready`, `in_progress`, `blocked`, `validating`, `completed` or `cancelled`. Anything else is a 400, also in the filter. The server adds an event for every change to a ledger or todo.
 
@@ -296,7 +296,7 @@ Any status can follow any other, but three of them need evidence first. Without 
 
 | Method | Endpoint | Body or query | Purpose |
 | --- | --- | --- | --- |
-| POST | `/missions/:missionId/todos` | Todo fields | Create a todo. Without a ledger for the mission: 400. |
+| POST | `/missions/:missionId/todos` | Todo fields | Create a todo. Without a ledger for the mission: 404. |
 | POST | `/missions/:missionId/todos/bulk` | `todos`, or the bare list | Create several todos. It stops at the first invalid one with a 400; those before it are kept. |
 | GET | `/missions/:missionId/todos` | | List a mission's todos, oldest first. |
 | GET | `/todos` | `?missionId=`, `?status=`, `?type=` | List all todos, oldest first. |

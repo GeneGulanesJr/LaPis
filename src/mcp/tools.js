@@ -310,7 +310,7 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         'and an index of every memory to open with memory-get).',
       inputSchema: obj({
         query: { schema: opt(str('Topic or keyword')), optional: true },
-        deep: { schema: opt(bool('More results')), optional: true },
+        deep: { schema: opt(bool('Look at twice as many memories')), optional: true },
         token_budget: {
           schema: opt(num('Max tokens to use (default: the context budget, config.context.token_budget)', 8000)),
           optional: true,

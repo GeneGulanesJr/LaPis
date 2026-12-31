@@ -41,7 +41,7 @@ To use Claude Code without hooks, save the JSON above as `.mcp.json` in the proj
 | --- | --- | --- | --- | --- |
 | Memory, code and doc tools | Yes | Yes | Yes | Yes |
 | Adds matching memories to each prompt | Yes | Yes | Yes | No, call `memory-load-context` |
-| Adds existing code, related files and docs to [many coding prompts](COMMANDS.md#preflight-results) | Yes | Yes | No | No, call `memory-code` with `preflight` |
+| Adds existing code, related files and docs to [coding prompts](COMMANDS.md#preflight-results) | Yes | Yes | No | No, call `memory-code` with `preflight` |
 | Read and search guardrails (off by default) | Yes | Yes | Yes | No |
 | Saves decisions and fixes it spots in replies | Yes | Yes | No | No |
 | Writes session summaries and progress checkpoints | Yes | Yes | No | No |
@@ -70,14 +70,14 @@ Required parameters are in bold. The full schemas come with the MCP `tools/list`
 
 | Tool | What it does | Parameters |
 | --- | --- | --- |
-| `memory-save` | Saves a memory. If one of the 20 newest of the same type in the project has a similar title, it saves nothing and returns the matches. | **`title`**, **`content`**, `type`, `scope` (`project` or `personal`), `topic_key`, `expires_in` (`12h`, `7d`, `2w`, `1m` for 30 days), `force` |
-| `memory-save-classified` | Lets a [DecisionMCP](https://github.com/GeneGulanesJr/DecisionMCP) service check the text first. If you don't run that service, use `memory-save`: this tool then refuses short texts and turns longer ones into a `bugfix` under the topic `moderation-blocks`. [Details](COMMANDS.md#classified-saves). | As `memory-save`, plus `classification`, `on_injection` |
+| `memory-save` | Saves a memory. If a memory of the same type in the project has a similar title, it saves nothing and returns the closest matches. | **`title`**, **`content`**, `type`, `scope` (`project` or `personal`), `topic_key`, `expires_in` (`12h`, `7d`, `2w`, `1m` for 30 days), `force` |
+| `memory-save-classified` | Lets a [DecisionMCP](https://github.com/GeneGulanesJr/DecisionMCP) service check the text first. Without that service it saves like `memory-save`, with a warning that the text was not checked. [Details](COMMANDS.md#classified-saves). | As `memory-save`, plus `classification`, `on_injection` |
 | `memory-search` | Finds memories of this project, and personal ones, by words. | **`query`**, `type`, `scope`, `limit` (10) |
 | `memory-get` | Returns one memory, or several, in full, with edit history. | **`id`** or **`ids`**, `allow_cross_project` |
 | `memory-update` | Changes a memory in place. | **`id`**, `title`, `content`, `type`, `scope`, `topic_key`, `expires_in`, `clear_expiry`, `allow_cross_project` |
 | `memory-delete` | Hides a memory from every search (soft delete). | **`id`**, `allow_cross_project` |
 | `memory-related` | Lists memories linked to the same code symbols. | **`id`** |
-| `memory-load-context` | Returns the memories on a topic. Without `query`: the project brief, which is the last session's summary and a list of the memories, most useful first. | `query`, `token_budget` (8000), `deep` (stops at 30 memories, so leave it out) |
+| `memory-load-context` | Returns the memories on a topic. Without `query`: the project brief, which is the last session's summary and a list of the memories, most useful first. | `query`, `token_budget` (8000), `deep` (looks at twice as many memories; `token_budget` still limits the answer) |
 | `memory-code` | Answers questions about indexed code. | **`mode`** ([below](#memory-code-modes)), `repo`, … |
 | `memory-doc` | Answers questions about indexed docs. | **`mode`** ([below](#memory-doc-modes)), `repo`, … |
 | `memory-sync-code-trust` | Links new memories to the code they name, and lowers the trust of those whose code changed in commits since the last sync. | **`repo`** |
@@ -128,7 +128,7 @@ Required parameters are in bold. The full schemas come with the MCP `tools/list`
 | `code-examples` | Code blocks, of one language with `lang` | `query` |
 | `glossary` | Terms and their definitions, or one `term` | |
 | `backlinks` | Links to a page | `doc_path` |
-| `tutorial-path` | Meant to follow a tutorial step by step, but returns only the given section | `section` |
+| `tutorial-path` | The way on from a section: the page its `Next:` link names, and up to 5 later pages numbered like `02-setup.md` | `section` |
 | `broken-links`, `orphans` | Links that lead nowhere; sections nobody links to | |
 | `stale-pages`, `duplicates` | Pages changed or deleted since indexing; sections with the same text | |
 | `coverage` | Which code symbols the docs mention | `repo` is the code repo; `doc_repo` if the docs have another name |
