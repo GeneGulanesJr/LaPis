@@ -72,7 +72,8 @@ function parseMarkdownSections(content, filePath) {
 
   while (i < lines.length) {
     const line = lines[i],
-      marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line),
+      // Three backticks with more backticks after them are inline code, not a fence.
+      [, opening] = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line) || [],
       atxMatch = line.match(/^(#{1,6})\s+(.+)$/),
       // Under a blank line, `---` is a horizontal rule.
       setextMatch =
@@ -80,15 +81,16 @@ function parseMarkdownSections(content, filePath) {
 
     // Inside a code block, `# comment` is not a heading.
     if (fence) {
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+      const closing = line.trim();
+      if (closing.startsWith(fence) && closing === fence[0].repeat(closing.length)) {
         fence = null;
       }
       i++;
       // oxlint-disable-next-line no-continue
       continue;
     }
-    if (marker) {
-      fence = marker[1];
+    if (opening) {
+      fence = opening;
       i++;
       // oxlint-disable-next-line no-continue
       continue;
