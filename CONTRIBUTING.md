@@ -138,7 +138,7 @@ git config core.hooksPath scripts/hooks
 
 1. Set the new version in `package.json` and `package-lock.json`: `npm version 1.2.3 --no-git-tag-version`.
 2. To record the release in `CHANGELOG.md`, rename `## [Unreleased]` to `## [1.2.3] - YYYY-MM-DD` and add an empty `## [Unreleased]` above it.
-3. Update the version note under "Supported Integrations" in `README.md`, which says how the npm release differs from `main`. If nothing differs any more, remove it, and the sentences in `README.md` and `docs/INDEX.md` that link to it.
+3. If `README.md` has a version note under "Supported Integrations", which says how the npm release differs from `main`, remove it, and the sentences in `README.md` and `docs/INDEX.md` that link to it.
 4. Merge to `main`. The workflows do the rest.
 
 A push to `main` that changes `package.json` starts `auto-release.yml`. When the version has no tag yet, the workflow runs the [baseline checks](#baseline-verification-commands) and `pack-verify.yml`, pushes the tag `v1.2.3`, creates a GitHub Release with generated notes, and calls `publish.yml`. That workflow repeats the checks, stops when the tag and `package.json` disagree, and publishes to npm. When the version already has a tag, nothing is released.
