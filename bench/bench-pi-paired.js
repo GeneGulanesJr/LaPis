@@ -854,7 +854,8 @@ function forgetSecretsOnExit(agentDir) {
         fs.rmSync(copy, { force: true });
       }
     });
-    for (const signal of ['SIGINT', 'SIGTERM']) {
+    // SIGHUP: the terminal was closed.
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
       process.on(signal, () => process.exit(130));
     }
   }

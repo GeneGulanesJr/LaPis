@@ -35,7 +35,7 @@ LaPis does this by itself, so don't do it by hand:
 ### When to use the tools
 
 - **`memory-search`**: before making decisions, to avoid repeating past mistakes or re-deciding settled questions. Hits carry their text; a partial one matches only most of the words.
-- **`memory-save`**: decisions, bug fixes, architecture constraints, patterns, discoveries. It holds back a title that is close to one of the 20 newest of its type. Don't start a title with `Correction:` or `Architecture choice:`: the cleanup can hide such memories.
+- **`memory-save`**: decisions, bug fixes, architecture constraints, patterns, discoveries. It holds back a title that is close to an earlier one of its type in the project. Don't start a title with `Correction:`: the cleanup hides such memories after 7 days.
 - **Saved decisions stand** until the user changes them. Being asked about a decision, or its age, does not make it stale: follow it and cite it. If the code now contradicts it, say so and ask before going against it.
 - **`memory-update`**, **`memory-delete`**: fix or remove a memory in place instead of saving a correction, and only when the user says it is wrong or the code shows it no longer holds. Exact duplicates may go too.
 - **`memory-get`**: one memory in full, or several with `ids`.

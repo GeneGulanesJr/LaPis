@@ -411,11 +411,7 @@ These sit in `~/.pi/memory/`. `spill/`, `repos-snapshot.json` and `judgment.log`
 | Shell command history | `lapis token-saver-clear`. |
 | Everything | Uninstall LaPis from your agents first, or the next session creates the folder again and Claude Code stores your project again. Then quit the agents, run `lapis claude-code stop` and delete `~/.pi/memory/`, and the database file if you moved it. Your `config.jsonc` is in that folder too. The LaPis tools in Hermes may use a second database: see [`HERMES.md`](HERMES.md#lapis_home). |
 
-No command deletes all memories of one project. Removed text can stay readable inside the database file until SQLite rewrites it. To force that for a memory, quit your agents, stop the daemon if you use it, and run `lapis compact` twice: the first run leaves single words behind. After removing a repo or a file, words stay in the search indexes however often you run it. This clears them:
-
-```bash
-sqlite3 ~/.pi/memory/memory.db "INSERT INTO code_symbols_fts(code_symbols_fts) VALUES('optimize'); INSERT INTO doc_sections_fts(doc_sections_fts) VALUES('optimize'); VACUUM;"
-```
+No command deletes all memories of one project. Removed text stays readable inside the database file until SQLite rewrites it. `lapis compact` does that, for memories, repos and files alike. If its output says `"truncated": false`, another program was reading the database at that moment and old text can be left: quit your agents, stop the daemon if you use it, and run it again.
 
 ## Glossary
 

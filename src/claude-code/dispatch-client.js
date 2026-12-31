@@ -137,7 +137,8 @@ function countSessionMemories(sessionId) {
         .prepare(
           `SELECT COUNT(*) AS n FROM observations WHERE session_id = ? AND type NOT IN (${logs.map(() => '?').join(', ')})`,
         )
-        .get(sessionId, ...logs);
+        // The column is TEXT, and better-sqlite3 binds the number 7 as 7.0, which never equals '7'.
+        .get(String(sessionId), ...logs);
     return Number(row?.n) || 0;
   } catch {
     return 0;

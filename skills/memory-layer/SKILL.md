@@ -34,7 +34,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `save --title T --content C --type TYPE --project NAME [--scope personal] [--topic-key KEY] [--expires-in 7d] [--force]` — save a memory. Types: decision, architecture, bugfix, pattern, preference, config, discovery, learning. `personal` memories show up in every project.
   - Answer `potential_duplicate`: nothing was saved, because a memory of that type and project has a similar title. `update` the match, or save again with `--force`. LaPis never merges on save.
 - `update --id ID [--title T] [--content C] [--type TYPE] [--topic-key KEY] [--clear-expiry]` — correct a memory in place, instead of saving a correction.
-- `delete --id ID [--hard]` — hide a wrong or outdated memory. It is purged after 30 days; no command restores it. `--hard` deletes it now; for a password or key, run `compact` twice afterwards, because the first run leaves its words in the database file.
+- `delete --id ID [--hard]` — hide a wrong or outdated memory. It is purged after 30 days; no command restores it. `--hard` deletes it now; for a password or key, run `compact` afterwards, because until then the text stays in the database file.
 - `mark-dup --source KEEP --target DROP` — keep one of two duplicates and hide the other.
 - `search --query TEXT [--project NAME] [--type TYPE] [--limit N]` — find memories by whole words (`retry` does not find `retries`), 10 by default.
   - Full matches come first. A hit with `partial: true` has most of the words and only a snippet: open it with `get`. `degraded: "or"` means that no memory has every word.
@@ -138,9 +138,9 @@ These read the code index: reindex after editing, or they miss the change.
 
 ### Maintenance
 
-- `dream` — clean up stale memories in all projects; prints each one with its reason. Pi and Claude Code run it by themselves; in Pi also `/memory-dream`. It hides memories marked as replaced, checkpoints and auto-detected memories older than 7 days that were never recalled, titles starting with `CORRECTION:` after 7 days (use `update` instead), decisions whose title sounds like a status message (`Architecture choice: Done!`) and all but the newest 10 session summaries per project. It merges three or more memories with the same `topic_key` into the first one. Age alone removes nothing. A hidden memory can be read with `get --id N` for 30 days.
+- `dream` — clean up stale memories in all projects; prints each one with its reason. Pi and Claude Code run it by themselves; in Pi also `/memory-dream`. It hides memories marked as replaced, checkpoints and auto-detected memories older than 7 days that were never recalled, titles starting with `CORRECTION:` after 7 days (use `update` instead), auto-detected decisions whose title sounds like a status message (`Architecture choice: Done!`) and all but the newest 10 session summaries per project. It merges three or more memories of one project with the same `topic_key` and scope into the first one. Age alone removes nothing. A hidden memory can be read with `get --id N` for 30 days.
 - `compact` — delete expired and old rows and shrink the database file; hosts do most of this at session end
-- `cleanup-sessions` — report session records per project; `--yes` deletes all but the newest 10 of each
+- `cleanup-sessions` — report session records per project; `--yes` deletes all but the newest 10 ended ones of each
 - `prune-orphan-rows` — report rows whose parent row is gone; `--yes` repairs them
 - `dashboard` — memory counts, trust, recalls, last Dream Cycle, code indexes; in Pi also `/dashboard`
 - `stats`, `list-projects` — totals; projects with their memory counts

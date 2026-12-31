@@ -332,4 +332,33 @@ describe('daemon pid safety', () => {
     ['decision', 'bugfix', 'progress', 'session_summary'].forEach(add);
     expect(dispatchClient.countSessionMemories('count-1')).toBe(2);
   });
+
+  test('a session that saved one memory ends with memories_saved = 1', async () => {
+    const db = require('../../db'),
+      { dispatch } = require('../../src/cli/gateway'),
+      { handleSessionEnd } = require('../../src/claude-code/handlers/session-end'),
+      project = 'count-at-end',
+      { sessionId } = await dispatch('session-start', { project });
+    await dispatch('save', {
+      title: 'One memory',
+      content: 'c',
+      type: 'decision',
+      project,
+      'session-id': `${sessionId}`,
+    });
+
+    await handleSessionEnd({
+      payload: { session_id: 'claude-count-at-end', cwd: process.cwd() },
+      dispatch,
+      dispatchClient,
+      // The state file holds the id as the number that session-start returned.
+      stateStore: { loadState: () => ({ sessionId }), mutateState: async () => {}, defaultState: () => ({}) },
+      getKnownRepos: () => [],
+      getKnownProjects: () => [],
+    });
+
+    expect(db.sqlJson('SELECT memories_saved FROM session_log WHERE id = ?', [sessionId])).toEqual([
+      { memories_saved: 1 },
+    ]);
+  });
 });

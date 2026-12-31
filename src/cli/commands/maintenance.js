@@ -93,18 +93,13 @@ function register(commands, deps) {
   commands['list-workspaces'] = () => wsCmd.listWorkspaces(deps);
   commands['create-workspace'] = (args) => wsCmd.createWorkspace(deps, args);
   commands['archive-workspace'] = (args) => wsCmd.archiveWorkspace(deps, args);
-  commands['cleanup-sessions'] = (args) =>
-    cleanupCmd.cleanupSessions(
-      { sqlJson, sqlRun, withTransaction, softDeleteObservation },
-      {
-        keepLast: args['keep-last'] ? parseInt(args['keep-last'], 10) : 10,
-        project: args.project || null,
-        yes: args.yes === true,
-        includeDream: args['include-dream'] === true,
-        bypassAgeGates: args['bypass-age-gates'] === true,
-      },
-    );
-  commands['prune-orphan-rows'] = (args) => pruneOrphanRows(deps, { yes: args.yes === true });
+  commands['cleanup-sessions'] = (args) => {
+    const opts = cleanupCmd.cleanupOptions(args);
+    return opts.error
+      ? opts
+      : cleanupCmd.cleanupSessions({ sqlJson, sqlRun, withTransaction, softDeleteObservation }, opts);
+  };
+  commands['prune-orphan-rows'] = (args) => pruneOrphanRows(deps, { yes: args.yes === true || args.yes === 'true' });
 }
 
 module.exports = { register, USAGE };

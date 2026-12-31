@@ -295,3 +295,36 @@ describe('bench pi paired parser', () => {
     });
   });
 });
+
+describe('login copies of the paired benchmark', () => {
+  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'])('are deleted on %s', async (signal) => {
+    const { spawn } = require('child_process'),
+      fs = require('fs'),
+      os = require('os'),
+      path = require('path'),
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-secrets-')),
+      copy = path.join(dir, 'auth.json'),
+      child = spawn(
+        process.execPath,
+        [
+          '-e',
+          `require(${JSON.stringify(path.resolve(__dirname, '../bench/bench-pi-paired.js'))}).forgetSecretsOnExit(${JSON.stringify(dir)});
+           require('fs').writeFileSync(${JSON.stringify(copy)}, '{}');
+           console.log('ready');
+           setInterval(() => {}, 1000);`,
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+    try {
+      await new Promise((resolve) => child.stdout.once('data', resolve));
+      expect(fs.existsSync(copy)).toBe(true);
+      const ended = new Promise((resolve) => child.once('exit', resolve));
+      child.kill(signal);
+      await ended;
+      expect(fs.existsSync(copy)).toBe(false);
+    } finally {
+      child.kill('SIGKILL');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

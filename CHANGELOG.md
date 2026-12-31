@@ -116,6 +116,23 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Cleanup deletes and hides only what it should.**
+  - `cleanup-sessions --dry-run --yes` deleted session records. `--dry-run` now wins.
+    `--yes` leaves open sessions alone, and `--keep-last abc` is refused.
+  - The Dream Cycle merged personal memories into project memories on the same topic,
+    so they vanished from other projects. It merges only memories of the same scope.
+  - The Dream Cycle hid decisions you had saved because of their title, such as
+    `Architecture choice: Approved vendors only`. Only auto-detected ones are hidden.
+  - Claude Code recorded 0 saved memories for every session, so the Dream Cycle
+    took them all for empty ones. Sessions that already ended keep their 0.
+  - `scripts/judgment-usability.js --apply` showed the model only the last of ten
+    memories and then hid memories on its answers for all ten.
+- **One `lapis compact` removes deleted text from the database file.** Words of deleted
+  memories survived the first run, words of removed repos every run. If another
+  program keeps the old text alive, `truncated` is `false` in the output.
+- The paired benchmark deletes its copy of Pi's login when the terminal is closed.
+- `--yes`, `--include-dream` and `--bypass-age-gates` also work as `--yes true`, and as
+  the string `"true"` over HTTP.
 - **The check gate no longer holds an agent back over errors that are already fixed.**
   - A check that passed, failed and passed again kept its failure: the last result
     was dropped as a duplicate of the first. The newest result now always counts.
