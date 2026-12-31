@@ -46,10 +46,10 @@ The kinds are the values that `search-code --kind` takes.
 
 | Language | Extensions | Symbol kinds |
 | --- | --- | --- |
-| JavaScript, TypeScript | `.js` `.jsx` `.mjs` `.cjs` `.ts` `.mts` `.cts` `.tsx` | `function`, `class`, `method`, `constant` (`const`, `let` and `var` with one name, except functions), `test` (`it` and `test` blocks), `dynamic_import`; TypeScript also `interface`, `type`, `enum`, `property` |
+| JavaScript, TypeScript | `.js` `.jsx` `.mjs` `.cjs` `.ts` `.mts` `.cts` `.tsx` | `function` (also `exports.load = () => …`), `class`, `method`, `constant` (`const`, `let` and `var` with one name, except functions), `test` (`it` and `test` blocks), `dynamic_import`; TypeScript also `interface`, `type`, `enum`, `property` |
 | Python | `.py` `.pyw` | `function` (also methods), `class`, `constant` and `type` (variables of the module), `decorator`, `import` |
-| Go | `.go` | `function` (also methods), `constant` (`const` and `var` of the package), `import` |
-| Rust | `.rs` | `function` (also methods and macros), `class` (structs and `impl` blocks), `enum`, `interface` (traits), `type`, `module`, `import` |
+| Go | `.go` | `function` (also methods), `type`, `constant` (`const` and `var` of the package), `import` |
+| Rust | `.rs` | `function` (also methods and macros), `class` (structs and `impl` blocks), `enum`, `interface` (traits), `type`, `constant` (`const` and `static`), `module`, `import` |
 | HTML | `.html` | `id`, `css_class`, `heading`, `component`, `element`, `link_ref`, `form_control`, `meta`, `script`, `style`, `aria`, `data_attr`, `microdata` |
 | SQL | `.sql` | `table`, `view`, `index`, `function`, `procedure`, `trigger`, and one symbol for each `alter`, `drop`, `select`, `insert`, `update` and `delete` |
 | CSS, SCSS | `.css` `.scss` | `selector`, `custom_property`, `keyframes`, `media_query`; SCSS also `scss_variable`, `mixin`, `include`, `extend`, `import` |
@@ -62,16 +62,14 @@ Imports are followed in JavaScript and TypeScript, in module scripts of HTML fil
 
 Some declarations never become a symbol. Use `grep` for these:
 
-- TypeScript: an `abstract class` (its methods are found)
-- JavaScript and TypeScript: a function assigned to a property, such as `exports.load = () => …`, class fields in JavaScript files, and the names in `const { a, b } = …`
-- Go: `type` declarations, unless the file holds nothing else
-- Rust: `const`, `static` and the variants of an enum
+- JavaScript and TypeScript: a function assigned to a property other than one of `exports`, such as `Store.prototype.load = …`, a function that is the whole export (`module.exports = () => …`), class fields in JavaScript files, and the names in `const { a, b } = …`
+- Rust: the variants of an enum (the enum itself is found)
 
 ## Full and incremental runs
 
 **Incremental** (`reindex-repo`) parses only files whose content changed. If the repo has a new commit since the last run, git names the candidates: files changed between the two commits, uncommitted and untracked files. Otherwise LaPis compares every file with the index. Deleted files, and files you now ignore, leave the index. If you throw away edits that were already indexed and then commit something else, run it twice.
 
-**Full** (`index-repo`, or `reindex-repo --mode full`) starts from scratch. You need it after changing `symbol_body_lines` or `symbol_body_bytes`, and after a LaPis update that recognises more code, because an incremental run skips unchanged files. A full run also deletes what other commands added to the index: run `churn` again before `hotspots`, and `enrich-symbols`, `dupes` and `runtime-ingest` if you use them.
+**Full** (`index-repo`, or `reindex-repo --mode full`) starts from scratch. You need it after changing `symbol_body_lines` or `symbol_body_bytes`, and after a LaPis update that recognises more code, because an incremental run skips unchanged files. A full run also deletes what other commands added to the index: run `churn` again before `hotspots`, and `enrich-symbols`, `dupes` and `runtime-ingest` if you use them. Only a full run reads from git which files change together.
 
 During a full run, searches answer from the old index. LaPis switches to the new one in one step, so a run that fails or is stopped before that changes nothing. Imports, calls and complexity are rebuilt after the switch and are incomplete for some seconds. If a run is stopped at that point, the next `reindex-repo` rebuilds them.
 

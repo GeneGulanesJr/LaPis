@@ -2,6 +2,29 @@
 // Computes blast radius for a symbol: direct/transitive callers, affected routes, tests, and risk score.
 // Wraps existing call-graph analysis with a simpler interface and runtime weighting.
 
+const path = require('path');
+
+// Files of the doc indexes that mention a name, relative to the code repo. Code and doc repos are matched by folder, their
+// Ids have nothing to do with each other: docs can be indexed from the repo, a folder in it (`docs/`) or one around it.
+// A file inside another indexed repo in there (a package, a worktree) belongs to that one.
+function docsMentioning(db, repoId, name) {
+  const isInside = (file, dir) => file === dir || file.startsWith(dir + path.sep),
+    codeRepos = db.prepare('SELECT id, path FROM code_repos').all(),
+    root = codeRepos.find((r) => r.id === repoId).path,
+    nested = codeRepos.filter((r) => r.id !== repoId && isInside(r.path, root)),
+    mentionStmt = db.prepare(
+      `SELECT DISTINCT df.path FROM doc_sections ds JOIN doc_files df ON df.id = ds.file_id
+       WHERE ds.repo_id = ? AND ds.content LIKE ?`,
+    ),
+    files = db
+      .prepare('SELECT id, path FROM doc_repos')
+      .all()
+      .filter((doc) => isInside(doc.path, root) || isInside(root, doc.path))
+      .flatMap((doc) => mentionStmt.all(doc.id, `%${name}%`).map((row) => path.join(doc.path, row.path)))
+      .filter((file) => isInside(file, root) && !nested.some((r) => isInside(file, r.path)));
+  return [...new Set(files)].slice(0, 10).map((file) => path.relative(root, file));
+}
+
 function blastRadius(db, repoId, symbolName, options = {}) {
   const { includeRuntime = true } = options,
     // Find the symbol
@@ -85,16 +108,7 @@ function blastRadius(db, repoId, symbolName, options = {}) {
       })(),
       runtime = (() => {
         try {
-          const docsWithSymbol = db
-            .prepare(`
-        SELECT ds.title, df.path as file_path
-        FROM doc_sections ds
-        JOIN doc_files df ON df.id = ds.file_id
-        WHERE ds.repo_id = ? AND ds.content LIKE ?
-        LIMIT 10
-      `)
-            .all(repoId, `%${symbolRow.name}%`);
-          docsAffected = docsWithSymbol.map((d) => d.file_path);
+          docsAffected = docsMentioning(db, repoId, symbolRow.name);
         } catch {
           // Doc_sections may not have required structure - graceful degradation
         }

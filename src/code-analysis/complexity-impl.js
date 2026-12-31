@@ -184,16 +184,14 @@ const path = require('path');
       ),
       // PERF: load file contents once per file and join in memory. The previous
       // JOIN re-delivered cf.content for every function/method row (~15MB of
-      // Duplicated string material for ~1.2K symbols here) and forced a full
-      // UTF-8 re-encode of the whole file per symbol. Symbols whose file row is
-      // Missing are skipped exactly like the old INNER JOIN did.
+      // Duplicated string material for ~1.2K symbols here). Symbols whose file row
+      // Is missing are skipped exactly like the old INNER JOIN did.
       fileContents = new Map(
         db
           .prepare('SELECT id, content FROM code_files WHERE repo_id = ?')
           .all(repoId)
           .map((row) => [row.id, row.content]),
       ),
-      fileBuffers = new Map(),
       symbols = db
         .prepare(`
     SELECT cs.id, cs.name, cs.file_id, cs.start_byte, cs.end_byte, cs.start_line, cs.end_line, cs.signature
@@ -208,12 +206,8 @@ const path = require('path');
         // oxlint-disable-next-line no-continue
         continue;
       }
-      let fileBuf = fileBuffers.get(sym.file_id);
-      if (!fileBuf) {
-        fileBuf = Buffer.from(fileContent, 'utf-8');
-        fileBuffers.set(sym.file_id, fileBuf);
-      }
-      const body = fileBuf.toString('utf-8', sym.start_byte, sym.end_byte);
+      // Positions are UTF-16 string indices, not bytes (#387).
+      const body = fileContent.slice(sym.start_byte, sym.end_byte);
       if (!body) {
         // oxlint-disable-next-line no-continue
         continue;

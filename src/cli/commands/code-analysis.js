@@ -1,10 +1,11 @@
 const codeAnalysis = require('../../code-analysis'),
+  codeParser = require('../../../parse-code'),
   { formatAnalysisForLlm } = require('../../platform/protocol/llm-format'),
   USAGE = {
     'import-graph': '--repo X [--file F] [--direction imports|importers|both] [--depth N]',
     'call-hierarchy': '--symbol S --repo X [--direction callers|callees] [--depth N]',
     'blast-radius': '--symbol S --repo X [--depth N]',
-    'dead-code': '--repo X [--min-confidence 0.5] [--include-tests true]',
+    'dead-code': '--repo X [--min-confidence 0.5] [--include-tests]',
     outline: '--file F --repo X',
     complexity: '--repo X [--symbol S | --file F]',
     churn: '--repo X [--file F] [--days 90] [--refresh]',
@@ -51,6 +52,11 @@ const codeAnalysis = require('../../code-analysis'),
 function _depth(value, fallback) {
   const n = parseInt(value, 10);
   return Number.isNaN(n) ? fallback : Math.min(5, Math.max(1, n));
+}
+
+// A switch comes as `--flag` (true) or `--flag true` ('true').
+function _isOn(value) {
+  return value === true || value === 'true';
 }
 
 function _dispatch(cmd, repoName, fn, deps) {
@@ -125,7 +131,7 @@ function register(commands, deps) {
       (r) =>
         codeAnalysis.getDeadCode(getDb(), r.id, {
           minConfidence: parseFloat(args['min-confidence'] || '0.5'),
-          includeTests: args['include-tests'] === 'true',
+          includeTests: _isOn(args['include-tests']),
         }),
       dispatchDeps,
     );
@@ -152,13 +158,7 @@ function register(commands, deps) {
       'churn',
       args.repo,
       (r) =>
-        codeAnalysis.getChurn(
-          getDb(),
-          r.id,
-          args.file || '__all__',
-          parseInt(args.days || '90'),
-          args.refresh === 'true',
-        ),
+        codeAnalysis.getChurn(getDb(), r.id, args.file || '__all__', parseInt(args.days || '90'), _isOn(args.refresh)),
       dispatchDeps,
     );
   commands.hotspots = (args) =>
@@ -221,8 +221,10 @@ function register(commands, deps) {
         }),
       dispatchDeps,
     );
-  commands['signal-chains'] = (args) =>
-    _dispatch(
+  commands['signal-chains'] = async (args) => {
+    // Routes are read from the syntax tree.
+    await codeParser.init();
+    return _dispatch(
       'signal-chains',
       args.repo,
       (r) =>
@@ -233,6 +235,7 @@ function register(commands, deps) {
         }),
       dispatchDeps,
     );
+  };
   commands['layer-violations'] = (args) => {
     let rules = null;
     if (args.rules) {
@@ -293,7 +296,7 @@ function register(commands, deps) {
       (repoRow) =>
         codeAnalysis.getUntestedSymbols(getDb(), repoRow.id, {
           minConfidence: args['min-confidence'] ? parseFloat(args['min-confidence']) : 0.5,
-          includePrivate: args['include-private'] === 'true',
+          includePrivate: _isOn(args['include-private']),
         }),
       dispatchDeps,
     );

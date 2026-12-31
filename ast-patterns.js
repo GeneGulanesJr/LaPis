@@ -6,6 +6,38 @@
  * Hybrid: symbol body retrieval from indexed bytes + regex detection.
  */
 
+// How a line starts that opens a loop, per language; the default is JavaScript and TypeScript. All of these words are
+// Reserved, so a line of code cannot start with one for another reason.
+const LOOP_LINE = {
+  python: /^(?:async\s+)?for\s.+\sin\s|^while\b.+:/,
+  go: /^for\b/,
+  rust: /^(?:'\w+:\s*)?(?:for\s.+\sin\s|while\s|loop\s*\{)/,
+  default: /^(?:[\w$]+:\s*)?(?:for\s*(?:await\s*)?\(|while\s*\(|do\s*(?:\{|$))/,
+};
+
+// How many loops lie inside each other at the deepest point of a function, callbacks in between included.
+// shortcut: goes by indentation, so minified code has no nesting; walk the syntax tree if that matters.
+function loopNesting(source, language) {
+  const loopLine = LOOP_LINE[language] || LOOP_LINE.default,
+    open = []; // Indentation of each loop around the current line
+  let deepest = 0;
+  for (const line of source.split('\n')) {
+    const code = line.trimStart(),
+      indent = line.length - code.length;
+    // Comments stand anywhere. `{`, `) {`, `})) {` and `):` end a loop header that takes several lines.
+    if (code && !/^(?:\/\/|\/?\*|#|\{|[)\]}].*[{:]$)/.test(code)) {
+      while (open.length > 0 && open[open.length - 1] >= indent) {
+        open.pop();
+      }
+      if (loopLine.test(code)) {
+        open.push(indent);
+        deepest = Math.max(deepest, open.length);
+      }
+    }
+  }
+  return deepest;
+}
+
 // ══════════════════════════════════════════════════════════
 // PRESET DETECTORS
 // ══════════════════════════════════════════════════════════
@@ -45,6 +77,10 @@ const PRESET_DETECTORS = [
       if (symbol.kind !== 'function' && symbol.kind !== 'method') {
         return null;
       }
+      // An abstract method has no body to forget.
+      if (/^(?:\w+\s+)*abstract\s+\w/.test(symbol.signature || '')) {
+        return null;
+      }
       try {
         const row = db.prepare('SELECT lines_of_code FROM symbol_complexity WHERE symbol_id = ?').get(symbol.id);
         if (row && row.lines_of_code === 0) {
@@ -78,32 +114,14 @@ const PRESET_DETECTORS = [
     category: 'performance',
     description: '≥ 3 nested loops',
     severity: 'warning',
-    detect(symbol, _db) {
-      if (!symbol.body_preview) {
+    detect(symbol, _db, sourceOf) {
+      // A class or a constant around a function would only repeat its finding.
+      if (symbol.kind !== 'function' && symbol.kind !== 'method') {
         return null;
       }
-      // Count loop keywords at different indentation levels as rough nesting proxy
-      const lines = symbol.body_preview.split('\n'),
-        loopRe = /\b(for|while|do)\b/;
-      let maxNesting = 0,
-        currentNesting = 0;
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (loopRe.test(trimmed)) {
-          const indent = line.length - trimmed.length;
-          if (indent > 0) {
-            currentNesting++;
-          } else {
-            currentNesting = 1;
-          }
-          maxNesting = Math.max(maxNesting, currentNesting);
-        }
-      }
-      if (maxNesting >= 3) {
-        return { loop_nesting_depth: maxNesting };
-      }
-      return null;
+      // The stored preview has no indentation, so a scan passes the function as it is in the indexed file.
+      const depth = loopNesting((sourceOf ? sourceOf(symbol) : symbol.body_preview) || '', symbol.language);
+      return depth >= 3 ? { loop_nesting_depth: depth } : null;
     },
   },
   {
@@ -420,17 +438,26 @@ function scanAstPatterns(db, repoId, opts = {}) {
   // Get all symbols in repo
   const symbols = db
       .prepare(
-        'SELECT id, name, kind, body_preview, signature, start_line, end_line, file_path FROM code_symbols WHERE repo_id = ?',
+        'SELECT id, name, kind, language, body_preview, signature, start_line, end_line, start_byte, end_byte, file_id, file_path FROM code_symbols WHERE repo_id = ?',
       )
       .all(repoId),
+    contentStmt = db.prepare('SELECT content FROM code_files WHERE id = ?'),
     // Get symbol IDs with body data for confidence calculation
     symbolsWithBody = symbols.filter((s) => s.body_preview && s.body_preview.trim().length > 0),
     matches = [];
+  let file = null;
+  // The source of a symbol, with its indentation. Symbols come file by file, so the last file is enough to keep.
+  function sourceOf(symbol) {
+    if (file?.id !== symbol.file_id) {
+      file = { id: symbol.file_id, content: contentStmt.get(symbol.file_id)?.content || '' };
+    }
+    return file.content.slice(symbol.start_byte, symbol.end_byte);
+  }
 
   for (const symbol of symbols) {
     for (const detector of detectors) {
       try {
-        const result = detector.detect(symbol, db);
+        const result = detector.detect(symbol, db, sourceOf);
         if (result) {
           matches.push({
             symbol_id: symbol.id,

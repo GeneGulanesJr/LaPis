@@ -163,20 +163,14 @@ function buildComplexityForFiles(db, repoId, changedFileIds, deletedFileIds = []
       `INSERT OR REPLACE INTO symbol_complexity (symbol_id, cyclomatic, nesting_depth, param_count, lines_of_code, assessment) VALUES (?, ?, ?, ?, ?, ?)`,
     );
 
-  const fileBuffers = new Map();
   let count = 0;
   for (const sym of symbols) {
     // oxlint-disable-next-line no-continue
     if (!sym.file_content || sym.end_byte <= sym.start_byte) {
       continue;
     }
-    // The JOIN repeats file_content per symbol; encode each file once.
-    let fileBuf = fileBuffers.get(sym.file_id);
-    if (!fileBuf) {
-      fileBuf = Buffer.from(sym.file_content, 'utf-8');
-      fileBuffers.set(sym.file_id, fileBuf);
-    }
-    const body = fileBuf.toString('utf-8', sym.start_byte, sym.end_byte);
+    // Positions are UTF-16 string indices, not bytes (#387).
+    const body = sym.file_content.slice(sym.start_byte, sym.end_byte);
     // oxlint-disable-next-line no-continue
     if (!body) {
       continue;
