@@ -189,10 +189,11 @@ function context(deps, args) {
     typeof args['truncate-chars'] === 'string' || typeof args['truncate-chars'] === 'number'
       ? parseInt(args['truncate-chars'], 10) || undefined
       : getContextBudget({ contextWindow: parseInt(args['context-window'], 10) || undefined }).truncate_content_chars;
-  const fetchCeiling = tokenBudget > 0 ? Math.max(limit, limit * 3) : limit;
+  const deep = args.deep === 'true' || args.deep === true;
+  const fetchCeiling =
+    (tokenBudget > 0 ? Math.max(limit, limit * 3) : limit) * (deep ? CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER : 1);
   const topicKey = args['topic-key'] || null;
   const topicQuery = args.query || null;
-  const deep = args.deep === 'true' || args.deep === true;
   const crossProject = !project || args['all-projects'] === 'true' || args['all-projects'] === true;
   if (!project && !crossProject) {
     return jsonErrNoExit('Missing --project');
@@ -222,9 +223,6 @@ function context(deps, args) {
 
   let obsQuery, obsParams, topicScan, topicFts;
   if (crossProject) {
-    const crossLimit = deep
-      ? Math.min(fetchCeiling * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER, CONTEXT.CROSS_PROJECT_DEEP_MAX)
-      : fetchCeiling;
     obsQuery = `
       SELECT o.id, o.title, o.content, o.type, o.scope, o.topic_key, o.project, o.created_at,
 ${TRUST_RECALL_COLUMNS}
@@ -235,11 +233,8 @@ ${TRUST_RECALL_COLUMNS}
       ORDER BY recall_count DESC, trust_score DESC, type_priority DESC, o.created_at DESC
       LIMIT ?
     `;
-    obsParams = [crossLimit];
+    obsParams = [fetchCeiling];
   } else if (topicKey || topicQuery) {
-    const topicLimit = deep
-      ? Math.min(fetchCeiling * CONTEXT.CROSS_PROJECT_DEEP_MULTIPLIER, CONTEXT.CROSS_PROJECT_DEEP_MAX)
-      : fetchCeiling;
     if (topicQuery) {
       const needles = topicQueryNeedles(topicQuery),
         match = buildTopicQueryMatch(needles);
@@ -262,7 +257,7 @@ ${TRUST_RECALL_COLUMNS}
         JOIN topic_matches tm ON o.id = tm.id
         ORDER BY ${AUTO_CAPTURE_LAST}, tm.match_score DESC, recall_count DESC, trust_score DESC, type_priority DESC, o.created_at DESC
       `,
-        [...match.scoreParams, project, ...match.whereParams, ...prefilterParams, topicLimit],
+        [...match.scoreParams, project, ...match.whereParams, ...prefilterParams, fetchCeiling],
       ];
       topicFts = topicFtsMatch(needles);
     } else {
@@ -283,7 +278,7 @@ ${TRUST_RECALL_COLUMNS}
         ORDER BY recall_count DESC, CASE WHEN o.topic_key = ? THEN ${CONTEXT.TOPIC_MATCH_BOOST} ELSE type_priority END DESC, trust_score DESC, o.created_at DESC
         LIMIT ?
       `;
-      obsParams = [topicKey, project, topicKey, topicLimit];
+      obsParams = [topicKey, project, topicKey, fetchCeiling];
     }
   } else {
     obsQuery = `

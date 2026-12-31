@@ -93,7 +93,6 @@ const TRUST_DELTA = {
       typePriority: 0.15,
     },
     CROSS_PROJECT_DEEP_MULTIPLIER: 2,
-    CROSS_PROJECT_DEEP_MAX: 30,
     CROSS_PROJECT_SUPPLEMENT_LIMIT: 3,
     TOPIC_MATCH_BOOST: 5,
     EXCLUDED_TYPES: ['progress', 'accomplished', 'session_summary'],
