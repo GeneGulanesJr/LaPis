@@ -1,4 +1,5 @@
 const codeAnalysis = require('../../code-analysis'),
+  codeParser = require('../../../parse-code'),
   { formatAnalysisForLlm } = require('../../platform/protocol/llm-format'),
   USAGE = {
     'import-graph': '--repo X [--file F] [--direction imports|importers|both] [--depth N]',
@@ -221,8 +222,10 @@ function register(commands, deps) {
         }),
       dispatchDeps,
     );
-  commands['signal-chains'] = (args) =>
-    _dispatch(
+  commands['signal-chains'] = async (args) => {
+    // Routes are read from the syntax tree.
+    await codeParser.init();
+    return _dispatch(
       'signal-chains',
       args.repo,
       (r) =>
@@ -233,6 +236,7 @@ function register(commands, deps) {
         }),
       dispatchDeps,
     );
+  };
   commands['layer-violations'] = (args) => {
     let rules = null;
     if (args.rules) {

@@ -268,6 +268,130 @@ describe('symbol positions count UTF-16 units, not bytes', () => {
   });
 });
 
+describe('signal-chains on routes', () => {
+  const name = `routes-${Date.now()}`;
+  let dir;
+
+  // `GET /users list > findAll` for each chain
+  const chains = (...args) =>
+    cli('signal-chains', '--repo', name, ...args).data.chains.map((c) =>
+      c.chain.map((s) => (s.kind === 'http' ? `${s.method} ${s.path} ${s.name}` : s.name)).join(' > '),
+    );
+
+  beforeAll(() => {
+    dir = makeRepo({
+      'app.js': `const express = require('express');
+const users = require('./controllers/users'),
+  { check } = require('./auth');
+const { createOrder, cancelOrder: cancel } = require('./controllers/orders');
+const ordersRouter = require('./routes/orders');
+const web = express();
+const cache = new Map();
+// web.get('/commented', users.list);
+web.use('/orders', ordersRouter);
+web.get('/users', users.list);
+web.get('/users/:id', check, users.show);
+web.post('/orders', createOrder);
+web.delete(\`/orders/:id\`, wrap(cancel));
+web.patch('/cache', clearing(cache));
+web.get('/health', async (req, res) => {
+  res.json({ at: stamp(cache.get('/now', express)) });
+});
+web.get('*', function notFound(req, res) {});
+web.get('/title');
+web.get('title', wrap);
+cache.get('/key', wrap);
+function stamp(value) { return value; }
+function wrap(fn) { return (req, res, next) => fn(req, res).catch(next); }
+function clearing(store) { return () => store.clear(); }
+`,
+      'auth.js': `exports.check = (req, res, next) => { verify(req.token); next(); };
+function verify(token) { return token; }
+`,
+      'controllers/users.js': `const db = require('./db');
+exports.list = async (req, res) => { res.json(await db.findAll()); };
+exports.show = async (req, res) => { res.json(await db.findOne(req.id)); };
+`,
+      'controllers/orders.js': `async function createOrder(req, res) { res.end(); }
+const cancelOrder = async (req, res) => { res.end(); };
+module.exports = { createOrder, cancelOrder };
+`,
+      'controllers/db.js': `function findAll() { return []; }
+function findOne(id) { return id; }
+module.exports = { findAll, findOne };
+`,
+      'routes/orders.js': `const { createOrder } = require('../controllers/orders');
+module.exports = (router) => {
+  router
+    .route('/:id')
+    .get((req, res) => { res.json(render(req.order)); })
+    .post(createOrder);
+};
+function render(order) { return order; }
+`,
+      'server.ts': `import { UsersController } from './users.controller';
+export class Server {
+  constructor(private router: Router, private users: UsersController) {
+    this.router.get('/me', this.me.bind(this));
+    this.router.get('/everyone', this.users.findEveryone);
+  }
+  me(req: Request) { return req; }
+}
+`,
+      'users.controller.ts': 'export class UsersController { findEveryone() { return 1; } }\n',
+      'client.js': `import axios from 'axios';
+export function load(params, done) {
+  new URLSearchParams(location.search).get('status');
+  axios.get('/users', params);
+  $.get('/users', function (data) { done(data); });
+}
+`,
+      'app.test.js': "it('lists', async () => { await request(web).get('/users', done); });\n",
+    });
+    cli('index-repo', '--path', dir, '--name', name);
+  }, 120000);
+
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds the routes of an app or a router, but no other get()', () => {
+    expect(chains().sort()).toEqual(
+      [
+        'USE /orders ordersRouter',
+        'GET /users list > findAll',
+        'GET /users/:id show > findOne',
+        'POST /orders createOrder > end',
+        'DELETE /orders/:id cancelOrder > end',
+        'PATCH /cache clearing > clear',
+        'GET /health GET /health > stamp',
+        'GET * notFound',
+        'GET /:id GET /:id > render',
+        'POST /:id createOrder > end',
+        'GET /me me',
+        'GET /everyone findEveryone',
+      ].sort(),
+    );
+    const { gateway } = cli('signal-chains', '--repo', name).data.chains[1];
+    expect(gateway).toEqual({
+      symbol_id: expect.any(Number),
+      name: 'list',
+      kind: 'http',
+      method: 'GET',
+      path: '/users',
+      file_path: path.join(dir, 'app.js'),
+      line: 10,
+    });
+  });
+
+  it('--symbol keeps the routes that reach it, through a handler, a middleware or an inline handler', () => {
+    expect(chains('--symbol', 'findOne')).toEqual(['GET /users/:id show > findOne']);
+    expect(chains('--symbol', 'verify')).toEqual(['GET /users/:id show > check > verify']);
+    expect(chains('--symbol', 'stamp')).toEqual(['GET /health GET /health > stamp']);
+    expect(chains('--symbol', 'createOrder').sort()).toEqual(['POST /:id createOrder', 'POST /orders createOrder']);
+  });
+});
+
 describe('dependency cycles', () => {
   const { getDependencyCycles } = require('../src/code-analysis/import-graph-impl');
 

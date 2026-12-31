@@ -1,11 +1,134 @@
 // Signal chain tracing, layer violation detection, class hierarchy.
 
-const { path, _requireNativeDb } = require('./shared-deps'),
-  _HTTP_PATTERNS = [
-    /\.(get|post|put|delete|patch|head|options|all)\s*\(\s*['"\`]([^'"\`]+)['"\`]/g,
-    /\.(use|route)\s*\(\s*['"\`]([^'"\`]+)['"\`]/g,
-  ],
+const { path, codeParser, _requireNativeDb } = require('./shared-deps'),
+  JS_FILE = /\.[cm]?[jt]sx?$/,
+  ROUTE_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'all', 'use']),
+  // A file without such a text has no route, so it is not parsed.
+  ROUTE_TEXT = /\.(?:get|post|put|delete|patch|head|options|all|use|route)\s*\(\s*['"`][/*$]/,
+  // What the app or router was made with: `express()`, `require('express').Router()`, `new Hono<Env>()`
+  ROUTER_FACTORY =
+    /^(?:new\s+)?(?:(?:[\w$]+|require\([^)]*\))\.)?(?:express|Router|[fF]astify|Hono|Koa|polka)\s*(?:<[^()]*>)?\(/,
+  // One that comes in as a parameter, an import or a field goes by its name; `axios` and `cache` have a `get` too.
+  ROUTER_NAME = /^(?:app|router|server|fastify)$|(?:App|Router|Server)$/,
+  FUNCTION_NODES = new Set(['arrow_function', 'function_expression', 'generator_function']),
+  VALUE_NODES = new Set(['object', 'string', 'template_string', 'number', 'true', 'false', 'null', 'undefined']),
   _CLI_PATTERNS = [/@click\.command\s*\(/g, /@app\.route\s*\(\s*['"\`]([^'"\`]+)['"\`]/g];
+
+// The routes a JavaScript or TypeScript file registers: `app.get('/x', h)`, `router.post('/x', auth, h)`,
+// `router.route('/x').get(h)`. A handler is the names it may go by (`h`, `users.list`); one that is written inline also
+// Has the names it calls.
+function findRoutes(filePath, content) {
+  const { tree } = codeParser.parseTree(filePath, content) || {},
+    madeWith = new Map(), // Variable → the source of its value
+    routes = [];
+  for (const node of tree?.rootNode.descendantsOfType(['variable_declarator', 'call_expression']) || []) {
+    if (node.type === 'variable_declarator') {
+      madeWith.set(node.childForFieldName('name').text, node.childForFieldName('value')?.text || '');
+    } else {
+      addRoute(node);
+    }
+  }
+  tree?.delete();
+  // A chain (`route('/x').get(a).post(b)`) is nested the other way round.
+  return routes.sort((a, b) => a.position - b.position);
+
+  function argumentsOf(call) {
+    return (call.childForFieldName('arguments')?.namedChildren || []).filter((n) => n.type !== 'comment');
+  }
+
+  function memberOf(call) {
+    const callee = call.type === 'call_expression' ? call.childForFieldName('function') : null;
+    return callee?.type === 'member_expression'
+      ? { object: callee.childForFieldName('object'), property: callee.childForFieldName('property') }
+      : null;
+  }
+
+  function addRoute(call) {
+    const own = memberOf(call),
+      args = argumentsOf(call);
+    if (!own || !ROUTE_METHODS.has(own.property.text)) {
+      return;
+    }
+    let router = own.object;
+    for (let left = memberOf(router); left; left = memberOf(router)) {
+      if (left.property.text === 'route') {
+        args.unshift(argumentsOf(router)[0]);
+      } else if (!ROUTE_METHODS.has(left.property.text)) {
+        break;
+      }
+      router = left.object;
+    }
+    const [pathNode, ...handlers] = args,
+      routePath = ['string', 'template_string'].includes(pathNode?.type) ? pathNode.text.slice(1, -1) : '',
+      last = handlers[handlers.length - 1];
+    if (
+      /^(?:[/*]|\$\{)/.test(routePath) &&
+      last &&
+      !VALUE_NODES.has(last.type) &&
+      (ROUTER_FACTORY.test(router.text) ||
+        ROUTER_FACTORY.test(madeWith.get(router.text) || '') ||
+        ROUTER_NAME.test(router.text.split('.').pop()))
+    ) {
+      routes.push({
+        method: own.property.text.toUpperCase(),
+        path: routePath,
+        line: own.property.startPosition.row + 1,
+        position: own.property.startIndex,
+        handlers: handlers.map(readHandler),
+      });
+    }
+  }
+
+  function readHandler(node) {
+    if (FUNCTION_NODES.has(node.type)) {
+      return {
+        names: [node.childForFieldName('name')?.text],
+        callees: node
+          .descendantsOfType(['call_expression', 'new_expression'])
+          .map((c) => (c.childForFieldName('function') || c.childForFieldName('constructor')).text),
+      };
+    }
+    if (node.type === 'call_expression') {
+      const member = memberOf(node),
+        inner = argumentsOf(node).filter((n) => !VALUE_NODES.has(n.type)),
+        wrapped = inner.length > 0 ? readHandler(inner[inner.length - 1]) : null;
+      if (member?.property.text === 'bind') {
+        return readHandler(member.object);
+      }
+      // `asyncHandler(list)` runs `list`, but `createHandler(options)` makes the handler: the one that is a function.
+      return wrapped?.callees
+        ? wrapped
+        : { names: [...(wrapped?.names || []), node.childForFieldName('function').text] };
+    }
+    return { names: [node.text] };
+  }
+}
+
+// Which symbol a name stands for in a file (`list`, `users.list`, `this.list`), by the scope bindings of the index.
+function symbolFinder(db, repoId) {
+  const bindingStmt = db.prepare(
+      `SELECT sr.resolved_symbol_id AS symbolId, sr.resolved_file_id AS fileId
+       FROM file_scope_bindings b JOIN scope_resolution sr ON sr.binding_id = b.id
+       WHERE b.file_id = ? AND b.name = ? AND b.scope_depth = 0 LIMIT 1`,
+    ),
+    inFileStmt = db.prepare('SELECT id FROM code_symbols WHERE file_id = ? AND name = ? LIMIT 1'),
+    inRepoStmt = db.prepare(
+      "SELECT id FROM code_symbols WHERE repo_id = ? AND name = ? AND kind IN ('function', 'method') LIMIT 2",
+    );
+  // `anywhere` also takes a function whose name is unique in the repo, for a handler on an object of unknown type.
+  return (fileId, text, anywhere) => {
+    const parts = text.split(/\??\./),
+      name = parts[parts.length - 1],
+      binding = parts.every((part) => /^[\p{L}\p{N}_$]+$/u.test(part)) ? bindingStmt.get(fileId, parts[0]) : null;
+    let id = parts.length === 1 ? binding?.symbolId : null;
+    // `users.list` with `users = require('./users')`: the binding knows the file, the symbol is in there.
+    if (!id && (parts.length === 1 || binding || (parts[0] === 'this' && parts.length === 2))) {
+      id = inFileStmt.get(binding?.fileId || fileId, name)?.id;
+    }
+    const sameName = !id && anywhere ? inRepoStmt.all(repoId, name) : [];
+    return id || (sameName.length === 1 ? sameName[0].id : null);
+  };
+}
 
 function getClassHierarchy(db, repoId, opts = {}) {
   const guard = _requireNativeDb(db),
@@ -93,36 +216,54 @@ function getSignalChains(db, repoId, opts = {}) {
 
     {
       const symbolMap = new Map(symbols.map((s) => [s.id, s])),
-        // Detect gateways from symbol signatures
         gateways = [];
+
+      // HTTP detection: route registrations are statements, not symbols, so they are read from the indexed files
+      if (!kind || kind === 'http') {
+        if (!codeParser.isReady()) {
+          return { error: 'signal-chains reads routes with the tree-sitter parser, which is not loaded' };
+        }
+        const findSymbol = symbolFinder(db, repoId),
+          routes = [];
+        for (const file of db.prepare('SELECT id, path, content FROM code_files WHERE repo_id = ?').iterate(repoId)) {
+          if (JS_FILE.test(file.path) && ROUTE_TEXT.test(file.content)) {
+            routes.push(
+              ...findRoutes(file.path, file.content).map((r) => ({ ...r, fileId: file.id, file: file.path })),
+            );
+          }
+        }
+        for (const { method, path: routePath, line, handlers, fileId, file } of routes) {
+          const runs = handlers.map(({ names, callees }) => {
+              const found = (callees || names).map((n) => findSymbol(fileId, n, !callees)).filter(Boolean),
+                isFunction = (id) => ['function', 'method'].includes(symbolMap.get(id).kind);
+              return callees ? found : [found.find(isFunction) || found[0]].filter(Boolean);
+            }),
+            last = handlers[handlers.length - 1],
+            symbolId = last.callees ? null : runs[runs.length - 1][0] || null,
+            gateway = {
+              symbol_id: symbolId,
+              name: symbolMap.get(symbolId)?.name || last.names[0] || `${method} ${routePath}`,
+              kind: 'http',
+              method,
+              path: routePath,
+              file_path: file,
+              line,
+            };
+          gateways.push(gateway);
+          // The gateway is a node of the graph itself: it runs its middlewares and what an inline handler calls.
+          callGraph.set(
+            gateway,
+            [...runs.pop(), ...runs.flat()].map((id) => ({ callee_id: id, callee_name: symbolMap.get(id).name })),
+          );
+        }
+      }
+
       for (const sym of symbols) {
         if (!sym.signature) {
           // oxlint-disable-next-line no-continue
           continue;
         }
         const sig = sym.signature;
-
-        // HTTP detection
-        if (!kind || kind === 'http') {
-          for (const pat of _HTTP_PATTERNS) {
-            pat.lastIndex = 0;
-            const match = pat.exec(sig);
-            if (match) {
-              const method = match[1] ? match[1].toUpperCase() : 'ANY',
-                routePath = match[2] || '/';
-              gateways.push({
-                symbol_id: sym.id,
-                name: sym.name,
-                kind: 'http',
-                method,
-                path: routePath,
-                file_path: sym.file_path,
-                line: sym.start_line,
-              });
-              break;
-            }
-          }
-        }
 
         // CLI detection
         if (!kind || kind === 'cli') {
@@ -180,8 +321,10 @@ function getSignalChains(db, repoId, opts = {}) {
           }
         }
 
-        // Find which gateways are in the visited set
-        const relevantGateways = gateways.filter((g) => visited.has(g.symbol_id));
+        // Find which gateways are in the visited set, by their handler or by something else they run
+        const entryOf = (gw) =>
+            [gw.symbol_id, ...(callGraph.get(gw) || []).map((c) => c.callee_id)].find((id) => visited.has(id)),
+          relevantGateways = gateways.filter(entryOf);
         if (relevantGateways.length === 0) {
           return { chains: [], note: `No signal chain found for "${symbol}"` };
         }
@@ -189,7 +332,10 @@ function getSignalChains(db, repoId, opts = {}) {
         // Reconstruct chains from each gateway to the target symbol
         const chains = relevantGateways.map((gw) => {
           const chain = [{ symbol_id: gw.symbol_id, name: gw.name, kind: gw.kind, method: gw.method, path: gw.path }];
-          let current = gw.symbol_id;
+          let current = entryOf(gw);
+          if (current !== gw.symbol_id) {
+            chain.push({ symbol_id: current, name: symbolMap.get(current).name, kind: 'callee' });
+          }
           while (parentMap.has(current) && current !== symRow.id) {
             const next = parentMap.get(current),
               nextSym = symbolMap.get(next);
@@ -205,7 +351,7 @@ function getSignalChains(db, repoId, opts = {}) {
       // Discovery mode: return all gateways with their callees traced N levels deep
       const chains = gateways.map((gw) => {
         const chain = [{ symbol_id: gw.symbol_id, name: gw.name, kind: gw.kind, method: gw.method, path: gw.path }];
-        let current = gw.symbol_id;
+        let current = gw.symbol_id || gw;
         const visited = new Set([current]);
 
         for (let depth = 0; depth < maxDepth; depth++) {
