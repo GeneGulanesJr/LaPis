@@ -14,6 +14,7 @@ const fs = require('node:fs'),
   http = require('node:http'),
   { spawn } = require('node:child_process'),
   { MEMORY_DIR } = require('../../config'),
+  { isLoopbackHost } = require('../http/auth'),
   DEFAULT_LOCKFILE = path.join(MEMORY_DIR, 'claude-daemon.json'),
   DEFAULT_HOST = '127.0.0.1',
   DEFAULT_PORT = 9100,
@@ -142,12 +143,19 @@ async function lockOwnerIsLive(info, probe = probeDaemonPid) {
 
 /**
  * Resolve the daemon base URL for dispatch-client. Priority:
- *   1. LAPIS_DAEMON_URL env
+ *   1. LAPIS_DAEMON_URL env: https, or http on this machine; throws for anything else
  *   2. lockfile whose pid is the server answering /health on its port
  */
 async function resolveDaemonUrl(opts = {}) {
   const envUrl = process.env.LAPIS_DAEMON_URL;
   if (envUrl) {
+    const { protocol, hostname } = URL.canParse(envUrl) ? new URL(envUrl) : {};
+    if (protocol !== 'https:' && !(protocol === 'http:' && isLoopbackHost(hostname))) {
+      // No fallback: the user chose another database than the local one.
+      throw new Error(
+        'LAPIS_DAEMON_URL must start with https://, or name this machine (http://localhost, http://127.0.0.1): prompts, memories and the API key are sent there',
+      );
+    }
     return envUrl.replace(/\/$/, '');
   }
   const info = readLockfile(opts.lockfilePath || defaultLockfilePath());
