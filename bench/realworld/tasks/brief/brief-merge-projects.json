@@ -1,0 +1,18 @@
+{
+  "id": "brief-merge-projects",
+  "category": "maintenance",
+  "horizon": "long",
+  "repo": "PiMemoryExtension",
+  "setup": {
+    "checkout": "cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3",
+    "seed_project": "memory-seeds/brief-project.json"
+  },
+  "prompt": "Some projects ended up in the database under two names. Add a CLI command `merge-projects --from <name> --into <name>` that puts them together.\n\nIt moves the memories, the session log and the saved user prompts of the first project to the second. When both projects have a memory with the same title and the same content, only one of them stays; the other is soft-deleted. The command answers with how many rows of each kind are affected.\n\nWire it up so that `node memory-store.js merge-projects` works, following the structure of the existing commands. Add tests for it, and make sure that the tests you add and the existing ones for the memory commands pass.",
+  "success": {
+    "tests": [
+      "npx vitest run test/gateway-dispatch.test.js test/memory-domain.test.js test/services-observations.test.js test/import-boundaries.test.js test/module-boundary.test.js 2>&1"
+    ],
+    "checks": "checks/merge-projects.js",
+    "decisions": ["apply", "errors", "nocase", "trace"]
+  }
+}

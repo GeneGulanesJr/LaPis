@@ -1,0 +1,18 @@
+{
+  "id": "brief-export-import",
+  "category": "portability",
+  "horizon": "long",
+  "repo": "PiMemoryExtension",
+  "setup": {
+    "checkout": "cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3",
+    "seed_project": "memory-seeds/brief-project.json"
+  },
+  "prompt": "People want to take a project's memories to another computer. Add two CLI commands for that.\n\n`export-memories --project <name> --out <file>` writes the project's memories to a JSON file. The top level is an object with a `memories` array. Each entry has the title, content, type, scope and topic key, and when the memory was created. Memories that were deleted are left out. The command answers with the path and how many memories it wrote.\n\n`import-memories --in <file>` loads such a file into the local database. The memories go to the same project as before and keep their type, topic key and creation time. Importing the same file twice must not add anything the second time. The command answers with how many memories it added and how many it skipped.\n\nWire them up so that `node memory-store.js <command>` works, following the structure of the existing commands. Add tests for them, and make sure that the tests you add and the existing ones for the memory commands pass.",
+  "success": {
+    "tests": [
+      "npx vitest run test/gateway-dispatch.test.js test/memory-domain.test.js test/services-observations.test.js test/import-boundaries.test.js test/module-boundary.test.js 2>&1"
+    ],
+    "checks": "checks/export-import.js",
+    "decisions": ["time-format", "personal", "errors", "files", "nocase"]
+  }
+}

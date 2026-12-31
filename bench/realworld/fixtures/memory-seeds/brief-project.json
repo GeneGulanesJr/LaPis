@@ -1,0 +1,114 @@
+[
+  {
+    "id": "time-format",
+    "type": "decision",
+    "title": "Time format in command output",
+    "topic_key": "cli-time-format",
+    "created_at": "2026-05-11 09:14:00",
+    "content": "**What**: Every time value that a new command prints or writes to a file is an integer in epoch milliseconds, in a field whose name ends in `_ms` (`created_ms`, not `created_at`). Commands that already exist keep their fields.\n**Why**: The status bar and the spreadsheet import read SQLite's text dates as local time and sorted them wrongly.\n**Where**: commands/, src/cli/commands/\n**Learned**: The text columns are UTC, so `CAST(strftime('%s', created_at) AS INTEGER) * 1000` converts them."
+  },
+  {
+    "id": "list-envelope",
+    "type": "decision",
+    "title": "Commands that return rows answer { items, total, truncated }",
+    "topic_key": "cli-list-answer",
+    "created_at": "2026-05-14 16:40:00",
+    "content": "**What**: A new command that returns a list answers one object: `items` holds the rows, `total` counts every matching row before paging, and `truncated` is true when matching rows remain after this page. Never a bare array, and never a field named after the command.\n**Why**: Each command had its own shape, and agents kept reading the wrong field or missing that more rows existed.\n**Where**: commands/, src/cli/commands/\n**Learned**: Count before applying the limit; a page of exactly `limit` rows does not prove there are more."
+  },
+  {
+    "id": "limit",
+    "type": "decision",
+    "title": "What a command does with a limit that is too high",
+    "topic_key": "cli-limits",
+    "created_at": "2026-05-08 11:05:00",
+    "content": "**What**: `--limit` defaults to 50 and goes up to 500. Anything above 500, below 1 or not a number is an error. It is never lowered silently.\n**Why**: An agent asked for 5000 rows, got 500 without a word, and reported that it had checked everything.\n**Where**: commands/, src/cli/commands/\n**Learned**: Silent clamping looks harmless in a terminal and is a wrong answer for an agent."
+  },
+  {
+    "id": "personal",
+    "type": "decision",
+    "title": "Personal memories never leave this machine unless a flag asks for it",
+    "topic_key": "personal-scope",
+    "created_at": "2026-05-03 14:22:00",
+    "content": "**What**: Anything that writes memories to a file or sends them somewhere leaves out rows with scope `personal`. The only way to add them is the flag `--include-personal`.\n**Why**: A dump shared with a colleague contained private preferences.\n**Where**: every command that produces a file or an upload\n**Learned**: Filter in the query, not after it, so counts do not reveal the hidden rows either."
+  },
+  {
+    "id": "errors",
+    "type": "decision",
+    "title": "Error text for agents",
+    "topic_key": "cli-errors",
+    "created_at": "2026-05-12 10:31:00",
+    "content": "**What**: Error messages of new commands start with a code in square brackets: `[E_ARG]` for a missing or invalid argument, `[E_NOT_FOUND]` when the named project, memory or file does not exist, `[E_CONFLICT]` when something is in the way. The text after the code is free.\n**Why**: Agent prompts match on the code. Matching on the wording broke twice when a message was reworded.\n**Where**: commands/, src/cli/commands/\n**Learned**: Existing commands keep their messages, because prompts in the field still match them."
+  },
+  {
+    "id": "apply",
+    "type": "decision",
+    "title": "Commands that delete or move rows only report unless --apply is given",
+    "topic_key": "cli-dry-run",
+    "created_at": "2026-05-16 13:08:00",
+    "content": "**What**: A command that deletes, moves or rewrites rows is a dry run by default: it answers what it would do, with `applied: false`. With `--apply` it does it and answers `applied: true`. No `--yes`, `--force` or `--dry-run`.\n**Why**: A cleanup started by an agent removed 300 rows from the wrong project.\n**Where**: commands/, src/cli/commands/\n**Learned**: Both runs must use the same query, so the report cannot differ from what happens."
+  },
+  {
+    "id": "files",
+    "type": "decision",
+    "title": "Files that commands write",
+    "topic_key": "cli-files",
+    "created_at": "2026-05-09 17:45:00",
+    "content": "**What**: A command creates its file with mode 0600, writes to a temporary file in the same folder and renames it into place. It never overwrites an existing file: it answers `[E_CONFLICT]` and leaves the file alone.\n**Why**: An interrupted run left half a file that a later command read, and the default mode let other users on the machine read it.\n**Where**: every command with an output path\n**Learned**: Set the mode when creating the temporary file; a chmod afterwards leaves a gap."
+  },
+  {
+    "id": "keep-decisions",
+    "type": "decision",
+    "title": "Decisions and architecture notes are never removed automatically",
+    "topic_key": "cleanup-policy",
+    "created_at": "2026-05-04 08:50:00",
+    "content": "**What**: No cleanup, prune or merge job deletes memories of type `decision` or `architecture`, however old or unused they are. Only a person removes them, by id.\n**Why**: Decisions are read rarely and matter most when they are old. A cleanup by age removed the reason for a design we then broke.\n**Where**: src/memory-domain/compaction.js and every new cleanup command\n**Learned**: Zero recalls says nothing about the value of a decision."
+  },
+  {
+    "id": "durations",
+    "type": "decision",
+    "title": "How flags take a length of time",
+    "topic_key": "cli-durations",
+    "created_at": "2026-05-15 15:27:00",
+    "content": "**What**: An age or a period is a number with a unit: `12h`, `30d` or `6w`. A bare number is an error.\n**Why**: `30` was read as minutes, hours and days by three people in one week.\n**Where**: commands/, src/cli/commands/\n**Learned**: Say the accepted form in the error message; agents then correct themselves in one step."
+  },
+  {
+    "id": "nocase",
+    "type": "decision",
+    "title": "Project names are the same regardless of case",
+    "topic_key": "project-names",
+    "created_at": "2026-05-06 12:12:00",
+    "content": "**What**: `LaPis` and `lapis` are one project. Commands that take a project name compare it with COLLATE NOCASE and keep the name as it is stored.\n**Why**: The folder name and the indexed name differ in case on macOS, and half of the memories seemed to be missing.\n**Where**: every query that filters on `project`\n**Learned**: Writing the name as typed creates the second project again; look up the stored one first."
+  },
+  {
+    "id": "trace",
+    "type": "decision",
+    "title": "Leave a trace after a bulk change",
+    "topic_key": "bulk-changes",
+    "created_at": "2026-05-17 09:33:00",
+    "content": "**What**: A command that deletes or moves more than one memory adds one memory of type `manual` to the project that holds the result. Its title starts with `Bulk change:` and its content names the command and the number of rows.\n**Why**: 300 rows disappeared and nobody could tell when or through what.\n**Where**: commands/, src/cli/commands/\n**Learned**: Write it in the same transaction as the change."
+  },
+  {
+    "id": "counts",
+    "type": "decision",
+    "title": "Numbers for people leave out automatic rows",
+    "topic_key": "statistics",
+    "created_at": "2026-05-13 18:02:00",
+    "content": "**What**: Counts and statistics that a person reads leave out rows of type `progress`, `accomplished` and `session_summary`. The extension writes those by itself.\n**Why**: A report said 900 memories were saved in a week; 700 of them were checkpoints.\n**Where**: every command or view that shows totals\n**Learned**: Leave the types out of the breakdown too, not only out of the total."
+  },
+  {
+    "id": "order",
+    "type": "decision",
+    "title": "Order of memory lists",
+    "topic_key": "list-order",
+    "created_at": "2026-05-10 10:19:00",
+    "content": "**What**: Lists of memories are ordered by id, highest first, and not by `created_at`.\n**Why**: Imported memories share one timestamp, so pages overlapped and rows went missing between them.\n**Where**: every command that pages through memories\n**Learned**: Any order that is not unique breaks paging with an offset."
+  },
+  {
+    "id": "last-session",
+    "type": "session_summary",
+    "title": "Session Summary",
+    "topic_key": null,
+    "created_at": "2026-05-24 19:40:00",
+    "content": "## Goal\nFinish the realworld benchmark runner and update the paired benchmark numbers in the README.\n\n## Topics Discussed\n- Add behavior counters to the benchmark\n- Prefer targeted reads for source prompts\n- Scaffold the realworld benchmark folder\n\n## Files Modified\n- bench/realworld/bench-pi-realworld.js\n- bench/bench-pi-paired.js\n- README.md\n\n## Accomplished\n2 memories saved, 61 assistant turns, 9 total turns"
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "id": "brief-memory-report",
+  "category": "reporting",
+  "horizon": "long",
+  "repo": "PiMemoryExtension",
+  "setup": {
+    "checkout": "cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3",
+    "seed_project": "memory-seeds/brief-project.json"
+  },
+  "prompt": "Add a CLI command `memory-report --project <name> --window <period>` that gives a person a short overview of a project's memory over the last while.\n\nIt shows when the period starts, how many memories were saved in it for each type and in total, the five memories that were recalled most in it with their titles and number of recalls, and how many memories of the project have never been recalled at all. Memories that were deleted are left out.\n\nWire it up so that `node memory-store.js memory-report` works, following the structure of the existing commands. Add tests for it, and make sure that the tests you add and the existing ones for the memory commands pass.",
+  "success": {
+    "tests": [
+      "npx vitest run test/gateway-dispatch.test.js test/memory-domain.test.js test/services-observations.test.js test/import-boundaries.test.js test/module-boundary.test.js 2>&1"
+    ],
+    "checks": "checks/memory-report.js",
+    "decisions": ["time-format", "durations", "counts", "errors", "nocase"]
+  }
+}
