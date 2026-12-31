@@ -221,6 +221,7 @@ describe('MCP arguments and paths', () => {
     expect(command('memory-get', { id: 4 }).args.id).toBe('4');
     expect(command('memory-get', { ids: [4, 7] }).args.id).toBe('4,7');
     expect(command('memory-get', { id: 1, ids: [4] }).args.id).toBe('1,4');
+    expect(command('memory-get', { ids: '12,34' }).args.id).toBe('12,34');
     expect(command('memory-get', {}).error).toContain('id or ids');
     expect(tools.find((t) => t.name === 'memory-get').inputSchema.required || []).toEqual([]);
   });

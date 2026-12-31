@@ -207,7 +207,13 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         },
       }),
       toCommand(p, ctx) {
-        const args = { id: [p.id, ...(p.ids || [])].filter((id) => id !== undefined && id !== null).join(',') };
+        // A model may also send ids as "12,34".
+        const args = {
+          id: [p.id, p.ids]
+            .flat()
+            .filter((id) => id !== undefined && id !== null)
+            .join(','),
+        };
         if (!args.id) {
           return { cmd: null, error: 'memory-get requires id or ids.' };
         }

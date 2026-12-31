@@ -411,7 +411,7 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       try {
-        const ids = [params.id, ...(params.ids || [])].filter((id) => id !== undefined && id !== null),
+        const ids = [params.id, params.ids].flat().filter((id) => id !== undefined && id !== null),
           result: any = ids.length > 0 ? await deps.mem('get', { id: ids.join(',') }) : null,
           // One id returns the memory itself, several return { memories, errors }.
           memories: any[] = result?.memories || (result && !result.error ? [result] : []),

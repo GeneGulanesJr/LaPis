@@ -196,8 +196,9 @@ function maybeRefreshCodeIndex(opts) {
       return { status: 'not-indexed' };
     }
     // A repo is listed from the moment its first index starts: leave that run alone.
-    const first = readMarker(markerFile(opts.dir || defaultMarkerDir(env), repo.path));
-    if (first && (opts.isAlive || isProcessAlive)(first.pid)) {
+    const first = readMarker(markerFile(opts.dir || defaultMarkerDir(env), repo.path)),
+      isRecent = first && (opts.now ?? Date.now()) - first.startedAt < IN_PROGRESS_MS;
+    if (isRecent && (opts.isAlive || isProcessAlive)(first.pid)) {
       return { status: 'in-progress' };
     }
     return startOnce(opts, { repoRoot: repo.path, name: repo.name, job: 'refresh' });

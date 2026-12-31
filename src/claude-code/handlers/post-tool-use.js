@@ -224,8 +224,10 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
           case 'memory-get-mirror': {
             // Memory-get / memory-delete take an `id` (memory-get also `ids`); prefer
             // Those, fall back to parsing the response for robustness.
-            const asked = [input.id, ...(Array.isArray(input.ids) ? input.ids : [])]
-              .filter((id) => id !== undefined && id !== null)
+            const asked = [input.id, input.ids]
+              .flat()
+              .flatMap((id) => String(id ?? '').split(','))
+              .filter((id) => id.trim() !== '')
               .map(Number)
               .filter(Number.isFinite);
             consumeRecall(state, asked.length > 0 ? asked : parseMemoryIds(toolResponse));

@@ -456,7 +456,7 @@ afterEach(() => vi.unstubAllEnvs());
       expect(stateStore._peek('s').pendingRecallFeedback.map(([id]) => id)).toEqual([2]);
     });
 
-    test('memory-get with several ids marks each one useful', async () => {
+    test.each([[[1, 3]], ['1, 3']])('memory-get with ids %o marks each one useful', async (ids) => {
       const stateStore = makeStateStore({
           s: {
             ...realStateStore.defaultState(),
@@ -469,7 +469,7 @@ afterEach(() => vi.unstubAllEnvs());
         payload: {
           session_id: 's',
           tool_name: 'mcp__lapis__memory-get',
-          tool_input: { ids: [1, 3] },
+          tool_input: { ids },
           tool_response: '{"memories":[]}',
           cwd: '/proj/app',
         },

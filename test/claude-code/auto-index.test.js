@@ -226,7 +226,9 @@ describe('auto-index: maybeRefreshCodeIndex', () => {
     start({ spawnIndex });
     expect(refresh({ spawnIndex, isAlive: (pid) => pid === 777 }).status).toBe('in-progress');
     expect(spawnIndex.calls).toHaveLength(1);
-    expect(refresh({ spawnIndex }).status).toBe('started');
+    // Hours later that process number belongs to some other program.
+    const later = Date.now() + IN_PROGRESS_MS + 1;
+    expect(refresh({ spawnIndex, now: later, isAlive: (pid) => pid === 777 }).status).toBe('started');
   });
 
   test('does nothing for an unindexed repo, a plain folder, or when disabled', () => {
