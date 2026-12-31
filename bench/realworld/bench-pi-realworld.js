@@ -18,7 +18,7 @@ const fs = require('fs'),
   path = require('path'),
   { execSync, execFileSync, spawnSync } = require('child_process'),
   { spawn } = require('child_process'),
-  { parsePiOutput } = require('../bench-pi-paired'),
+  { forgetSecretsOnExit, parsePiOutput } = require('../bench-pi-paired'),
   { runTests } = require('./graders/run-tests'),
   { checkDiff } = require('./graders/check-diff'),
   { checkAnswer } = require('./graders/check-answer'),
@@ -889,6 +889,7 @@ function prepareAgentHome(homeDir, packages) {
   fs.writeFileSync(path.join(targetAgentDir, 'AGENTS.md'), BENCH_AGENTS_MD);
   // Empty skills dir: no user skills on either side.
   fs.mkdirSync(path.join(targetAgentDir, 'skills'), { recursive: true });
+  forgetSecretsOnExit(targetAgentDir);
 
   for (const file of PI_CONFIG_FILES) {
     if (file === 'settings.json') {

@@ -2,11 +2,11 @@
 // must index the task worktree so seeded memories + code context resolve.
 // Task repos must carry no upstream history, and both arms must differ only by
 // the memory package.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 
 const {
@@ -27,6 +27,33 @@ const { fromRaw, judge, rawSession, signFlipP } = require('../bench/realworld/co
 
 const FIXTURE_CHECKOUT = 'cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3';
 const REPO_ROOT = path.resolve(__dirname, '..');
+
+// The arms copy Pi's login from the home they find. Give them a made-up one, and
+// keep everything these tests create in one folder that is deleted afterwards.
+const FAKE_LOGIN = '{"provider":{"type":"api_key","key":"made-up"}}',
+  realEnv = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR };
+let testRoot;
+beforeAll(() => {
+  testRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-test-')));
+  const agentDir = path.join(testRoot, 'home', '.pi', 'agent');
+  fs.mkdirSync(path.join(agentDir, 'git'), { recursive: true });
+  fs.writeFileSync(path.join(agentDir, 'settings.json'), '{"defaultModel":"m","packages":["git:example.com/x"]}');
+  for (const file of ['auth.json', 'models.json', 'models-store.json']) {
+    fs.writeFileSync(path.join(agentDir, file), FAKE_LOGIN);
+  }
+  process.env.HOME = path.join(testRoot, 'home');
+  process.env.TMPDIR = testRoot;
+});
+afterAll(() => {
+  for (const [name, value] of Object.entries(realEnv)) {
+    if (value === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = value;
+    }
+  }
+  fs.rmSync(testRoot, { recursive: true, force: true });
+});
 
 function makeHome() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-home-'));
@@ -106,9 +133,34 @@ describe('realworld bench memory-on isolation', () => {
       gitLink = path.join(home, '.pi', 'agent', 'git'),
       ambientGit = path.join(os.homedir(), '.pi', 'agent', 'git');
     expect(fs.existsSync(path.join(home, '.pi', 'memory', 'config.jsonc'))).toBe(true);
-    if (fs.existsSync(ambientGit)) {
-      expect(fs.lstatSync(gitLink).isSymbolicLink()).toBe(true);
-      expect(fs.realpathSync(gitLink)).toBe(fs.realpathSync(ambientGit));
+    expect(fs.lstatSync(gitLink).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(gitLink)).toBe(fs.realpathSync(ambientGit));
+  });
+
+  it.each([
+    ['finishes', '', 0],
+    ['crashes', 'throw new Error("boom")', 1],
+    ['is interrupted', 'process.kill(process.pid, "SIGINT"); setTimeout(() => {}, 5000)', 130],
+  ])('leaves no copy of the login behind when the benchmark %s', (_how, ending, status) => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-out-')),
+      script = `const { prepareMemoryOnHome, prepareNoMemoryHome } = require('./bench/realworld/bench-pi-realworld.js');
+        const fs = require('fs');
+        for (const home of [prepareNoMemoryHome(${JSON.stringify(outDir)}), prepareMemoryOnHome(${JSON.stringify(outDir)}, 't')]) {
+          console.log(home, fs.existsSync(home + '/.pi/agent/auth.json'));
+        }
+        ${ending}`,
+      r = spawnSync(process.execPath, ['-e', script], { cwd: REPO_ROOT, encoding: 'utf-8' }),
+      homes = r.stdout
+        .trim()
+        .split('\n')
+        .map((line) => line.split(' '));
+    expect(r.status).toBe(status);
+    expect(homes.map(([, hadLogin]) => hadLogin)).toEqual(['true', 'true']);
+    for (const [home] of homes) {
+      const agentDir = path.join(home, '.pi', 'agent');
+      expect(fs.existsSync(path.join(agentDir, 'settings.json'))).toBe(true);
+      expect(fs.existsSync(path.join(agentDir, 'auth.json'))).toBe(false);
+      expect(fs.existsSync(path.join(agentDir, 'models.json'))).toBe(false);
     }
   });
 });
@@ -169,9 +221,8 @@ describe('realworld bench both arms', () => {
     // memory-off must not have any package install reachable at all
     expect(fs.existsSync(agentFile(off, 'git'))).toBe(false);
     for (const file of ['models.json', 'auth.json', 'models-store.json']) {
-      if (fs.existsSync(agentFile(off, file))) {
-        expect(read(on, file)).toBe(read(off, file));
-      }
+      expect(read(off, file)).toBe(FAKE_LOGIN);
+      expect(read(on, file)).toBe(FAKE_LOGIN);
     }
   });
 });
