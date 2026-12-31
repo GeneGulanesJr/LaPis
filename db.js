@@ -1367,6 +1367,7 @@ class MemoryError extends Error {
       sqlJson,
       sqlRun,
       sqlRaw,
+      queryFile,
       ensureDb,
       withTransaction,
       retryOnBusy,
@@ -1469,6 +1470,16 @@ class MemoryError extends Error {
         const code = e && e.code ? ` [${e.code}]` : '';
         console.error(`[db] better-sqlite3 failed${code}: ${e && e.message ? e.message : e}`);
         return null;
+      }
+    }
+    /** The rows of a query on another SQLite file, which is only read. */
+    function queryFile(file, sql) {
+      const Database = require('better-sqlite3'),
+        other = new Database(file, { readonly: true, fileMustExist: true });
+      try {
+        return other.prepare(sql).all();
+      } finally {
+        other.close();
       }
     }
     function openDb() {

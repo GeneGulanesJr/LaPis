@@ -22,6 +22,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os'),
   { HOME, getConfig } = require('../../config'),
+  { copyMemories } = require('../memory-domain/copy-memories'),
   { yamlScalar, upsertSubBlock, upsertListItem, upsertScalar, readText, writeTextAtomic } = require('./config-editor'),
   DEFAULT_MCP_NAME = 'lapis',
   ALLOWLIST_FILENAME = 'shell-hooks-allowlist.json',
@@ -46,6 +47,7 @@ function parseFlags(argv) {
       home: null,
       skill: true,
       hooks: true,
+      copyMemories: false,
     },
     args = Array.isArray(argv) ? argv : [];
   for (let i = 0; i < args.length; i++) {
@@ -66,6 +68,8 @@ function parseFlags(argv) {
       flags.skill = false;
     } else if (a === '--no-hooks') {
       flags.hooks = false;
+    } else if (a === '--copy-memories') {
+      flags.copyMemories = true;
     } else {
       throw new Error(`Unknown flag: ${a}`);
     }
@@ -187,6 +191,37 @@ function mergeAllowlist(filePath, command) {
   writeTextAtomic(filePath, `${JSON.stringify(data, null, 2)}\n`);
 }
 
+/**
+ * Up to 1.4.0 LaPis gave Hermes' tools a database of their own. Offer to copy its memories into the shared one, or do it
+ * with `copy`. The old file is only read.
+ *
+ * @returns {string[]} what to tell the user
+ */
+function handleOldMemories(home, copy) {
+  const file = path.join(home, '.pi', 'memory', 'memory.db');
+  if (file === path.resolve(getConfig().db_path) || !fs.existsSync(file)) {
+    return copy ? ['There is no older database to copy memories from.'] : [];
+  }
+  try {
+    const n = copyMemories(require('../../db'), file, { dryRun: !copy }),
+      memories = `${n} ${n === 1 ? 'memory' : 'memories'}`;
+    if (copy) {
+      return [`Copied ${memories} from ${file}. That file stays as it is.`];
+    }
+    return n === 0
+      ? []
+      : [
+          `Hermes' tools saved ${memories} in a database of their own: ${file}`,
+          'To copy them into the shared one, run this command again with --copy-memories.',
+        ];
+  } catch (e) {
+    if (copy) {
+      throw new Error(`Cannot copy the memories from ${file}: ${e.message}`, { cause: e });
+    }
+    return [`LaPis cannot read the database that Hermes' tools used before (${e.message}): ${file}`];
+  }
+}
+
 async function runInstall(argv, io = {}) {
   const flags = parseFlags(argv),
     home = resolveHermesHome(flags, io),
@@ -194,9 +229,8 @@ async function runInstall(argv, io = {}) {
     log = io.log || ((l) => console.log(l)),
     written = [],
     command = hookCommand(),
-    // Where LaPis up to 1.4.0 made Hermes' tools save memories.
-    oldDb = path.join(home, '.pi', 'memory', 'memory.db'),
-    hasOldDb = oldDb !== path.resolve(getConfig().db_path) && fs.existsSync(oldDb);
+    // Before anything is written: a copy that fails stops the install.
+    oldMemories = handleOldMemories(home, flags.copyMemories);
 
   // READ + WRITE phase: single read, then staged text edits, then one atomic
   // Write. A corrupt/absent config starts empty — install never crashes the
@@ -242,8 +276,8 @@ async function runInstall(argv, io = {}) {
   if (skillInstalled) {
     log(`  Skill → ${paths.skillFile}`);
   }
-  if (hasOldDb) {
-    log(`  Memories that Hermes' tools saved before stay in ${oldDb}, which LaPis no longer reads.`);
+  for (const line of oldMemories) {
+    log(`  ${line}`);
   }
   log('');
   log('Next steps:');

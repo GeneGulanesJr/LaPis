@@ -143,6 +143,80 @@ describe('hermes install: one database', () => {
     expect(fs.readFileSync(oldDb, 'utf8')).toBe('old memories');
   });
 
+  describe('with memories in the database that older installs used', () => {
+    const { sqlJson, sqlRun } = require('../../db'),
+      SHARED =
+        "SELECT title, type, project, scope, created_at FROM observations WHERE title LIKE 'Xylo%' ORDER BY title",
+      lapis = (home, ...args) => {
+        const { stdout } = spawnSync(process.execPath, [STORE, ...args], {
+          encoding: 'utf8',
+          env: { ...process.env, LAPIS_HOME: home },
+        });
+        return JSON.parse(stdout);
+      },
+      said = async (argv, io) => {
+        io.lines.length = 0;
+        await runInstall(argv, io);
+        return io.lines.join('\n');
+      };
+    let io, oldDb;
+
+    beforeEach(() => {
+      io = makeIo();
+      oldDb = path.join(io.home, '.pi', 'memory', 'memory.db');
+      const save = (title, ...flags) =>
+        lapis(io.home, 'save', '--title', title, '--content', 'text', '--force', ...flags);
+      save('Xylo port is 4711', '--type', 'decision', '--project', 'shop');
+      save('Xylo likes tabs', '--type', 'preference', '--scope', 'personal');
+      lapis(io.home, 'delete', '--id', String(save('Xylo was wrong').id));
+    });
+    afterEach(() => sqlRun("DELETE FROM observations WHERE title LIKE 'Xylo%'"));
+
+    test('install offers to copy them, and copies nothing by itself', async () => {
+      const text = await said([], io);
+      expect(text).toContain(`2 memories in a database of their own: ${oldDb}`);
+      expect(text).toContain('--copy-memories');
+      expect(sqlJson(SHARED)).toEqual([]);
+    });
+
+    test('--copy-memories copies them once, as they are, and leaves the old file alone', async () => {
+      const before = fs.readFileSync(oldDb),
+        old = lapis(io.home, 'search', '--query', 'Xylo', '--project', 'shop').results[0];
+      expect(await said(['--copy-memories'], io)).toContain('Copied 2 memories');
+      expect(sqlJson(SHARED)).toEqual([
+        expect.objectContaining({ title: 'Xylo likes tabs', type: 'preference', scope: 'personal' }),
+        {
+          title: 'Xylo port is 4711',
+          type: 'decision',
+          project: 'shop',
+          scope: 'project',
+          created_at: old.created_at,
+        },
+      ]);
+      expect(lapis(process.env.LAPIS_HOME, 'search', '--query', 'Xylo port').results).toHaveLength(1);
+      expect(readConfig(io.home)).toContain('mcp_servers:');
+
+      // Deleted in the shared database since: another run must not bring it back.
+      sqlRun("UPDATE observations SET deleted_at = datetime('now') WHERE title = 'Xylo likes tabs'");
+      expect(await said(['--copy-memories'], io)).toContain('Copied 0 memories');
+      expect(await said([], io)).not.toContain('--copy-memories');
+      expect(sqlJson(SHARED)).toHaveLength(2);
+      expect(fs.readFileSync(oldDb).equals(before)).toBe(true);
+    });
+
+    test('an old database that cannot be read stops the copy before anything is written, but not an install', async () => {
+      fs.writeFileSync(oldDb, 'no database');
+      await expect(runInstall(['--copy-memories'], io)).rejects.toThrow(/Cannot copy the memories from .*memory\.db/);
+      expect(fs.existsSync(path.join(io.home, 'config.yaml'))).toBe(false);
+      expect(await said([], io)).toContain(oldDb);
+      expect(readConfig(io.home)).toContain('mcp_servers:');
+    });
+
+    test('--copy-memories without an old database says so', async () => {
+      expect(await said(['--copy-memories'], makeIo())).toContain('no older database');
+    });
+  });
+
   test("doctor fails when this server's LAPIS_HOME is not the home that lapis uses", async () => {
     const io = makeIo(),
       config = path.join(io.home, 'config.yaml'),
