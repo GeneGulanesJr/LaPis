@@ -1,10 +1,13 @@
 // Unified before-edit coding context built from the existing code index analyzers.
 
-const graph = require('./graph'),
+const { existsSync } = require('fs'),
+  { resolve } = require('path'),
+  graph = require('./graph'),
   impact = require('./impact'),
   quality = require('./quality'),
   gitMetrics = require('./git-metrics'),
   { findFile } = require('./import-graph-impl'),
+  { getGuide } = require('../icm-map'),
   DEFAULT_DEPTH = 2,
   // 25 related items by default (was 10): one call should carry enough context
   // to act on, and the caller's `top` is what limits the rest.
@@ -25,16 +28,20 @@ function getCodingContext(db, repoId, opts = {}) {
     return { error: `Repo id ${repoId} not found` };
   }
 
-  const target = symbolQuery
-    ? resolveSymbolTarget(db, repoId, symbolQuery, fileQuery || null)
-    : resolveFileTarget(db, repoId, fileQuery);
+  const partialErrors = [],
+    readGuide = (file) => runPartial(partialErrors, 'guide', () => getGuide(repo.path, file)),
+    target = symbolQuery
+      ? resolveSymbolTarget(db, repoId, symbolQuery, fileQuery || null)
+      : resolveFileTarget(db, repoId, fileQuery);
 
   if (target.error) {
-    return target;
+    // The guide files are read from disk, so they also cover a file the code index does not have (yet).
+    const guide = !symbolQuery && existsSync(resolve(repo.path, fileQuery)) ? readGuide(fileQuery) : null;
+    partialErrors.push({ analyzer: 'code-index', error: target.error });
+    return guide ? { repo: repo.name, target: { file: fileQuery }, guide, partial_errors: partialErrors } : target;
   }
 
-  const partialErrors = [],
-    outline = runPartial(partialErrors, 'outline', () =>
+  const outline = runPartial(partialErrors, 'outline', () =>
       target.file ? quality.getFileOutline(db, repoId, target.file) : null,
     ),
     imports = runPartial(partialErrors, 'deps', () =>
@@ -78,7 +85,8 @@ function getCodingContext(db, repoId, opts = {}) {
   }
 
   {
-    const likelyTests = findLikelyTests(db, repoId, target, top),
+    const guide = target.file ? readGuide(target.file) : null,
+      likelyTests = findLikelyTests(db, repoId, target, top),
       relatedFiles = collectRelatedFiles({ target, imports, callers, callees, blastRadius, likelyTests }, top),
       summary = summarizeContext({
         target,
@@ -96,6 +104,7 @@ function getCodingContext(db, repoId, opts = {}) {
       repo: repo.name,
       target,
       summary,
+      ...(guide ? { guide } : {}),
       recommended_next: recommendedNext(summary, target),
       outline: compactOutline(outline, top),
       callers: compactCallHierarchy(callers, 'callers', top),

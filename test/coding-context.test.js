@@ -115,4 +115,44 @@ test('saves a user', () => {
     expect(result.deps).toBeTruthy();
     expect(result.likely_tests.some((testFile) => toPosix(testFile.file).includes('test/users.test.js'))).toBe(true);
   });
+
+  it("adds what the repo's map says about the file, and changes nothing else", () => {
+    const command = `coding-context --repo ${repoName} --symbol saveUser --top 5`,
+      without = unwrap(run(command));
+    writeTmpRepo(tmpRepo, {
+      'map/effects/CONTEXT.md': '# Effects\n',
+      'map/objects/user.md':
+        '---\nentity: src/users.js\nstatus: verified\nverified: 2026-12-19\n---\n\n# User\n\nWho can sign in.\n\n' +
+        '## If you change this\n\n- **Hits:** the create route.\n- **Does not hit:** billing.\n',
+      'src/CONTEXT.md': '# Source\n',
+    });
+    const { guide, ...rest } = unwrap(run(command));
+    expect(without).not.toHaveProperty('guide');
+    expect(rest).toEqual(without);
+    expect(guide.folder_guide).toBe('src/CONTEXT.md');
+    expect(guide.cards).toHaveLength(1);
+    expect(guide.cards[0]).toMatchObject({
+      path: 'map/objects/user.md',
+      summary: 'Who can sign in.',
+      hits: 'the create route.',
+      does_not_hit: 'billing.',
+      verified: '2026-12-19',
+    });
+  });
+
+  it('still gives the guide for a file the code index does not have, and an error without one', () => {
+    writeTmpRepo(tmpRepo, {
+      'map/effects/CONTEXT.md': '# Effects\n',
+      'map/objects/new.md': '---\nentity: lib/new.js\n---\n\n# New\n\nAdded after indexing.\n',
+      'lib/new.js': 'export const a = 1;\n',
+      'lib/plain.js': 'export const b = 1;\n',
+    });
+    const result = unwrap(run(`coding-context --repo ${repoName} --file lib/new.js`));
+    expect(result.target).toEqual({ file: 'lib/new.js' });
+    expect(result.guide.cards[0].summary).toBe('Added after indexing.');
+    expect(result.partial_errors).toEqual([{ analyzer: 'code-index', error: 'File "lib/new.js" not found' }]);
+    for (const file of ['lib/plain.js', 'lib/typo.js']) {
+      expect(() => run(`coding-context --repo ${repoName} --file ${file}`)).toThrow(`File \\"${file}\\" not found`);
+    }
+  });
 });

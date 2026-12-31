@@ -24,7 +24,7 @@ const { findMatchingRepo } = require('../../hooks-engine/project'),
   {
     preflightSections,
     chooseCodingContextTarget,
-    codingContextSection,
+    codingContextSections,
     unwrapAnalysisData,
   } = require('../../hooks-engine/preflight-assembly'),
   { renderInjection } = require('../../hooks-engine/injection'),
@@ -85,7 +85,12 @@ async function codeSections({ dispatch, cwdRepo, prompt, preflight, mapCodingCon
       });
       if (codingContextResult && !codingContextResult.error) {
         const data = unwrapAnalysisData(codingContextResult);
-        sections.push(codingContextSection(mapCodingContext ? mapCodingContext(data) : data));
+        sections.push(
+          ...codingContextSections(
+            mapCodingContext ? mapCodingContext(data) : data,
+            getClaudeCodeBudget().snippet_chars,
+          ),
+        );
       }
     }
   } catch {

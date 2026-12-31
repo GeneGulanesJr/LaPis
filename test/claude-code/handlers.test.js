@@ -409,6 +409,24 @@ describe('claude-code handlers: what reaches the model', () => {
     expect(out).not.toContain('Prefers tabs');
   });
 
+  test("the map's cards for the edited file are sent once, each on its own", async () => {
+    const card = (name, hits) => ({ path: `map/objects/${name}.md`, summary: `What ${name} is.`, hits, notes: [] }),
+      guide = { folder_guide: 'src/CONTEXT.md', cards: [card('user', 'h'.repeat(3000)), card('order', 'the cart')] },
+      s = setup([], { 'coding-context': () => ({ data: { target: { file: 'src/schema.ts' }, guide } }) }),
+      first = await s.prompt('fix the login bug in src/schema.ts');
+    expect(first).toContain('Folder guide: `src/CONTEXT.md`');
+    expect(first).toContain('- `map/objects/user.md`: What user is.');
+    expect(first).toContain('Hits: the cart');
+    // Cut to the same length as a memory's snippet, and marked.
+    expect(first).toContain(`${'h'.repeat(599)}…`);
+    expect(await s.prompt('fix the login bug in src/schema.ts')).toBeNull();
+
+    guide.cards[1] = card('order', 'the cart and the invoice');
+    const later = await s.prompt('fix the login bug in src/schema.ts');
+    expect(later).toContain('the cart and the invoice');
+    expect(later).not.toContain('map/objects/user.md');
+  });
+
   test('an edited memory is sent again; a token-budget cut of the same memory is not', async () => {
     const { memoryHash } = require('../../src/hooks-engine/injection'),
       s = setup([memory(1)]);
