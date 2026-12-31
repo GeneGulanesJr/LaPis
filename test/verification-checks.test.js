@@ -88,17 +88,18 @@ describe('check output parsers (real output)', () => {
     expect(only('yarn test', 'jest-clean').totals).toMatchObject({ proved: 1, unproved: 0 });
   });
 
-  // Wording of Jest 30 and, on the last two lines, of Jest 27 to 29.
   it.each([
-    'Jest: Coverage for lines (50%) does not meet "global" threshold (90%)',
-    'Jest: Uncovered count for lines (12) exceeds global threshold (10)',
-    'Jest: Coverage data for ./src/cart.js was not found.',
-    'Jest: "global" coverage threshold for lines (90%) not met: 50%',
-  ])('Jest: too little coverage fails a run of all tests, not one of some: %s', (line) => {
-    const output = `${line}\n${fixture('jest-clean')}`,
-      jest = (text) => parseCheckOutput('npx jest --coverage', text)[0].totals;
-    expect(jest(output)).toMatchObject({ proved: 1, unproved: 1 });
-    expect(jest(output.replace('test suites.', 'test suites matching /cart/i.')).unproved).toBe(0);
+    ['jest', 'jest-clean', 'Jest: Coverage for lines (50%) does not meet "global" threshold (90%)'],
+    ['jest', 'jest-clean', 'Jest: Uncovered count for lines (12) exceeds global threshold (10)'],
+    ['jest', 'jest-clean', 'Jest: Coverage data for ./src/cart.js was not found.'],
+    ['jest', 'jest-clean', 'Jest: "global" coverage threshold for lines (90%) not met: 50%'], // Jest 27 to 29
+    ['vitest', 'vitest-clean', 'ERROR: Coverage for lines (50%) does not meet global threshold (90%)'],
+    ['vitest', 'vitest-clean', 'ERROR: Uncovered lines (12) exceed "src/**" threshold (10) for src/cart.js'],
+    ['pytest', 'pytest-clean', 'FAIL Required test coverage of 90% not reached. Total coverage: 50.00%'],
+  ])('%s: too little coverage is reported apart from the tests, which all passed (%#)', (verifier, clean, line) => {
+    const totals = (output) => parseCheckOutput(`npx ${verifier}`, output)[0].totals;
+    expect(totals(`${line}\n${fixture(clean)}`)).toMatchObject({ proved: 1, unproved: 0, low_coverage: 1 });
+    expect(totals(fixture(clean)).low_coverage).toBeNull();
   });
 
   it('pytest: default and -v, paths under rootdir', () => {
@@ -495,6 +496,37 @@ describe('capture, staleness, rendering and the gate', () => {
       cap(3, false); // the full suite passes again
       expect(run('vitest').partial).toBeNull();
       expect(evaluateGate(state(), baseline, ['src/ok.ts']).block).toBe(false);
+    });
+
+    it('too little coverage fails a run of all tests, and says nothing in a run of some', () => {
+      const vitest = (files, low) =>
+          captureCheckOutput(dbModule, {
+            cwd: dir,
+            command: 'npx vitest run --coverage',
+            output:
+              ` Test Files  ${files} passed (${files})\n      Tests  9 passed (9)\n` +
+              (low ? 'ERROR: Coverage for lines (50%) does not meet global threshold (90%)\n' : ''),
+          }),
+        verdict = (baseline) => evaluateGate(state(), baseline, ['src/ok.ts']),
+        shown = () => renderCheckState(state()).join('\n');
+      vitest(3, false);
+      const baseline = gateBaseline(state());
+      write('src/ok.ts', '// edited\n');
+      vitest(1, true);
+      expect(verdict(baseline).block).toBe(false);
+      expect(shown()).toMatch(/✓ clean \(partial run: 1 of 3 test files/);
+
+      vitest(3, true);
+      expect(verdict(baseline).reason).toMatch(/\n {2}- vitest coverage below the threshold\n/);
+      expect(shown()).toMatch(/✗ 1 failing, 9 passing: coverage below the threshold/);
+      expect(verdict(gateBaseline(state())).block).toBe(false); // it was low before
+
+      vitest(1, false); // can't clear it
+      expect(verdict(baseline).reason).toMatch(
+        /vitest coverage below the threshold\n {2}\(Some come from the last full run/,
+      );
+      vitest(3, false);
+      expect(verdict(baseline).block).toBe(false);
     });
 
     describe('after a failing test file was deleted', () => {

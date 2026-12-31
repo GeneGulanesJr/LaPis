@@ -24,6 +24,8 @@ const MAX_OPEN_CHECKS = 50,
   COUNT_FIELDS = ['proved', 'unproved', 'justified', 'flow_errors'],
   // How much a run covered (test files, or tests for pytest): tells a partial run from a full one.
   SCOPE_FIELDS = ['files', 'tests'],
+  // Coverage limits that the run missed: see lowCoverage().
+  OPTIONAL_FIELDS = [...SCOPE_FIELDS, 'low_coverage'],
   ADA_PAIR = { '.ads': '.adb', '.adb': '.ads' },
   MAX_SNAPSHOT_FILES = 2000,
   KEEP_RUNS = 20, // per repo and verifier
@@ -114,7 +116,7 @@ function validateNeutral(raw) {
       }
       totals[f] = n;
     }
-    for (const f of SCOPE_FIELDS) {
+    for (const f of OPTIONAL_FIELDS) {
       const n = raw.totals[f];
       if (n != null && !(Number.isInteger(n) && n >= 0)) {
         return { error: `totals: "${f}" must be a non-negative integer` };
@@ -183,7 +185,7 @@ function totalsOf(units, given) {
   for (const f of COUNT_FIELDS) {
     t[f] = given ? given[f] : units.reduce((s, u) => s + u[f], 0);
   }
-  for (const f of SCOPE_FIELDS) {
+  for (const f of OPTIONAL_FIELDS) {
     if (given && given[f] != null) {
       t[f] = given[f];
     }
@@ -208,6 +210,15 @@ function openFailures(resultRows) {
       unit: u.unit,
       open_checks: JSON.parse(u.open_checks_json).filter((c) => c.status === 'unproved' || c.status === 'flow-error'),
     }));
+}
+
+/** Too little coverage in a run of all tests, as a failure that belongs to no file. */
+function lowCoverage(totals) {
+  const file = 'coverage',
+    check = { file, line: null, rule: 'below the threshold', message: '', status: 'unproved' };
+  return totals.low_coverage
+    ? [{ file, unit: file, line: null, status: 'unproved', proved: 0, unproved: 1, open_checks: [check] }]
+    : [];
 }
 
 /**
@@ -251,7 +262,7 @@ function partialInfo(sqlJson, run) {
       run_id: full.id,
       ingested_at: full.ingested_at,
       totals,
-      failures: openFailures(rows.filter((u) => !gone.includes(u))),
+      failures: [...openFailures(rows.filter((u) => !gone.includes(u))), ...lowCoverage(totals)],
     },
   };
 }
@@ -481,6 +492,8 @@ function proofState({ sqlJson }, { cwd = process.cwd(), verifier } = {}) {
           : [...changed].some((f) => PROJECT_FILE_RE.test(f))
             ? 'project file changed since the run'
             : null,
+      totals = JSON.parse(run.totals_json),
+      partial = partialInfo(sqlJson, run),
       units = sqlJson('SELECT * FROM verifier_results WHERE run_id = ? ORDER BY file_path, line', [run.id]).map(
         (u) => ({
           file: u.file_path,
@@ -495,6 +508,9 @@ function proofState({ sqlJson }, { cwd = process.cwd(), verifier } = {}) {
         }),
       ),
       summary = {};
+    if (!partial) {
+      units.push(...lowCoverage(totals)); // some of the tests alone can't reach the coverage of all
+    }
     for (const u of units) {
       summary[u.status] = (summary[u.status] || 0) + 1;
     }
@@ -509,10 +525,10 @@ function proofState({ sqlJson }, { cwd = process.cwd(), verifier } = {}) {
       ran_at: run.ran_at,
       ingested_at: run.ingested_at,
       stale_reason: staleReason,
-      totals: JSON.parse(run.totals_json),
+      totals,
       // Repo files edited after the run (any kind), so a clean run can still say "re-run".
       changed_since: changed ? [...changed].sort() : null,
-      partial: partialInfo(sqlJson, run),
+      partial,
       summary,
       units,
     };

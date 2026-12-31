@@ -19,6 +19,15 @@ const CHECK_COMMAND_RE =
 const lines = (output) => output.replace(ANSI_RE, '').split(/\r?\n/);
 const count = (text, word) => Number((text.match(new RegExp(`(\\d+) ${word}`)) || [])[1] || 0);
 
+// Too little coverage fails a run without a failing test. results.js decides whether that counts: some of the
+// tests alone can't reach the coverage of all.
+const LOW_COVERAGE_RE = {
+    vitest: /^ERROR: (?:Coverage for|Uncovered) .* threshold \(/,
+    jest: /^Jest: (?:.* threshold |Coverage data for )/,
+    pytest: /^FAIL Required test coverage of /, // pytest-cov
+  },
+  lowCoverage = (ls, verifier) => ls.filter((l) => LOW_COVERAGE_RE[verifier].test(l)).length || null;
+
 function addCheck(units, file, check) {
   let u = units.get(file);
   if (!u) {
@@ -119,18 +128,15 @@ function parseVitest(output) {
     justified: 0,
     flow_errors: 0,
     files: Number((filesLine.match(/\((\d+)\)\s*$/) || [])[1]) || null,
+    low_coverage: lowCoverage(ls, 'vitest'),
   });
 }
 
 // --- Jest: `FAIL test/x.test.js`, then `● Suite › test`; summary `Tests:  1 failed, 2 passed, 3 total`.
-// `Jest: Coverage for lines (50%) does not meet "global" threshold (90%)` fails a run without a failing test.
 function parseJest(output) {
   const ls = lines(output),
     testsLine = ls.find((l) => /^Tests:\s+/.test(l)),
-    suitesLine = ls.find((l) => /^Test Suites:\s+/.test(l)),
-    // Some of the tests alone can't reach the coverage of all.
-    filtered = ls.some((l) => /^Ran all test suites (?:matching|related|within|with) /.test(l)),
-    lowCoverage = ls.filter((l) => /^Jest: (?:.* threshold |Coverage data for )/.test(l)).length;
+    suitesLine = ls.find((l) => /^Test Suites:\s+/.test(l));
   if (!testsLine || !suitesLine) {
     return null;
   }
@@ -151,10 +157,11 @@ function parseJest(output) {
   }
   return report('jest', units, {
     proved: count(testsLine, 'passed'),
-    unproved: count(testsLine, 'failed') + (filtered ? 0 : lowCoverage),
+    unproved: count(testsLine, 'failed'),
     justified: 0,
     flow_errors: 0,
     files: count(suitesLine, 'total') || null,
+    low_coverage: lowCoverage(ls, 'jest'),
   });
 }
 
@@ -195,6 +202,7 @@ function parsePytest(output) {
     justified: 0,
     flow_errors: 0,
     tests: selected > 0 ? selected : null,
+    low_coverage: lowCoverage(ls, 'pytest'),
   });
 }
 
