@@ -41,7 +41,7 @@ Memory is handled automatically by the `memory-layer` extension. It:
 - **`memory-search`** — Before making decisions, to avoid repeating past mistakes or re-deciding settled questions.
 - **`memory-get`** — To read the full content of a specific memory.
 - **`memory-related`** — To find all memories linked to the same code symbol.
-- **`memory-load-context`** — Deep-dive into everything memory knows about a specific topic.
+- **`memory-load-context`** — Deep-dive into everything memory knows about a specific topic. Without a topic: the project brief (last session, decisions, an index of every memory).
 - **`memory-sync-code-trust`** — After git pulls / branch switches, to sync trust scores with changed symbols. Compares stored HEAD vs current HEAD automatically using the built-in code index.
 
 ### Content format

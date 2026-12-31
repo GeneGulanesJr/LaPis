@@ -426,4 +426,4 @@ function applyTokenBudget(observations, budget, truncateChars) {
   return result;
 }
 
-module.exports = { context, topicQueryNeedles, buildTopicQueryMatch, applyTokenBudget };
+module.exports = { AUTO_CAPTURE_LAST, context, topicQueryNeedles, buildTopicQueryMatch, applyTokenBudget };

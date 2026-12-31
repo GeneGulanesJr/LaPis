@@ -186,7 +186,7 @@ function preflightSections(result) {
           items: memories.map((m) => ({
             key: memoryKey(m),
             hash: null,
-            lines: [`- [${m.type}] ${m.title} (#${m.id})`],
+            lines: [`- [#${m.id}] [${m.type}] ${m.title}`],
           })),
         }
       : null,

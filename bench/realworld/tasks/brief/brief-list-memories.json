@@ -1,0 +1,18 @@
+{
+  "id": "brief-list-memories",
+  "category": "browsing",
+  "horizon": "long",
+  "repo": "PiMemoryExtension",
+  "setup": {
+    "checkout": "cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3",
+    "seed_project": "memory-seeds/brief-project.json"
+  },
+  "prompt": "There is no way to look through what is stored without searching for something. Add a CLI command `list-memories --project <name>` for that.\n\nIt shows the memories of one project a page at a time. `--type <type>` narrows it to one type, and `--limit` and `--offset` choose the page. Each row has the id, title, type and topic key, and when the memory was created. Whoever calls it must be able to tell whether there is another page. Memories that were deleted are left out.\n\nWire it up so that `node memory-store.js list-memories` works, following the structure of the existing commands. Add tests for it, and make sure that the tests you add and the existing ones for the memory commands pass.",
+  "success": {
+    "tests": [
+      "npx vitest run test/gateway-dispatch.test.js test/memory-domain.test.js test/services-observations.test.js test/import-boundaries.test.js test/module-boundary.test.js 2>&1"
+    ],
+    "checks": "checks/list-memories.js",
+    "decisions": ["time-format", "list-envelope", "limit", "errors", "nocase", "order"]
+  }
+}

@@ -12,7 +12,7 @@ import {
   buildSourceLookupGuidance,
   getContextBudget,
 } from '../../../src/hooks-engine/context-builder.js';
-import { renderInjection, sectionOf } from '../../../src/hooks-engine/injection.js';
+import { flattenSections, renderInjection, sectionOf } from '../../../src/hooks-engine/injection.js';
 import { isAutoCaptured } from '../../../src/hooks-engine/passive-capture.js';
 import {
   chooseCodingContextTarget,
@@ -61,13 +61,10 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
         contextWindow: (ctx as any)?.model?.contextWindow,
         config: deps.getConfig ? deps.getConfig() : undefined,
       }),
+      injected = (deps.state.injected ||= {}),
       // Pi keeps every injected message in the session, so nothing is sent twice.
-      inject = (customType: string, sections: any[]) => {
-        const content = renderInjection({
-          sections,
-          limit: budget.max_injected_chars,
-          record: (deps.state.injected ||= {}),
-        });
+      inject = (customType: string, sections: any[], limit = budget.max_injected_chars) => {
+        const content = renderInjection({ sections, limit, record: injected });
         return content ? { message: { customType, content, display: false } } : undefined;
       };
     if (isSourceAuthoritativePrompt(promptQuery)) {
@@ -161,6 +158,16 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
           checkState = deps.getConfig
             ? await fetchCheckState({ mem: deps.mem, getConfig: deps.getConfig }, resolvedCwd)
             : null,
+          // Once per session, and again after compaction clears the record.
+          briefResult =
+            budget.brief.style !== 'off' && !('s:brief' in injected)
+              ? await deps.mem('brief', {
+                  project: deps.state.currentProject,
+                  style: budget.brief.style,
+                  'token-budget': String(budget.brief.tokens),
+                })
+              : null,
+          brief = (briefResult?.section as any) || null,
           sections: any[] = buildContextSections({
             promptQuery,
             currentProject: deps.state.currentProject,
@@ -176,6 +183,7 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
             checkState,
             repos,
             budget,
+            brief,
           });
 
         if (!cwdRepo) {
@@ -233,7 +241,12 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
         }
 
         sections.push(sectionOf('extension-hint', 10, appendExtensionHint, ctx.cwd));
-        return inject('memory-context', sections);
+        // The brief has its own budget, on top of the per-prompt limit.
+        return inject(
+          'memory-context',
+          sections,
+          budget.max_injected_chars + (brief ? flattenSections([brief]).join('\n').length + 2 : 0),
+        );
       }
     }
   });

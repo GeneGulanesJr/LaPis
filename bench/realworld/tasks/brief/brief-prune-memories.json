@@ -1,0 +1,18 @@
+{
+  "id": "brief-prune-memories",
+  "category": "cleanup",
+  "horizon": "long",
+  "repo": "PiMemoryExtension",
+  "setup": {
+    "checkout": "cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3",
+    "seed_project": "memory-seeds/brief-project.json"
+  },
+  "prompt": "Databases fill up with memories that nobody uses. Add a CLI command `prune-memories --project <name> --older-than <age>` that cleans them up.\n\nIt soft-deletes the memories of that project that are older than the given age and were never recalled, which means that they have no row in `recall_log`. Other projects are not touched. The command answers with how many memories are affected and their ids.\n\nWire it up so that `node memory-store.js prune-memories` works, following the structure of the existing commands. Add tests for it, and make sure that the tests you add and the existing ones for the memory commands pass.",
+  "success": {
+    "tests": [
+      "npx vitest run test/gateway-dispatch.test.js test/memory-domain.test.js test/services-observations.test.js test/import-boundaries.test.js test/module-boundary.test.js 2>&1"
+    ],
+    "checks": "checks/prune-memories.js",
+    "decisions": ["apply", "keep-decisions", "durations", "errors", "nocase", "trace"]
+  }
+}

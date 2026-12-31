@@ -164,6 +164,53 @@ describe('navigation limit and explicit window override', () => {
   });
 });
 
+describe('session-start brief budget', () => {
+  const briefFor = (brief, contextWindow) =>
+    getContextBudget({ config: { context: { ...DEFAULTS.context, brief } }, contextWindow }).brief;
+
+  test.each([
+    // 1.5% of the window, up to the ceiling of the style.
+    ['full', 1_000_000, 15000],
+    ['full', 200_000, 3000],
+    ['index', 1_000_000, 5000],
+    ['index', 200_000, 3000],
+    // Unknown window: a small fixed size.
+    ['full', undefined, 3000],
+    ['index', undefined, 3000],
+  ])('%s with a window of %s gets %i tokens', (style, window, tokens) => {
+    expect(briefFor(style, window)).toEqual({ style, tokens });
+  });
+
+  test.each([
+    ['off', 1_000_000],
+    [undefined, 1_000_000],
+    ['everything', 1_000_000],
+    ['full', 8_000], // no room worth using in a small window
+  ])('%s with a window of %s is off', (style, window) => {
+    expect(briefFor(style, window)).toEqual({ style: 'off', tokens: 0 });
+  });
+
+  test('is off by default; LAPIS_CONTEXT_BRIEF turns it on and ignores a typo', () => {
+    const { resetConfigCache } = require('../config');
+    try {
+      resetConfigCache();
+      expect(getContextBudget().brief.style).toBe('off');
+      for (const [value, style] of [
+        ['index', 'index'],
+        ['FULL', 'full'],
+        ['ful', 'off'],
+      ]) {
+        vi.stubEnv('LAPIS_CONTEXT_BRIEF', value);
+        resetConfigCache();
+        expect(getContextBudget().brief.style).toBe(style);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      resetConfigCache();
+    }
+  });
+});
+
 describe('renderInjection honors the budget', () => {
   const { renderInjection } = require('../src/hooks-engine/injection'),
     render = (text, limit) => renderInjection({ sections: [{ key: 'a', keep: 1, lines: [text] }], limit });
@@ -178,6 +225,18 @@ describe('renderInjection honors the budget', () => {
 
   test('short blocks pass through', () => {
     expect(render('short', 50)).toBe('short');
+  });
+
+  test('a title never blocks the full text, and the full text makes a later title redundant', () => {
+    const title = { key: 'm:1', hash: null, lines: ['title'] },
+      full = { key: 'm:1', hash: 'h1', lines: ['full text'] },
+      section = (key, item) => ({ key, keep: 1, lines: [`# ${key}`], items: [item] }),
+      record = {};
+    expect(renderInjection({ sections: [section('a', title), section('b', full)], limit: 99, record })).toBe(
+      '# a\ntitle\n\n# b\nfull text',
+    );
+    expect(renderInjection({ sections: [section('a', title)], limit: 99, record })).toBeNull();
+    expect(renderInjection({ sections: [section('b', full), section('a', title)], limit: 99 })).toBe('# b\nfull text');
   });
 });
 
@@ -294,6 +353,18 @@ describe('transports share one budget accessor', () => {
     expect(flat.args.limit).toBe('200');
     expect(small.args['token-budget']).toBe('500');
     expect(small.args.limit).toBe('50');
+  });
+
+  test('MCP memory-load-context without a topic returns the project brief as text', () => {
+    const { tools } = require('../src/mcp/tools'),
+      { toCallToolResult } = require('../src/mcp/translate-result'),
+      tool = tools.find((t) => t.name === 'memory-load-context');
+    expect(tool.toCommand({}, { project: 'p' })).toEqual({
+      cmd: 'brief',
+      args: { project: 'p', style: 'off', 'token-budget': '8000' },
+    });
+    const text = '### Project Brief\n- [#1] [decision] A';
+    expect(toCallToolResult({ section: { lines: [] }, content: [{ type: 'text', text }] }).content[0].text).toBe(text);
   });
 
   test('the Pi memory-load-context tool defaults to the same budget', () => {

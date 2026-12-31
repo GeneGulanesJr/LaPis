@@ -34,6 +34,21 @@ const CONTEXT_BUDGET_FLOOR = Object.freeze({
   search_max_rows: 50,
 });
 
+// Session-start brief (context.brief): 1.5% of the window, up to the style's own ceiling.
+const BRIEF_MAX_TOKENS = Object.freeze({ index: 5000, full: 15000 }),
+  BRIEF_WINDOW_SHARE = 0.015,
+  BRIEF_UNKNOWN_WINDOW_TOKENS = 3000,
+  // Smaller than this there is room for a heading and little else.
+  BRIEF_MIN_TOKENS = 500;
+
+function briefBudget(style, window) {
+  const tokens = Math.min(
+    BRIEF_MAX_TOKENS[style] || 0,
+    window ? Math.floor(window * BRIEF_WINDOW_SHARE) : BRIEF_UNKNOWN_WINDOW_TOKENS,
+  );
+  return tokens < BRIEF_MIN_TOKENS ? { style: 'off', tokens: 0 } : { style, tokens };
+}
+
 function positiveInt(value, fallback) {
   const n = typeof value === 'number' ? value : parseInt(value, 10);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
@@ -57,7 +72,8 @@ function clampNum(n, min, max) {
  * @param {{ config?: object, contextWindow?: number }} [opts]
  * @returns {{ max_injected_chars: number, token_budget: number, prompt_inject_limit: number,
  *   snippet_chars: number, preflight: {code: number, memory: number, docs: number},
- *   search_max_rows: number, truncate_content_chars: number, window: number|null, scaled: boolean }}
+ *   search_max_rows: number, truncate_content_chars: number, window: number|null, scaled: boolean,
+ *   brief: {style: 'off'|'index'|'full', tokens: number} }}
  */
 function getContextBudget(opts = {}) {
   const config = opts.config || getConfig(),
@@ -107,6 +123,7 @@ function getContextBudget(opts = {}) {
     return {
       ...base,
       truncate_content_chars: deriveTruncate(base.snippet_chars),
+      brief: briefBudget(c.brief, null),
       window: null,
       scaled: false,
     };
@@ -130,6 +147,7 @@ function getContextBudget(opts = {}) {
     },
     search_max_rows: scaleInt(base.search_max_rows, floor.search_max_rows),
     truncate_content_chars: deriveTruncate(snippetChars),
+    brief: briefBudget(c.brief, window),
     window,
     scaled: true,
   };
@@ -139,10 +157,27 @@ function truncateText(text, limit) {
   if (text.length <= limit) {
     return text;
   }
-  return `${text.slice(0, limit - 1).trimEnd()}…`;
+  return `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
 }
 
-/** Short fields keep their text; long ones share what is left, so a long What cannot push Learned out. */
+/** Trim parts to `room` characters in total: short ones keep their text, long ones share what is left. */
+function shareRoom(parts, room) {
+  if (parts.join('').length <= room) {
+    return parts;
+  }
+  const fitted = [...parts];
+  let left = room;
+  parts
+    .map((part, i) => ({ part, i }))
+    .toSorted((a, b) => a.part.length - b.part.length)
+    .forEach(({ part, i }, done) => {
+      fitted[i] = truncateText(part, Math.floor(left / (parts.length - done)));
+      left -= fitted[i].length;
+    });
+  return fitted;
+}
+
+/** One line from the What/Why/Where/Learned fields; a long What cannot push Learned out. */
 function fitFields(fields, limit) {
   let parts = fields;
   const size = () => parts.join(' ').length;
@@ -152,19 +187,7 @@ function fitFields(fields, limit) {
       parts = parts.filter((part) => !part.startsWith(`${label}: `));
     }
   }
-  if (size() <= limit) {
-    return parts.join(' ');
-  }
-  let room = limit - (parts.length - 1);
-  const fitted = [...parts];
-  parts
-    .map((part, i) => ({ part, i }))
-    .toSorted((a, b) => a.part.length - b.part.length)
-    .forEach(({ part, i }, done) => {
-      fitted[i] = truncateText(part, Math.floor(room / (parts.length - done)));
-      room -= fitted[i].length;
-    });
-  return fitted.join(' ');
+  return shareRoom(parts, limit - (parts.length - 1)).join(' ');
 }
 
 function summarizeMemoryContent(content, snippetChars) {
@@ -265,6 +288,7 @@ function buildSourceLookupGuidance(repos, cwd, currentProject) {
  * @param {Array}    bag.crossProjectSuggestions
  * @param {object|null} bag.checkState      proof-state result (latest check/prover runs) or null
  * @param {Array}    bag.repos              every indexed repo ({name}); the ones besides cwdRepo are listed
+ * @param {object|null} [bag.brief]         section from the `brief` command, when this block opens a session
  * @param {object}   [bag.budget]           getContextBudget() result; defaults to the configured budget
  */
 function buildContextSections(bag) {
@@ -282,6 +306,7 @@ function buildContextSections(bag) {
       crossProjectSuggestions = [],
       checkState = null,
       repos = [],
+      brief = null,
     } = bag,
     topicNote = topic ? ` | topic: ${truncateText(String(topic).replace(/\s+/g, ' ').trim(), TOPIC_CHARS)}` : '',
     budget = bag.budget || getContextBudget(),
@@ -337,7 +362,12 @@ function buildContextSections(bag) {
     });
   }
 
-  if (effectiveObservations.length > 0) {
+  if (brief) {
+    sections.push(brief);
+  }
+
+  // Without a prompt these are only the most-recalled memories: the brief replaces that list.
+  if (effectiveObservations.length > 0 && (promptQuery || !budget.brief || budget.brief.style === 'off')) {
     const navigationPrompt = isNavigationPrompt(promptQuery),
       // Budget-driven: the old 1/2 slice hid almost every fetched memory, so a
       // larger contextLimit never changed what got rendered.
@@ -409,6 +439,7 @@ module.exports = {
   buildContextSections,
   buildContextBlock,
   memoryKey,
+  shareRoom,
   buildSourceLookupGuidance,
   summarizeMemoryContent,
   extractFilePaths,

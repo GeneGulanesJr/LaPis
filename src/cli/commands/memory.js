@@ -19,6 +19,7 @@ const searchCmd = require('../../../commands/search'),
     search: '--query <text> [--project NAME] [--type TYPE] [--scope SCOPE] [--limit N]',
     context:
       '--query <text> [--project NAME] [--limit N] [--token-budget N] [--session-id ID] [--topic-key KEY] [--deep] [--all-projects]',
+    brief: '--project NAME [--style index|full] [--token-budget N]',
     'suggest-topic-key': '[--title T] [--content C]',
     'save-prompt': '--content <text> [--project NAME] [--session-id ID]',
     'capture-passive': '--content <text> [--project NAME] [--session-id ID]',
@@ -300,6 +301,7 @@ function register(commands, deps) {
     }
     return result;
   };
+  commands.brief = (args) => require('../../memory-domain/brief').brief({ sqlJson, jsonErrNoExit }, args);
   commands.get = (args) =>
     require('../../../commands/observation').get({ sqlJson, sqlRun, jsonErrNoExit, memoryRepository }, args);
   commands.update = (args) =>

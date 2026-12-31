@@ -200,6 +200,69 @@ describe('rich context injection', () => {
     expect((await ask()).message.content).toContain('Use FTS5');
   });
 
+  describe('project brief', () => {
+    const brief = {
+        section: {
+          key: 'brief',
+          keep: 5,
+          lines: ['### Project Brief'],
+          items: Array.from({ length: 900 }, (_, i) => ({
+            key: `m:${i + 1}`,
+            hash: null,
+            lines: [`- [#${i + 1}] [decision] Title ${i + 1}`],
+          })),
+        },
+      },
+      setup = (style) => {
+        const mem = vi.fn(async (cmd) =>
+            cmd === 'brief'
+              ? brief
+              : {
+                  observations: [{ id: 7, type: 'decision', title: 'Use FTS5', content: '**What**: Use FTS5' }],
+                  personal: [],
+                  stats: { total_memories: 1, total_personal: 0 },
+                  topic: null,
+                },
+          ),
+          deps = buildDeps({ mem, getConfig: () => ({ context: { brief: style }, verification: { enabled: false } }) }),
+          handler = extractHandler(deps);
+        return {
+          deps,
+          ask: async (prompt, contextWindow = 1_000_000) =>
+            (await handler({ prompt }, { cwd: process.cwd(), model: { contextWindow } }))?.message.content,
+          briefCalls: () => mem.mock.calls.filter(([cmd]) => cmd === 'brief').map(([, args]) => args),
+        };
+      };
+
+    test('comes with the first prompt only, in full, on top of the per-prompt limit', async () => {
+      const s = setup('full'),
+        first = await s.ask('why fts5');
+      expect(first).toContain('- [#900] [decision] Title 900');
+      expect(first.length).toBeGreaterThan(12000);
+      // Named in the brief, and still shown with its text because it matches the prompt.
+      expect(first).toContain('What: Use FTS5');
+      expect(await s.ask('and what about ranking')).toBeUndefined();
+      expect(s.briefCalls()).toEqual([{ project: 'TestProject', style: 'full', 'token-budget': '15000' }]);
+    });
+
+    test('comes back after compaction, sized for the model in use by then', async () => {
+      const { registerSessionCompact } = await import('../extensions/memory-layer/hooks/session-lifecycle.ts'),
+        s = setup('full');
+      let compact;
+      registerSessionCompact({ on: (_e, cb) => (compact = cb), sendMessage: vi.fn() }, s.deps);
+      await s.ask('why fts5');
+      await compact({}, { cwd: process.cwd() });
+      expect(await s.ask('why fts5', 200_000)).toContain('### Project Brief');
+      expect(s.briefCalls().map((args) => args['token-budget'])).toEqual(['15000', '3000']);
+    });
+
+    test('is not asked for when it is off', async () => {
+      const s = setup('off');
+      expect(await s.ask('why fts5')).not.toContain('### Project Brief');
+      expect(s.briefCalls()).toEqual([]);
+    });
+  });
+
   test('new project format shows cross-project context', async () => {
     const callCount = { n: 0 },
       deps = buildDeps({

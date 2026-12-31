@@ -2,6 +2,7 @@ const {
     buildContextBlock,
     buildSourceLookupGuidance,
     summarizeMemoryContent,
+    shareRoom,
     extractFilePaths,
   } = require('../../src/hooks-engine/context-builder'),
   {
@@ -63,6 +64,19 @@ describe('hooks-engine context-builder: summarizeMemoryContent', () => {
   test('returns null for non-string', () => {
     expect(summarizeMemoryContent(undefined)).toBeNull();
     expect(summarizeMemoryContent(123)).toBeNull();
+  });
+});
+
+describe('hooks-engine context-builder: shareRoom', () => {
+  test('short parts keep their text and long ones share the rest', () => {
+    const [short, long] = shareRoom(['brief', 'x'.repeat(100)], 45);
+    expect(short).toBe('brief');
+    expect(long).toHaveLength(40);
+    expect(shareRoom(['a', 'b'], 2)).toEqual(['a', 'b']);
+  });
+
+  test('no room means no text, not all of it', () => {
+    expect(shareRoom(['a'.repeat(50), 'b'.repeat(50)], 0)).toEqual(['…', '…']);
   });
 });
 

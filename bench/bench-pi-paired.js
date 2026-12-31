@@ -19,6 +19,10 @@ const fs = require('fs'),
   // Without it the memory-off side cannot resolve the default model and silently
   // falls back to another provider, breaking the paired control.
   PI_CONFIG_FILES = ['models.json', 'settings.json', 'auth.json', 'models-store.json'],
+  // The ones that can hold logins and provider keys. An isolated home needs a copy while the
+  // benchmark runs; it must not stay behind in the results folder.
+  SECRET_FILES = ['auth.json', 'models.json'],
+  secretCopies = new Set(),
   MEMORY_OFF_EMPTY_SETTINGS = new Set(['packages']),
   CACHE_READ_TOKEN_WEIGHT = 0.1;
 
@@ -777,6 +781,7 @@ if (require.main === module) {
 module.exports = {
   buildCategorySummary,
   buildSummary,
+  forgetSecretsOnExit,
   gradeAnswer,
   parsePiOutput,
 };
@@ -841,11 +846,28 @@ function defaultPiCommand(homeDir = null) {
   const homePrefix = homeDir ? `HOME=${shellQuote(homeDir)} ` : '';
   return `${homePrefix}pi --print --mode json --no-session {prompt} > {out} 2>&1`;
 }
+/** Deletes the copies in `agentDir` when the process ends, whether it finishes, crashes or is interrupted. */
+function forgetSecretsOnExit(agentDir) {
+  if (secretCopies.size === 0) {
+    process.on('exit', () => {
+      for (const copy of secretCopies) {
+        fs.rmSync(copy, { force: true });
+      }
+    });
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      process.on(signal, () => process.exit(130));
+    }
+  }
+  for (const file of SECRET_FILES) {
+    secretCopies.add(path.join(agentDir, file));
+  }
+}
 function prepareNoMemoryHome(outDir) {
   const sourceAgentDir = path.join(os.homedir(), '.pi', 'agent'),
     homeDir = path.join(outDir, '.pi-memory-off-home'),
     targetAgentDir = path.join(homeDir, '.pi', 'agent');
   fs.mkdirSync(targetAgentDir, { recursive: true });
+  forgetSecretsOnExit(targetAgentDir);
 
   for (const file of PI_CONFIG_FILES) {
     const source = path.join(sourceAgentDir, file);

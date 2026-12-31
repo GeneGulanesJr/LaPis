@@ -47,7 +47,7 @@ function loadDirectDispatch() {
 // Timeout kills it. Reads fall back to direct mode; writes fail (hooks fail open).
 const DAEMON_TIMEOUT_MS = 5000,
   // Read-only commands: running them twice (daemon + direct) is harmless.
-  SAFE_TO_RERUN = new Set(['search', 'get', 'context', 'coding-context', 'preflight']);
+  SAFE_TO_RERUN = new Set(['search', 'get', 'context', 'brief', 'coding-context', 'preflight']);
 
 /**
  * POST to a running daemon. Injectable fetch/http for tests.

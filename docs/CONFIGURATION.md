@@ -65,7 +65,8 @@ Supported settings include:
     "prompt_inject_limit": 5,
     "snippet_chars": 600,
     "preflight": { "code": 10, "memory": 5, "docs": 3 },
-    "search_max_rows": 200
+    "search_max_rows": 200,
+    "brief": "off"              // "off" | "index" | "full"
   },
   "search": {
     "content_chars": 1200,
@@ -99,6 +100,32 @@ tools) through `getContextBudget()` in `src/hooks-engine/context-builder.js`.
 | `context.preflight.{code,memory,docs}` | `10 / 5 / 3` | `3 / 2 / 1` | Preflight limits. |
 | `context.search_max_rows` | `200` | `50` | Candidate rows fetched per memory search. |
 | `context.window` | `0` (unset) | — | The model's context window in tokens, for hosts that cannot report it (Claude Code, Hermes, MCP hooks). `0`/unset → flat defaults. `LAPIS_CONTEXT_WINDOW` overrides it; a host-reported window (Pi `ctx.model.contextWindow`, MCP `contextWindow`) wins over it. |
+
+**Project brief (`context.brief`).** A one-time overview at the start of a
+session, and again after compaction. Pi attaches it to the first prompt; Claude
+Code gets it from `SessionStart`. It has its own token budget: 1.5% of the
+model's window, up to the ceiling below, and 3,000 tokens when the window is
+unknown. Windows under about 33k get no brief.
+
+| Value | Content | Ceiling |
+| --- | --- | --- |
+| `off` (default) | No brief. A session starts with at most three memories. | — |
+| `index` | The last session's summary, then one line per memory (type, title, id). The model opens what it needs with `memory-get`. | 5,000 tokens |
+| `full` | The same, with decisions and architecture notes in full before the titles. | 15,000 tokens (reached at 1M; 3,000 at 200k) |
+
+Memories are ranked by type, then those whose linked code changed go last, then
+newest first. Session logs and unreviewed auto-captures are left out. In Claude
+Code the whole block stays under 9,500 characters, so the brief is shorter there
+and points to `memory-load-context`, which returns it without a topic.
+`LAPIS_CONTEXT_BRIEF` overrides the setting.
+
+It is off because its benefit is not proven yet: in a first benchmark round both
+styles kept 25 of 26 earlier project decisions, against 20 without a brief, but
+one run per task is too few to be sure
+([results](benchmarks/2026-12-31-session-brief.md)). `index` did as well as
+`full` at a third of the size, so start with that one. Titles decide what the
+model opens: a title that states the decision ("a limit above 500 is an error")
+helps more than one that names the topic ("limits").
 
 **Scaling from the model window.** When a transport knows the model's context
 window (Pi `ctx.model.contextWindow`, MCP `contextWindow`), the token budget is
@@ -260,6 +287,7 @@ Environment overrides use precedence: env var > `config.jsonc` value > built-in 
 | `LAPIS_JUDGE_PROVIDER`, `LAPIS_JUDGE_TIMEOUT_MS`, `LAPIS_JUDGE_SURFACE_TIMEOUT_MS`, `LAPIS_JUDGE_LOCAL_ONLY`, `LAPIS_JUDGE_DISABLE_<SURFACE>`, `LAPIS_JUDGE_LOG` | (unset) | Environment overrides for the `judgment` config block. See [`JUDGMENT.md`](JUDGMENT.md). |
 | `LAPIS_LAYAMCP_URL`, `LAPIS_LAYAMCP_ENABLED`, `LAPIS_LAYAMCP_TIMEOUT_MS` | `http://127.0.0.1:8765`, `true`, `5000` | LayaMCP classification sidecar used by the classified save path. |
 | `LAPIS_CONTEXT_MAX_INJECTED_CHARS`, `LAPIS_CONTEXT_TOKEN_BUDGET`, `LAPIS_CONTEXT_PROMPT_INJECT_LIMIT`, `LAPIS_CONTEXT_NAVIGATION_INJECT_LIMIT`, `LAPIS_CONTEXT_SNIPPET_CHARS`, `LAPIS_CONTEXT_SEARCH_MAX_ROWS`, `LAPIS_CONTEXT_PREFLIGHT_CODE`, `LAPIS_CONTEXT_PREFLIGHT_MEMORY`, `LAPIS_CONTEXT_PREFLIGHT_DOCS` | (config `context.*`) | Per-field overrides of the `context` budget (positive integers; invalid values ignored). |
+| `LAPIS_CONTEXT_BRIEF` | `off` (config `context.brief`) | Session-start project brief: `off`, `index` or `full`. |
 | `LAPIS_CONTEXT_WINDOW` | (config `context.window`, unset) | Declares the model's context window (tokens) for hosts that cannot report one; enables the same budget scaling as Pi. |
 | `LAPIS_SEARCH_CONTENT_CHARS`, `LAPIS_SEARCH_FTS_TERMS`, `LAPIS_SEARCH_CANDIDATE_MULTIPLIER`, `LAPIS_SEARCH_BODY_MATCH_LINES`, `LAPIS_SEARCH_BODY_MATCH_CHARS`, `LAPIS_SEARCH_OUTLINE_FILES` | (config `search.*`) | Overrides of the one-shot retrieval sizing. |
 | `LAPIS_DREAM_FIRST_TURN`, `LAPIS_DREAM_EVERY_N_TURNS`, `LAPIS_DREAM_SESSION_END_MIN_TURNS`, `LAPIS_CHECKPOINT_INTERVAL`, `LAPIS_CHECKPOINT_EDIT_TRIGGER` | (config `dream.*` / `checkpoint.*`) | Overrides of the long-session cadence. |

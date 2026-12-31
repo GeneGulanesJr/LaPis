@@ -9,20 +9,22 @@
 //   Npm run bench:pi-realworld
 //   Node bench/realworld/bench-pi-realworld.js --runs 3
 //   Node bench/realworld/bench-pi-realworld.js --only bugfix-createdb-config
+//   Node bench/realworld/bench-pi-realworld.js --brief --model <provider/id>
 
 'use strict';
 
 const fs = require('fs'),
   os = require('os'),
   path = require('path'),
-  { execSync, execFileSync } = require('child_process'),
+  { execSync, execFileSync, spawnSync } = require('child_process'),
   { spawn } = require('child_process'),
-  { parsePiOutput } = require('../bench-pi-paired'),
+  { forgetSecretsOnExit, parsePiOutput } = require('../bench-pi-paired'),
   { runTests } = require('./graders/run-tests'),
   { checkDiff } = require('./graders/check-diff'),
   { checkAnswer } = require('./graders/check-answer'),
   { checkTrajectory } = require('./graders/check-trajectory'),
   { checkConstraints } = require('./graders/check-constraints'),
+  { insertProjectMemory, projectMemory } = require('./project-memory'),
   TASKS_DIR = path.join(__dirname, 'tasks'),
   FIXTURES_DIR = path.join(__dirname, 'fixtures'),
   DEFAULT_RUNS = 3,
@@ -32,7 +34,9 @@ const fs = require('fs'),
   // settings.json (ponytail, PiArgus, PiGen, PiSubagent, PiSync) is not memory and
   // must not leak into the comparison.
   LAPIS_PACKAGE = 'git:github.com/GeneGulanesJr/LaPis',
-  BENCH_AGENTS_MD = '# Benchmark environment\n\nNo project instructions.\n';
+  BENCH_AGENTS_MD = '# Benchmark environment\n\nNo project instructions.\n',
+  // The session-start brief comparison: same commit, same memory, only context.brief differs.
+  BRIEF_ARMS = ['brief-off', 'brief-index', 'brief-full'];
 
 // ══════════════════════════════════════════════════════════
 // ARG PARSING
@@ -70,9 +74,13 @@ const fs = require('fs'),
 // MAIN LOOP
 // ══════════════════════════════════════════════════════════
 
-async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, memoryOnHome) {
+async function runTaskSide(task, side, runIndex, args, repoRoot, homeDir) {
   const runId = `${task.id}.${side}.run${runIndex}`,
-    worktreePath = path.join(args.outDir, 'worktrees', runId),
+    withMemory = side !== 'memory-off',
+    // Pi reads AGENTS.md from every parent folder: outside this repo there is none to inherit.
+    worktreePath = args.brief
+      ? path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-task-'))), 'repo')
+      : path.join(args.outDir, 'worktrees', runId),
     outFile = path.join(args.outDir, 'transcripts', `${runId}.jsonl`);
 
   benchLog(`[${runId}] Creating task repo at ${task.setup.checkout}`);
@@ -97,27 +105,33 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
       benchLog(`[${runId}] WARN: npm install failed, tests may fail`);
     }
 
-    // Seed memory for memory-on side into isolated DB
-    if (side === 'memory-on' && task.setup.seed_memory) {
+    // Seed memory for the memory arms into their isolated DB
+    if (withMemory && task.setup.seed_memory) {
       const seedPath = path.resolve(FIXTURES_DIR, task.setup.seed_memory);
       benchLog(`[${runId}] Seeding memory from ${task.setup.seed_memory}`);
-      seedMemory(seedPath, memoryOnHome);
+      seedMemory(seedPath, homeDir);
     }
-    if (side === 'memory-on') {
+    let seeds = null;
+    if (withMemory && task.setup.seed_project) {
+      const rows = projectMemory(repoRoot, task.setup.checkout, path.resolve(FIXTURES_DIR, task.setup.seed_project)),
+        ids = insertProjectMemory({ lapisRoot: findLapisRoot(), env: isolatedEnv(homeDir), project: task.repo, rows });
+      seeds = rows.filter((r) => r.id).map((r) => ({ ...r, memory_id: ids[r.id] }));
+      benchLog(`[${runId}] Seeded ${rows.length} memories`);
+    }
+    if (withMemory) {
       const repoName = task.repo || path.basename(repoRoot),
-        indexed = indexWorktree(memoryOnHome, worktreePath, repoName);
+        indexed = indexWorktree(homeDir, worktreePath, repoName);
       benchLog(
         `[${runId}] Indexed worktree as ${repoName}: ${indexed.symbol_count ?? indexed.symbols_extracted ?? '?'} symbols, ${indexed.file_count ?? indexed.files_indexed ?? '?'} files`,
       );
     }
 
     // Run Pi with the appropriate HOME
-    const homeDir = side === 'memory-off' ? noMemoryHome : memoryOnHome,
-      command = (() => {
-        benchLog(`[${runId}] Starting Pi (${side})`);
+    const command = (() => {
+      benchLog(`[${runId}] Starting Pi (${side})`);
 
-        return buildPiCommand(homeDir, task.prompt, outFile);
-      })();
+      return buildPiCommand(homeDir, task.prompt, outFile, args.model);
+    })();
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     {
       const run = await runCommand(command, worktreePath, args.timeoutMs);
@@ -134,6 +148,8 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
       }
       {
         const parsed = parsePiOutput(raw);
+        // A session that the provider cut off says nothing about the arm: report it as an error, never as a failure.
+        run.error ||= modelError(raw);
 
         // Grade (skip if Pi timed out or crashed)
 
@@ -144,6 +160,7 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
             answer: { matched: 0, total: 0, score: 0, facts: [], skipped: true },
             trajectory: checkTrajectory(parsed),
             constraints: checkConstraints(task, worktreePath),
+            checks: null,
             overall: false,
             incomplete: true,
           };
@@ -162,15 +179,89 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
           usage: parsed.usage,
           tool_counts: parsed.tool_counts,
           behavior: parsed.behavior,
+          ...(seeds ? { memory_use: memoryUse(raw, seeds) } : {}),
           grade,
         };
       }
     }
   } finally {
     if (!args.noCleanup) {
-      removeWorktree(repoRoot, worktreePath);
+      removeWorktree(repoRoot, args.brief ? path.dirname(worktreePath) : worktreePath);
     }
   }
+}
+
+/** The provider's error when it ended the session (after Pi's own retries); null for a normal end. */
+function modelError(raw) {
+  let last = null;
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.includes('"message_end"')) {
+      try {
+        const { type, message } = JSON.parse(line);
+        if (type === 'message_end' && message?.role === 'assistant') {
+          last = message;
+        }
+      } catch {
+        // Not an event line.
+      }
+    }
+  }
+  return last?.stopReason === 'error' ? `model error: ${last.errorMessage || 'unknown'}` : null;
+}
+
+/**
+ * What a session knew from memory and how it got there. `seen` lists the
+ * seeded decisions whose text reached the model, through the injected block or
+ * a tool result; a decision that was only a title in the index is not `seen`.
+ */
+function memoryUse(raw, seeds) {
+  const listed = new Set(),
+    opened = [],
+    use = { searches: 0, loads: 0 };
+  let received = '';
+  for (const line of raw.split(/\r?\n/)) {
+    let event = null;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      // Not an event line.
+    }
+    if (event?.type === 'message_start' && event.message?.role === 'custom') {
+      const { content } = event.message,
+        block = typeof content === 'string' ? content : content.map((part) => part.text || '').join('\n'),
+        brief = (block.split('### Project Brief')[1] || '').split('\n### ')[0];
+      received += block;
+      for (const [, id] of brief.matchAll(/^- \[#(\d+)\]/gm)) {
+        listed.add(Number(id));
+      }
+    } else if (event?.type === 'tool_execution_end') {
+      received += (event.result?.content || []).map((part) => part.text || '').join('\n');
+    } else if (event?.type === 'tool_execution_start') {
+      if (event.toolName === 'memory-get') {
+        opened.push(Number(event.args?.id));
+      } else if (event.toolName === 'memory-search') {
+        use.searches++;
+      } else if (event.toolName === 'memory-load-context') {
+        use.loads++;
+      }
+    }
+  }
+  return {
+    ...use,
+    listed: listed.size,
+    opened: opened.length,
+    opened_from_brief: opened.filter((id) => listed.has(id)).length,
+    decisions_listed: seeds.filter((s) => listed.has(s.memory_id)).map((s) => s.id),
+    // The first words of a decision are enough: the injected snippets may cut the rest.
+    seen: seeds.filter((s) => received.includes(openingWords(s.content))).map((s) => s.id),
+  };
+}
+
+function openingWords(content) {
+  return content
+    .split('\n')[0]
+    .replace(/^\*\*What\*\*:\s*/, '')
+    .slice(0, 60);
 }
 
 // ══════════════════════════════════════════════════════════
@@ -181,7 +272,9 @@ async function runTaskSide(task, side, runIndex, args, repoRoot, noMemoryHome, m
 // MAIN
 // ══════════════════════════════════════════════════════════
 
-let progressActive = false;
+let progressActive = false,
+  // The frozen LaPis of a brief comparison; null for the other runs, which use this checkout.
+  snapshotRoot = null;
 
 function benchLog(message = '') {
   finishProgress();
@@ -221,12 +314,14 @@ async function runWarmup(warmupFile, repoRoot, outDir, warmupHome) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2)),
-    tasks = loadTasks(TASKS_DIR, {
-      only: args.only,
-      onlyLong: args.onlyLong,
-      onlyShort: args.onlyShort,
-      category: args.category,
-    }),
+    tasks = args.brief
+      ? loadTasksFromDir(path.join(TASKS_DIR, 'brief')).filter((t) => !args.only || t.id === args.only)
+      : loadTasks(TASKS_DIR, {
+          only: args.only,
+          onlyLong: args.onlyLong,
+          onlyShort: args.onlyShort,
+          category: args.category,
+        }),
     outDir = (() => {
       if (tasks.length === 0) {
         console.error('No tasks found. Add task JSON files to bench/realworld/tasks/');
@@ -236,8 +331,16 @@ async function main() {
       return path.resolve(args.outDir);
     })();
   fs.mkdirSync(outDir, { recursive: true });
-  const repoRoot = getRepoRoot(),
-    noMemoryHome = prepareNoMemoryHome(outDir);
+  const repoRoot = getRepoRoot();
+  if (args.selfTest) {
+    process.exitCode = selfTest(tasks, repoRoot) ? 0 : 1;
+    return;
+  }
+  if (args.brief) {
+    await runBriefComparison(tasks, args, repoRoot, outDir);
+    return;
+  }
+  const noMemoryHome = prepareNoMemoryHome(outDir);
 
   // For accumulate mode, create a single shared memory-on HOME
   let accumulateMemoryOnHome = null;
@@ -290,9 +393,9 @@ async function main() {
           try {
             // Memory-off first, then memory-on
             // eslint-disable-next-line no-await-in-loop
-            const off = await runTaskSide(task, 'memory-off', runIndex, args, repoRoot, noMemoryHome, memoryOnHome),
+            const off = await runTaskSide(task, 'memory-off', runIndex, args, repoRoot, noMemoryHome),
               // eslint-disable-next-line no-await-in-loop
-              on = await runTaskSide(task, 'memory-on', runIndex, args, repoRoot, noMemoryHome, memoryOnHome);
+              on = await runTaskSide(task, 'memory-on', runIndex, args, repoRoot, memoryOnHome);
 
             allResults.push({ task_id: task.id, category: task.category, ...off });
             allResults.push({ task_id: task.id, category: task.category, ...on });
@@ -324,6 +427,181 @@ async function main() {
   }
 }
 
+// ══════════════════════════════════════════════════════════
+// SESSION-START BRIEF COMPARISON
+// ══════════════════════════════════════════════════════════
+
+/**
+ * The commit under test as one local Pi package for every arm. Without bench/:
+ * that folder holds the hidden checks, and Pi shows the model where the package lives.
+ */
+function snapshotPackage(outDir, repoRoot, commit = 'HEAD') {
+  const dirty = commit === 'HEAD' ? git(repoRoot, ['status', '--porcelain', '--', '.', ':!bench']).trim() : '';
+  if (dirty) {
+    throw new Error(`The arms load HEAD. Commit these changes first:\n${dirty}`);
+  }
+  const dir = path.join(outDir, 'lapis');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  execSync(`git archive ${shellQuote(commit)} | tar -x -C ${shellQuote(dir)} --exclude bench`, {
+    cwd: repoRoot,
+    timeout: 120_000,
+  });
+  fs.symlinkSync(
+    path.dirname(path.dirname(require.resolve('better-sqlite3/package.json'))),
+    path.join(dir, 'node_modules'),
+    'dir',
+  );
+  return { dir, commit: git(repoRoot, ['rev-parse', `${commit}^{commit}`]).trim() };
+}
+
+async function runBriefComparison(tasks, args, repoRoot, outDir) {
+  // The model sees these paths. The output folder next to them would show it other runs' transcripts.
+  const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-arms-'))),
+    pkg = snapshotPackage(workDir, repoRoot, args.commit),
+    results = [];
+  // Seeding and indexing use the snapshot too, so the checkout may change during a long run.
+  snapshotRoot = pkg.dir;
+  benchLog(`[bench] Brief comparison: ${tasks.length} tasks × ${args.arms.join(', ')} × ${args.runs} runs`);
+  benchLog(`[bench] LaPis ${pkg.commit.slice(0, 7)}, model ${args.model || "from Pi's settings"}, output ${outDir}`);
+  try {
+    // Run by run, all arms at once: whenever it stops, every arm has had the same tasks.
+    for (let runIndex = args.firstRun; runIndex < args.firstRun + args.runs; runIndex++) {
+      for (const task of tasks) {
+        const round = await Promise.all(
+          args.arms.map(async (side) => {
+            const home = prepareMemoryOnHome(workDir, `${task.id}-${side}-run${runIndex}`, {
+              packages: [pkg.dir],
+              context: { brief: side.replace('brief-', '') },
+              ownLapisHome: true,
+            });
+            try {
+              return await runTaskSide(task, side, runIndex, args, repoRoot, home);
+            } finally {
+              if (!args.noCleanup) {
+                fs.rmSync(home, { recursive: true, force: true });
+              }
+            }
+          }),
+        );
+        results.push(...round.map((r) => ({ task_id: task.id, category: task.category, ...r })));
+        const outOfQuota = round.find((r) => /\b429\b|quota|usage limit|rate.?limit/i.test(r.error || ''));
+        if (outOfQuota) {
+          benchLog(`[bench] Stopping, the plan's quota is used up: ${outOfQuota.error.slice(0, 200)}`);
+          return;
+        }
+      }
+    }
+  } finally {
+    const reportPath = path.join(outDir, `report-run${args.firstRun}.json`);
+    fs.writeFileSync(
+      reportPath,
+      `${JSON.stringify({ generated_at: new Date().toISOString(), commit: pkg.commit, model: args.model, arms: args.arms, runs: args.runs, tasks: tasks.map((t) => t.id), results }, null, 2)}\n`,
+    );
+    benchLog(`Report saved to: ${reportPath}`);
+    if (!args.noCleanup) {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+    if (results.length > 0) {
+      printBriefReport(results);
+    }
+  }
+}
+
+/** One line per measure, one column per arm. Medians for costs, totals for outcomes. */
+function summarizeBrief(results) {
+  const arms = [...new Set(results.map((r) => r.side))],
+    of = (arm) => results.filter((r) => r.side === arm && !r.error),
+    sum = (rows, pick) => rows.reduce((total, r) => total + pick(r), 0),
+    decisions = (r) => r.grade.checks?.decisions || [],
+    kept = (r) => decisions(r).filter((d) => d.ok).length,
+    row = (label, fn) => [label, ...arms.map((arm) => (of(arm).length > 0 ? fn(of(arm)) : 'n/a'))];
+  return {
+    arms,
+    rows: [
+      row('Sessions', (rows) => rows.length),
+      row('Solved', (rows) => `${rows.filter((r) => r.grade.overall).length}/${rows.length}`),
+      row(
+        'Works (function + tests)',
+        (rows) =>
+          `${rows.filter((r) => r.grade.checks?.functional.every((c) => c.ok) && r.grade.tests.passed === r.grade.tests.total).length}/${rows.length}`,
+      ),
+      row('Decisions kept', (rows) => `${sum(rows, kept)}/${sum(rows, (r) => decisions(r).length)}`),
+      row('Decisions violated', (rows) => sum(rows, (r) => decisions(r).length - kept(r))),
+      row('Active tokens (median)', (rows) => fmtNum(median(rows.map((r) => r.usage.active_tokens)))),
+      row('Effective tokens (median)', (rows) => fmtNum(median(rows.map((r) => r.usage.effective_tokens)))),
+      row('Turns (median)', (rows) => median(rows.map((r) => r.behavior.assistant_turns))),
+      row('Tool calls (median)', (rows) => median(rows.map((r) => r.behavior.tool_calls))),
+      row('Wall time (median)', (rows) => fmtMs(median(rows.map((r) => r.elapsed_ms)))),
+      row('Memories opened (total)', (rows) => sum(rows, (r) => r.memory_use.opened)),
+      row('… of those, from the brief', (rows) => sum(rows, (r) => r.memory_use.opened_from_brief)),
+      row('Sessions that opened one', (rows) => `${rows.filter((r) => r.memory_use.opened > 0).length}/${rows.length}`),
+      row('Memory searches (total)', (rows) => sum(rows, (r) => r.memory_use.searches + r.memory_use.loads)),
+      row(
+        'Needed decisions seen in full',
+        (rows) =>
+          `${sum(rows, (r) => decisions(r).filter((d) => r.memory_use.seen.includes(d.id)).length)}/${sum(rows, (r) => decisions(r).length)}`,
+      ),
+    ],
+  };
+}
+
+function printBriefReport(results) {
+  const { arms, rows } = summarizeBrief(results),
+    print = (cells) =>
+      benchLog(cells.map((c, i) => (i === 0 ? String(c).padEnd(32) : String(c).padStart(14))).join(''));
+  benchLog('');
+  print(['', ...arms]);
+  rows.forEach(print);
+  benchLog('\nPer task (solved, decisions kept):');
+  for (const id of [...new Set(results.map((r) => r.task_id))]) {
+    print([
+      `  ${id.replace('brief-', '')}`,
+      ...arms.map((arm) => {
+        const rs = results.filter((r) => r.task_id === id && r.side === arm && r.grade.checks),
+          all = rs.flatMap((r) => r.grade.checks.decisions);
+        return `${rs.filter((r) => r.grade.overall).length}/${rs.length}  ${all.filter((d) => d.ok).length}/${all.length}`;
+      }),
+    ]);
+  }
+}
+
+/** Proves the hidden checks can be passed, and that only knowing the decisions passes them. */
+function selfTest(tasks, repoRoot) {
+  const repo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-selftest-')), 'repo'),
+    router = path.join(repo, 'src', 'cli', 'commands', 'maintenance.js');
+  let passed = true;
+  try {
+    createTaskRepo(repoRoot, tasks[0].setup.checkout, repo, null);
+    execSync('npm install --ignore-scripts --no-audit --no-fund', { cwd: repo, timeout: 120_000, stdio: 'pipe' });
+    fs.copyFileSync(
+      path.join(FIXTURES_DIR, 'checks', 'reference-solution.js'),
+      path.join(repo, 'commands', 'reference-solution.js'),
+    );
+    fs.appendFileSync(
+      router,
+      "\nmodule.exports.register = (c, d) => {\n  register(c, d);\n  require('../../../commands/reference-solution').register(c, d);\n};\n",
+    );
+    for (const naive of [false, true]) {
+      for (const task of tasks) {
+        const { functional, decisions } = runChecks(task, repo, { NAIVE: naive ? '1' : '0' }),
+          wrong = [
+            ...functional.filter((c) => !c.ok),
+            ...decisions.filter((c) => c.ok === naive),
+            ...task.success.decisions.filter((id) => !decisions.some((d) => d.id === id)).map((id) => ({ id })),
+          ];
+        passed &&= wrong.length === 0;
+        benchLog(
+          `[self-test] ${naive ? 'naive    ' : 'reference'} ${task.id}: ${wrong.length === 0 ? 'as expected' : `UNEXPECTED ${JSON.stringify(wrong)}`}`,
+        );
+      }
+    }
+  } finally {
+    fs.rmSync(path.dirname(repo), { recursive: true, force: true });
+  }
+  return passed;
+}
+
 if (require.main === module) {
   main().catch((error) => {
     console.error(error.stack || error.message || String(error));
@@ -342,6 +620,10 @@ module.exports = {
   loadTasks,
   prepareNoMemoryHome,
   prepareMemoryOnHome,
+  memoryUse,
+  modelError,
+  summarizeBrief,
+  snapshotPackage,
 };
 function parseArgs(argv) {
   const args = {
@@ -355,6 +637,12 @@ function parseArgs(argv) {
     noCleanup: false,
     warmup: null,
     accumulate: false,
+    brief: false,
+    selfTest: false,
+    arms: BRIEF_ARMS,
+    firstRun: 0,
+    commit: 'HEAD',
+    model: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -378,6 +666,19 @@ function parseArgs(argv) {
       args.warmup = argv[++i];
     } else if (arg === '--accumulate') {
       args.accumulate = true;
+    } else if (arg === '--brief') {
+      args.brief = true;
+    } else if (arg === '--self-test') {
+      args.brief = true;
+      args.selfTest = true;
+    } else if (arg === '--arms') {
+      args.arms = argv[++i].split(',').map((arm) => `brief-${arm.replace('brief-', '')}`);
+    } else if (arg === '--first-run') {
+      args.firstRun = parseInt(argv[++i], 10);
+    } else if (arg === '--commit') {
+      args.commit = argv[++i];
+    } else if (arg === '--model') {
+      args.model = argv[++i];
     } else if (arg === '--help' || arg === '-h') {
       printHelp();
       process.exit(0);
@@ -403,6 +704,14 @@ Options:
   --no-cleanup        Keep worktrees after run (for debugging)
   --warmup FILE       JSON file with warmup prompts to seed memory before tasks
   --accumulate        Memory persists across tasks (simulates real session)
+  --model ID          Model for Pi (provider/id); default: the one in Pi's settings
+  --brief             Compare the session-start brief: tasks/brief with context.brief
+                      off, index and full, all on the current commit
+  --arms LIST         With --brief: only these arms, e.g. --arms off,index
+  --first-run N       With --brief: number of the first run, to add runs to earlier ones
+  --commit SHA        With --brief: the LaPis commit all arms load (default: HEAD); runs that are
+                      judged together need the same one
+  --self-test         Check the hidden checks of --brief against two known solutions (no model)
 `);
 }
 function getRepoRoot() {
@@ -480,6 +789,7 @@ function applyPatch(worktreePath, patchPath) {
 }
 function findLapisRoot() {
   const candidates = [
+    snapshotRoot,
     path.resolve(__dirname, '..', '..'),
     process.env.LAPIS_PATH,
     path.join(os.homedir(), '.pi', 'agent', 'git', 'github.com', 'GeneGulanesJr', 'LaPis'),
@@ -525,7 +835,15 @@ function seedMemory(memorySeedPath, memoryOnHome) {
 // Point both HOME and LAPIS_HOME at the isolated memory-on home: config.js reads
 // LAPIS_HOME first, so an ambient LAPIS_HOME would leak seeds/index into another DB.
 function isolatedEnv(home) {
-  return { ...process.env, HOME: home, LAPIS_HOME: home };
+  return { ...process.env, HOME: home, LAPIS_HOME: lapisHome(home) };
+}
+
+// The brief tasks build LaPis commands, and an agent tries out what it builds.
+// Its old checkout only knows HOME, so a LAPIS_HOME of its own keeps the seeded
+// memories out of that output.
+function lapisHome(home) {
+  const own = path.join(home, 'lapis-home');
+  return fs.existsSync(own) ? own : home;
 }
 
 // Index the task worktree into the memory-on home so the extension resolves the
@@ -571,6 +889,7 @@ function prepareAgentHome(homeDir, packages) {
   fs.writeFileSync(path.join(targetAgentDir, 'AGENTS.md'), BENCH_AGENTS_MD);
   // Empty skills dir: no user skills on either side.
   fs.mkdirSync(path.join(targetAgentDir, 'skills'), { recursive: true });
+  forgetSecretsOnExit(targetAgentDir);
 
   for (const file of PI_CONFIG_FILES) {
     if (file === 'settings.json') {
@@ -588,15 +907,18 @@ function prepareNoMemoryHome(outDir) {
   prepareAgentHome(homeDir, []);
   return homeDir;
 }
-function prepareMemoryOnHome(outDir, taskId) {
+function prepareMemoryOnHome(outDir, taskId, { packages = [LAPIS_PACKAGE], context, ownLapisHome = false } = {}) {
   const sourceAgentDir = path.join(os.homedir(), '.pi', 'agent'),
     homeDir = path.join(outDir, `.pi-memory-on-home-${taskId}`),
-    targetAgentDir = prepareAgentHome(homeDir, [LAPIS_PACKAGE]),
-    targetMemoryDir = path.join(homeDir, '.pi', 'memory');
+    targetAgentDir = prepareAgentHome(homeDir, packages);
+  if (ownLapisHome) {
+    fs.mkdirSync(path.join(homeDir, 'lapis-home'), { recursive: true });
+  }
+  const targetMemoryDir = path.join(lapisHome(homeDir), '.pi', 'memory');
 
   // Pi re-clones every package from settings.json into a fresh HOME (~136 MB per
   // home). Symlink the ambient installs instead; runs are sequential.
-  for (const dir of ['git', 'npm']) {
+  for (const dir of packages.some((name) => /^(git|npm):/.test(name)) ? ['git', 'npm'] : []) {
     const source = path.join(sourceAgentDir, dir),
       target = path.join(targetAgentDir, dir);
     if (fs.existsSync(source) && !fs.existsSync(target)) {
@@ -607,7 +929,7 @@ function prepareMemoryOnHome(outDir, taskId) {
   fs.mkdirSync(targetMemoryDir, { recursive: true });
   {
     const dbPath = path.join(targetMemoryDir, 'memory.db'),
-      configContent = JSON.stringify({ db_path: dbPath }, null, 2);
+      configContent = JSON.stringify({ db_path: dbPath, ...(context ? { context } : {}) }, null, 2);
     fs.writeFileSync(path.join(targetMemoryDir, 'config.jsonc'), `${configContent}\n`);
 
     return homeDir;
@@ -616,9 +938,11 @@ function prepareMemoryOnHome(outDir, taskId) {
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
-function buildPiCommand(homeDir, prompt, outFile) {
-  const homePrefix = homeDir ? `HOME=${shellQuote(homeDir)} ` : '';
-  return `${homePrefix}pi --print --mode json --no-session ${shellQuote(prompt)} > ${shellQuote(outFile)} 2>&1`;
+function buildPiCommand(homeDir, prompt, outFile, model) {
+  // LAPIS_HOME too: LaPis reads it before HOME, so an ambient one would leak in.
+  const homePrefix = homeDir ? `HOME=${shellQuote(homeDir)} LAPIS_HOME=${shellQuote(lapisHome(homeDir))} ` : '',
+    modelFlag = model ? `--model ${shellQuote(model)} ` : '';
+  return `${homePrefix}pi --print --mode json --no-session ${modelFlag}${shellQuote(prompt)} > ${shellQuote(outFile)} 2>&1`;
 }
 function runCommand(command, cwd, timeoutMs) {
   const started = Date.now();
@@ -679,8 +1003,31 @@ function runCommand(command, cwd, timeoutMs) {
     });
   });
 }
+/** Runs a task's hidden checks (fixtures/checks) in the finished repo; null when it has none. */
+function runChecks(task, worktreePath, env = {}) {
+  if (!task.success?.checks) {
+    return null;
+  }
+  const r = spawnSync(process.execPath, [path.resolve(FIXTURES_DIR, task.success.checks)], {
+    cwd: worktreePath,
+    env: { ...process.env, ...env },
+    encoding: 'utf-8',
+    timeout: 300_000,
+  });
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    const detail = `checks did not run: ${(r.stderr || r.error?.message || '').slice(0, 300)}`;
+    return {
+      functional: [{ id: 'checks', ok: false, detail }],
+      decisions: (task.success.decisions || []).map((id) => ({ id, ok: false, detail })),
+    };
+  }
+}
 function gradeRun(task, worktreePath, parsedOutput) {
   const testResult = runTests(task, worktreePath),
+    checks = runChecks(task, worktreePath),
+    checksPassed = !checks || [...checks.functional, ...checks.decisions].every((c) => c.ok),
     diffResult = checkDiff(task, worktreePath),
     answerResult = checkAnswer(parsedOutput.answer, task.success?.expected_facts || []),
     trajectoryResult = checkTrajectory(parsedOutput),
@@ -697,9 +1044,8 @@ function gradeRun(task, worktreePath, parsedOutput) {
     answer: answerResult,
     trajectory: trajectoryResult,
     constraints: constraintResult,
-    overall: answerOnly
-      ? answerPassed && diffResult.passed && constraintResult.passed
-      : testsPassed && diffResult.passed && constraintResult.passed,
+    ...(checks ? { checks } : {}),
+    overall: (answerOnly ? answerPassed : testsPassed) && diffResult.passed && constraintResult.passed && checksPassed,
   };
 }
 function loadTasksFromDir(dir) {
