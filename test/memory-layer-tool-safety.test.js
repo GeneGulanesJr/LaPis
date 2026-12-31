@@ -9,6 +9,7 @@ import { registerCodeTools } from '../extensions/memory-layer/tools/code-tools.t
 import { registerDocTools } from '../extensions/memory-layer/tools/doc-tools.ts';
 import { registerMemoryTools } from '../extensions/memory-layer/tools/memory-tools.ts';
 import { registerToolGuardrails } from '../extensions/memory-layer/hooks/tool-guardrails.ts';
+import { registerTrustSync } from '../extensions/memory-layer/hooks/trust-sync.ts';
 import { renderCompactToolResult } from '../extensions/memory-layer/tools/render.ts';
 
 function captureTool(register, deps) {
@@ -638,6 +639,22 @@ describe('memory tool renderer safety', () => {
     // Matched the indexed repo and the file was already outlined: allowed, no re-index.
     expect(result).toBeUndefined();
     expect(memStreaming).not.toHaveBeenCalled();
+  });
+
+  it('syncs trust for the repo of the folder, whatever the project is called', async () => {
+    const mem = vi.fn().mockResolvedValue({ ok: true }),
+      hook = captureHook(
+        registerTrustSync,
+        // LAPIS_PROJECT_KEY names the project, not the index.
+        {
+          state: { currentProject: 'user:alice' },
+          mem,
+          getKnownRepos: vi.fn().mockResolvedValue([{ name: 'app', path: process.cwd() }]),
+        },
+        'tool_result',
+      );
+    await hook({ toolName: 'bash', input: { command: 'git pull' } }, { cwd: process.cwd(), ui: { notify: vi.fn() } });
+    expect(mem).toHaveBeenCalledWith('sync-code-trust', expect.objectContaining({ repo: 'app' }));
   });
 
   it('allows grep when it only filters another command output', async () => {
