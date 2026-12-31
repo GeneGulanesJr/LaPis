@@ -1,5 +1,6 @@
 const fs = require('fs'),
   path = require('path'),
+  { spawnSync } = require('child_process'),
   { RESULT_LIMITS } = require('../../constants'),
   { hashContent, walkDirForDocs: walkDir } = require('../../utils'),
   { parseMarkdownSections } = require('./markdown-parser'),
@@ -71,15 +72,52 @@ async function readDocBatch(files) {
   );
 }
 
-async function indexDocs(db, rootPath, repoName, ignoreGlob) {
+/** What git ignores below `rootPath`: exports, drafts and private notes do not belong in the memory database. */
+function gitIgnored(rootPath) {
+  const { status, stdout } = spawnSync(
+    'git',
+    ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+    { cwd: rootPath, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  // Git fails outside a repo, and in a folder that is itself ignored: that one was asked for by name, so take it whole.
+  return new Set(
+    (status === 0 ? stdout.split('\0') : [])
+      .filter(Boolean)
+      .map((p) => path.join(rootPath, p.replace(/\/$/, '')).normalize()),
+  );
+}
+
+/** Whether the index already holds exactly these files, with none changed since. */
+function isCurrent(db, rootPath, files) {
+  const repo = db.prepare('SELECT id FROM doc_repos WHERE path = ?').get(rootPath);
+  if (!repo) {
+    return files.length === 0;
+  }
+  const known = new Map(
+    db
+      .prepare('SELECT path, mtime FROM doc_files WHERE repo_id = ?')
+      .all(repo.id)
+      .map((f) => [f.path, f.mtime]),
+  );
+  return (
+    files.length === known.size &&
+    files.every((f) => known.get(path.relative(rootPath, f)) === fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs)
+  );
+}
+
+/** `mode` 'incremental' leaves an index alone when no doc file was added, changed or removed. */
+async function indexDocs(db, rootPath, repoName, ignoreGlob, mode = 'full') {
   if (!fs.existsSync(rootPath)) {
     return { error: `Path not found: ${rootPath}` };
   }
 
   // Walk first, then clear in one transaction: a failed walk or a crash
   // Mid-clear leaves the old index whole instead of half-deleted.
-  const files = walkDir(rootPath, ignoreGlob),
-    repoId = useTx(db, () => upsertDocRepo(db, rootPath, repoName));
+  const files = walkDir(rootPath, ignoreGlob, gitIgnored(rootPath));
+  if (mode === 'incremental' && isCurrent(db, rootPath, files)) {
+    return { success: true, repo: repoName, files: files.length, unchanged: true };
+  }
+  const repoId = useTx(db, () => upsertDocRepo(db, rootPath, repoName));
   let totalSections = 0,
     totalLinks = 0,
     totalTerms = 0,
@@ -122,7 +160,7 @@ async function indexDocs(db, rootPath, repoName, ignoreGlob) {
             sec.title,
             sec.level,
             parentId,
-            sec.content,
+            sec.header ? `${sec.header}\n\n${sec.content}` : sec.content,
             sec.content_hash,
             sec.byte_start,
             sec.byte_end,
@@ -203,7 +241,7 @@ async function reindexDocs(db, repoId, mode, ignoreGlob) {
   if (!repo) {
     return { error: `Repo ${repoId} not found` };
   }
-  return indexDocs(db, repo.path, repo.name, ignoreGlob);
+  return indexDocs(db, repo.path, repo.name, ignoreGlob, mode);
 }
 
 module.exports = { indexDocs, reindexDocs, upsertDocRepo, clearRepo, readDocBatch };

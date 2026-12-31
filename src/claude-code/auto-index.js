@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Claude Code bridge: automatic background indexing of unindexed repos.
+ * Claude Code bridge: automatic background indexing of unindexed repos, and of
+ * the current repo's docs.
  *
  * Guardrails only fire inside an indexed repo, so an unindexed repo used to be
  * silently skipped — the agent never got `memory-code` and never knew why. This
@@ -9,6 +10,9 @@
  * starts `lapis index-repo` as a DETACHED child and returns immediately, so the
  * hook budget is never spent on indexing itself. Once the child finishes the
  * repo shows up in code_repos and every guardrail starts applying on its own.
+ *
+ * Each session start also spawns `lapis index-docs`, which builds the doc index
+ * when it is missing and does nothing when no doc file changed.
  *
  * Safety rails:
  *   - opt-out via config `auto_index.enabled: false` or env LAPIS_AUTO_INDEX=0
@@ -24,7 +28,7 @@ const fs = require('node:fs'),
   os = require('node:os'),
   crypto = require('node:crypto'),
   { spawn } = require('node:child_process'),
-  { resolveIndexedRepo, normalizeRepoPath } = require('../hooks-engine/project'),
+  { resolveIndexedRepo, findMatchingRepo, normalizeRepoPath } = require('../hooks-engine/project'),
   // A live indexer younger than this is treated as still running.
   IN_PROGRESS_MS = 30 * 60 * 1000,
   // How long a bare claim (no pid yet) is trusted before it is considered crashed.
@@ -73,9 +77,9 @@ function isEnabled(config) {
   return !config || !config.auto_index || config.auto_index.enabled !== false;
 }
 
-function markerFile(dir, repoRoot) {
+function markerFile(dir, repoRoot, docs = false) {
   const hash = crypto.createHash('sha1').update(normalizeRepoPath(repoRoot)).digest('hex').slice(0, 16);
-  return path.join(dir, `${hash}.json`);
+  return path.join(dir, `${hash}${docs ? '-docs' : ''}.json`);
 }
 
 function readMarker(file) {
@@ -98,14 +102,16 @@ function isProcessAlive(pid) {
   }
 }
 
-/** Spawn `cli.js index-repo` detached, logging to <markerDir>/<name>.log. */
-function spawnDetachedIndex({ repoRoot, name, logFile }) {
+/** Spawn `cli.js index-repo` (or `index-docs`) detached, logging to `logFile`. */
+function spawnDetachedIndex({ repoRoot, name, logFile, docs }) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const out = fs.openSync(logFile, 'a');
+  const out = fs.openSync(logFile, 'a'),
+    // The child itself finds out whether any doc file changed.
+    command = docs ? ['index-docs', '--mode', 'incremental'] : ['index-repo'];
   try {
     const child = spawn(
       process.execPath,
-      [path.resolve(__dirname, '../../cli.js'), 'index-repo', '--path', repoRoot, '--name', name],
+      [path.resolve(__dirname, '../../cli.js'), ...command, '--path', repoRoot, '--name', name],
       { detached: true, stdio: ['ignore', out, out], windowsHide: true },
     );
     // An async spawn failure (ENOENT etc.) must not crash the hook process.
@@ -155,56 +161,98 @@ function maybeStartAutoIndex(opts) {
       return { status: 'indexed' };
     }
 
-    const dir = opts.dir || defaultMarkerDir(env),
-      file = markerFile(dir, repoRoot),
-      logFile = path.join(dir, `${name.replace(/[^\w.-]/g, '_')}.log`),
-      now = opts.now ?? Date.now(),
-      alive = opts.isAlive || isProcessAlive,
-      info = { repoRoot, name, logFile };
-
-    fs.mkdirSync(dir, { recursive: true });
-    const existing = readMarker(file);
-    if (existing) {
-      const age = now - (existing.startedAt || 0),
-        // pid === null: another hook just claimed the marker and is mid-spawn.
-        // A failed spawn is recorded explicitly so it is never mistaken for that.
-        claiming = existing.pid == null && !existing.failed && age < CLAIM_MS,
-        running = existing.pid != null && age < IN_PROGRESS_MS && alive(existing.pid);
-      if (claiming || running) {
-        return { status: 'in-progress', ...info, pid: existing.pid || undefined };
-      }
-      if (age < COOLDOWN_MS) {
-        return { status: 'cooldown', ...info };
-      }
-      fs.rmSync(file, { force: true });
-    }
-
-    // O_EXCL claim: exactly one concurrent hook wins and spawns.
-    try {
-      fs.writeFileSync(file, JSON.stringify({ pid: null, startedAt: now, repoRoot }), { flag: 'wx' });
-    } catch (e) {
-      if (e.code === 'EEXIST') {
-        return { status: 'in-progress', ...info };
-      }
-      throw e;
-    }
-    try {
-      const child = (opts.spawnIndex || spawnDetachedIndex)({ repoRoot, name, logFile });
-      fs.writeFileSync(file, JSON.stringify({ pid: child.pid || null, startedAt: now, repoRoot }));
-      return { status: 'started', ...info, pid: child.pid };
-    } catch (e) {
-      // Keep a failed marker: the cooldown stops a broken spawn retrying every call.
-      try {
-        fs.writeFileSync(file, JSON.stringify({ pid: null, failed: true, startedAt: now, repoRoot }));
-      } catch {
-        // Best-effort.
-      }
-      process.stderr.write(`claude-code: auto-index spawn failed: ${e instanceof Error ? e.message : String(e)}\n`);
-      return { status: 'error', ...info };
-    }
+    return startOnce(opts, { repoRoot, name });
   } catch (e) {
     process.stderr.write(`claude-code: auto-index skipped: ${e instanceof Error ? e.message : String(e)}\n`);
     return { status: 'error' };
+  }
+}
+
+/**
+ * Build the doc index of the repo containing `cwd` in the background, or bring
+ * it up to date.
+ *
+ * @param {object} opts as maybeStartAutoIndex, plus `docRepos` (rows of doc_repos)
+ * @returns {{status: string}} the same statuses; 'indexed' means an index made by hand, left alone
+ */
+function maybeRefreshDocIndex(opts) {
+  const env = opts.env || process.env;
+  try {
+    const config = opts.config || require('../../config').getConfig();
+    if (!isEnabled(config)) {
+      return { status: 'disabled' };
+    }
+    // Same folder and name as the code index, so `--repo <name>` works for both.
+    const repo = findMatchingRepo(opts.cwd, opts.repos || []),
+      repoRoot = repo ? repo.path : findRepoRoot(opts.cwd, env);
+    if (!repoRoot) {
+      return { status: 'not-a-repo' };
+    }
+    const name = repo ? repo.name : path.basename(repoRoot),
+      root = normalizeRepoPath(repoRoot),
+      isOurs = fs.existsSync(markerFile(opts.dir || defaultMarkerDir(env), repoRoot, true)),
+      // Indexing under a taken name would replace the other repo's docs, and an
+      // index made by hand may leave files out on purpose.
+      leaveAlone = opts.docRepos.some(
+        (doc) =>
+          (doc.name === name && normalizeRepoPath(doc.path) !== root) ||
+          (!isOurs && findMatchingRepo(doc.path, [{ path: repoRoot }])),
+      );
+    return leaveAlone ? { status: 'indexed' } : startOnce(opts, { repoRoot, name, docs: true });
+  } catch (e) {
+    process.stderr.write(`claude-code: doc auto-index skipped: ${e instanceof Error ? e.message : String(e)}\n`);
+    return { status: 'error' };
+  }
+}
+
+/** Claim the marker and spawn the indexer, unless one is running or ran within the cooldown. */
+function startOnce(opts, { repoRoot, name, docs = false }) {
+  const dir = opts.dir || defaultMarkerDir(opts.env || process.env),
+    file = markerFile(dir, repoRoot, docs),
+    logFile = path.join(dir, `${name.replace(/[^\w.-]/g, '_')}${docs ? '-docs' : ''}.log`),
+    now = opts.now ?? Date.now(),
+    alive = opts.isAlive || isProcessAlive,
+    info = { repoRoot, name, logFile };
+
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = readMarker(file);
+  if (existing) {
+    const age = now - (existing.startedAt || 0),
+      // pid === null: another hook just claimed the marker and is mid-spawn.
+      // A failed spawn is recorded explicitly so it is never mistaken for that.
+      claiming = existing.pid == null && !existing.failed && age < CLAIM_MS,
+      running = existing.pid != null && age < IN_PROGRESS_MS && alive(existing.pid);
+    if (claiming || running) {
+      return { status: 'in-progress', ...info, pid: existing.pid || undefined };
+    }
+    if (age < COOLDOWN_MS) {
+      return { status: 'cooldown', ...info };
+    }
+    fs.rmSync(file, { force: true });
+  }
+
+  // O_EXCL claim: exactly one concurrent hook wins and spawns.
+  try {
+    fs.writeFileSync(file, JSON.stringify({ pid: null, startedAt: now, repoRoot }), { flag: 'wx' });
+  } catch (e) {
+    if (e.code === 'EEXIST') {
+      return { status: 'in-progress', ...info };
+    }
+    throw e;
+  }
+  try {
+    const child = (opts.spawnIndex || spawnDetachedIndex)({ repoRoot, name, logFile, docs });
+    fs.writeFileSync(file, JSON.stringify({ pid: child.pid || null, startedAt: now, repoRoot }));
+    return { status: 'started', ...info, pid: child.pid };
+  } catch (e) {
+    // Keep a failed marker: the cooldown stops a broken spawn retrying every call.
+    try {
+      fs.writeFileSync(file, JSON.stringify({ pid: null, failed: true, startedAt: now, repoRoot }));
+    } catch {
+      // Best-effort.
+    }
+    process.stderr.write(`claude-code: auto-index spawn failed: ${e instanceof Error ? e.message : String(e)}\n`);
+    return { status: 'error', ...info };
   }
 }
 
@@ -242,6 +290,7 @@ function describeAutoIndex(result) {
 
 module.exports = {
   maybeStartAutoIndex,
+  maybeRefreshDocIndex,
   describeAutoIndex,
   findRepoRoot,
   isEnabled,

@@ -110,11 +110,12 @@ function withDb(fn, featureName) {
     return results;
   }
 
-  function walkDirForDocs(dirPath, ignoreGlob) {
+  /** `skip` holds absolute paths of files and folders to leave out, in NFC. */
+  function walkDirForDocs(dirPath, ignoreGlob, skip = new Set()) {
     const results = [],
       ignoreRe = ignoreGlob ? new RegExp(ignoreGlob.replace(/\*/g, '.*').replace(/\?/g, '.')) : null,
       // Globs are written with '/', so test them against '/'-separated paths on every OS.
-      ignored = (p) => ignoreRe && ignoreRe.test(p.split(path.sep).join('/'));
+      ignored = (p) => skip.has(p.normalize()) || (ignoreRe && ignoreRe.test(p.split(path.sep).join('/')));
 
     function walk(dir) {
       const entries = fs.readdirSync(dir, { withFileTypes: true });

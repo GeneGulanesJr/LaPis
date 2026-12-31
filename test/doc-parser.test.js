@@ -53,6 +53,48 @@ describe('doc-parser (markdown internals)', () => {
       expect(sections[0].title).toBe('Real Heading');
     });
 
+    it('keeps description, entity and status of the YAML header beside the first section', () => {
+      const md = [
+          '---',
+          'type: object',
+          'status: "verified"',
+          'entity: src/camera.ts',
+          'description: >-',
+          '  Public feeds,',
+          '  and who may see them',
+          '---',
+          '',
+          '# Camera',
+          '',
+          'Body.',
+          '',
+          '## Shape',
+          '',
+          'More.',
+        ].join('\n'),
+        [first, second] = parseSections(md, '/test/card.md');
+      expect(first.header).toBe(
+        'description: Public feeds, and who may see them\nentity: src/camera.ts\nstatus: verified',
+      );
+      expect(first.content).toBe('Body.');
+      expect(md.slice(first.byte_start, first.byte_end)).toMatch(/^# Camera\n\nBody\./);
+      expect(second.header).toBeUndefined();
+    });
+
+    it('reads a file with an empty, unclosed or irrelevant header like any other', () => {
+      for (const [header, rule] of [
+        ['---\n---\n', '---\n\n'],
+        ['---\ntitle: T\n---\n', '---\n\n'],
+        ['---\nstatus: x\n', ''],
+      ]) {
+        const sections = parseSections(`${header}# One\n\na\n\n${rule}# Two\n\nb`, '/test/h.md');
+        expect(sections.map((s) => [s.title, s.header])).toEqual([
+          ['One', undefined],
+          ['Two', undefined],
+        ]);
+      }
+    });
+
     it('should handle setext headings (underlined)', () => {
       const md = 'Section One\n==========\n\nContent one.\n\nSection Two\n----------\n\nContent two.',
         sections = parseSections(md, '/test/e.md');

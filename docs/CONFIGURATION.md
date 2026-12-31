@@ -209,7 +209,7 @@ set the floors directly:
 | `context_limit`             | `5`                                  | Default context-packet size for the `context` command.                  |
 | `tier_config_path`          | `~/.pi/memory/tier.jsonc`            | Path to the tool tier configuration file.                               |
 | `async_index_file_threshold` | `500`                                | File count at which `index-repo` auto-switches to async.                |
-| `auto_index.enabled`        | `true`                               | Claude Code bridge: start a detached background `index-repo` when a hook sees an unindexed git repo. Override with `LAPIS_AUTO_INDEX=0\|1` (env wins). See [Auto-indexing](CLAUDE_CODE.md#auto-indexing). |
+| `auto_index.enabled`        | `true`                               | Claude Code bridge: start a detached background `index-repo` when a hook sees an unindexed git repo, and keep the repo's doc index current at each session start. Override with `LAPIS_AUTO_INDEX=0\|1` (env wins). See [Auto-indexing](CLAUDE_CODE.md#auto-indexing). |
 | `output_compression.*`      | `{ enabled: true, mode: "auto", min_chars: 2000, min_savings_percent: 30 }` | Output compression defaults for the `run` subcommand and extension tool guardrails. Raw output is spilled to `~/.pi/memory/spill/<hash>.txt` first. |
 | `context.*`                 | see [Context budget](#context-budget-context) | The single model-aware budget every transport reads. |
 | `search.*`                  | see [Index quality](#index-quality-symbol_body_lines-search) | One-shot retrieval sizing (content chars, FTS terms, code-search caps). |

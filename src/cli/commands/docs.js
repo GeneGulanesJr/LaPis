@@ -12,7 +12,7 @@ const path = require('path'),
     glossary: '--repo X [--term T]',
     'tutorial-path': '--section S --repo X',
     'code-examples': '--query Q --repo X [--lang X]',
-    'index-docs': '--path P --name X [--ignore GLOB]',
+    'index-docs': '--path P --name X [--mode full|incremental] [--ignore GLOB]',
     'doc-coverage': '--repo X [--doc-repo X]',
     'list-doc-repos': '',
     'remove-doc-repo': '--repo X',
@@ -68,9 +68,9 @@ function register(commands, deps) {
     const docPath = args.path,
       name = args.name;
     if (!docPath || !name) {
-      return jsonErrNoExit('Usage: index-docs --path P --name X [--ignore GLOB]');
+      return jsonErrNoExit(`Usage: index-docs ${USAGE['index-docs']}`);
     }
-    return docIndexer.indexDocs(getDb(), path.resolve(docPath), name, args.ignore || null);
+    return docIndexer.indexDocs(getDb(), path.resolve(docPath), name, args.ignore || null, args.mode);
   };
   commands['list-doc-repos'] = () => {
     const rows = sqlJson(

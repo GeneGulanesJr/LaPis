@@ -1,5 +1,8 @@
 const path = require('path'),
   { hashContent } = require('../../utils'),
+  { parseFrontmatter } = require('../platform/frontmatter'),
+  // Header fields a page should be found by. Kept apart from `content`, whose offsets follow the file.
+  SEARCHABLE_FIELDS = ['description', 'entity', 'status'],
   ROLE_PATTERNS = [
     { pattern: /tutorial|getting.?started|quickstart|walkthrough/i, role: 'tutorial' },
     { pattern: /api|reference|endpoint|method/i, role: 'api' },
@@ -58,17 +61,14 @@ function parseMarkdownSections(content, filePath) {
     lineByteOffsets.push(lineByteOffsets[l] + lines[l].length + 1);
   }
 
-  let i = 0,
+  const { fields, body } = parseFrontmatter(content),
+    header = SEARCHABLE_FIELDS.filter((key) => fields[key])
+      .map((key) => `${key}: ${fields[key]}`)
+      .join('\n');
+  let i = content.slice(0, content.length - body.length).split('\n').length - 1,
     currentSection = null,
     hasHeadings = false,
     fence = null;
-  if (lines[0] && lines[0].trim() === '---') {
-    i = 1;
-    while (i < lines.length && lines[i].trim() !== '---') {
-      i++;
-    }
-    i++;
-  }
 
   while (i < lines.length) {
     const line = lines[i],
@@ -141,6 +141,10 @@ function parseMarkdownSections(content, filePath) {
 
   if (currentSection) {
     sections.push(finalizeSection(currentSection, lines, i, lineByteOffsets));
+  }
+
+  if (header && hasHeadings) {
+    sections[0].header = header;
   }
 
   if (!hasHeadings) {
