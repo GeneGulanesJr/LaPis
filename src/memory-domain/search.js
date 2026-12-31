@@ -1,8 +1,8 @@
 const { getConfig } = require('../../config');
 const { getContextBudget } = require('../hooks-engine/context-builder');
-const { TIME_WINDOWS, RESULT_LIMITS, RANKING } = require('../../constants');
+const { CONTEXT, TIME_WINDOWS, RESULT_LIMITS, RANKING } = require('../../constants');
 const { insertRecallLog } = require('./recall');
-const { extractFtsTerms: _extractFtsTerms } = require('../platform/fts-terms');
+const { extractFtsTerms: _extractFtsTerms, matchesMost } = require('../platform/fts-terms');
 
 const TYPE_PRIORITY_CASE = `CASE o.type
   WHEN 'decision' THEN 3 WHEN 'architecture' THEN 3
@@ -65,14 +65,14 @@ function rankObservations(rows, query = '') {
         usefulRatio * RANKING.USEFULNESS_MULTIPLIER;
       const typeBoost = RANKING.TYPE_BOOST[row.type] || 1.0;
 
-      // Boost memories containing file paths for navigation queries.
+      // Boost memories named after a file path for navigation queries. Title only:
+      // nearly every memory has a path in its text, so that would boost them all.
       // Path_pattern has ambiguous quantifiers, so test bounded tokens instead
       // Of the raw text: path syntax never spans whitespace, and each token is
       // Capped, which rules out polynomial-time backtracking (ReDoS).
       let navBoost = 1.0;
       if (isNavigationQuery) {
-        const text = `${row.title || ''} ${row.snippet || ''}`;
-        const isPathLike = text.split(/\s+/).some((tok) => pathPattern.test(tok.slice(0, 200)));
+        const isPathLike = (row.title || '').split(/\s+/).some((tok) => pathPattern.test(tok.slice(0, 200)));
         if (isPathLike) {
           navBoost = RANKING.NAVIGATION_BOOST.path_multiplier;
         }
@@ -152,10 +152,11 @@ function search(deps, args) {
     // by default); a capped pool is reported instead of silently truncated.
     maxRows = getContextBudget().search_max_rows || RESULT_LIMITS.SEARCH_MAX_ROWS,
     poolSize = (l) => Math.min(l * RESULT_LIMITS.SEARCH_MULTIPLIER, maxRows);
-  if (!needsFallback) {
+  // One SQL for both FTS tiers; only the MATCH value differs.
+  const matchRows = (match) => {
     let q = `
         SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at, o.content,
-               snippet(observations_fts, 0, '»', '«', '…', 32) as snippet,
+               snippet(observations_fts, 1, '»', '«', '…', 32) as snippet,
                rank,
                ${TRUST_RECALL_SUBQ.trustScore} as trust_score,
                ${TRUST_RECALL_SUBQ.recallCount} as recall_count,
@@ -166,7 +167,7 @@ function search(deps, args) {
           AND o.deleted_at IS NULL
           AND (o.expires_at IS NULL OR o.expires_at > datetime('now'))
       `;
-    const params = [ftsTerms];
+    const params = [match];
     if (project) {
       q += " AND (o.project = ? COLLATE NOCASE OR o.scope = 'personal')";
       params.push(project);
@@ -181,15 +182,19 @@ function search(deps, args) {
     }
     q += ' ORDER BY rank LIMIT ?';
     params.push(poolSize(limit));
-    // String building above cannot throw — only the executions below can.
+    return sqlJson(q, params);
+  };
+  // OR-tier hits, kept apart so they rank below every AND hit.
+  let partial = [];
+  if (!needsFallback) {
     try {
-      rows = sqlJson(q, params);
+      rows = matchRows(ftsTerms);
     } catch (e) {
       if (!ftsRebuildTried && isFtsCorruption(e) && typeof sqlRun === 'function') {
         ftsRebuildTried = true;
         try {
           sqlRun("INSERT INTO observations_fts(observations_fts) VALUES('rebuild')");
-          rows = sqlJson(q, params);
+          rows = matchRows(ftsTerms);
           ftsRepaired = true;
         } catch {
           rows = null;
@@ -198,62 +203,36 @@ function search(deps, args) {
         rows = null;
       }
     }
-  }
 
-  if (!rows || rows.length === 0) {
-    // Degradation tier 2: same extracted terms joined with OR (bm25-ranked).
-    // Multi-word natural-language queries that no single memory satisfies as a
-    // Full AND conjunction still recall the best partial matches — FTS5's
-    // Implicit AND made e.g. "lapis mcp architecture design decisions" a
-    // Guaranteed zero-hit. Only multi-term clean queries degrade here: a
-    // Single term's OR is identical to its AND, and queries with no usable
-    // Terms never reach this path (needsFallback routes them straight to LIKE below).
-    // (rows here is null/undefined on FTS error/skip, or [] on a successful
-    // Zero-hit query — both should attempt the OR tier, so don't test !rows.)
-    const terms = String(ftsTerms).split(' ').filter(Boolean);
-    if (!needsFallback && terms.length > 1) {
+    // Tier 2: the same terms joined with OR, so one weak full match cannot hide
+    // better partial ones. A single term's OR is identical to its AND.
+    const terms = ftsTerms.split(' ').filter(Boolean),
+      found = rows ? rows.length : 0;
+    if (found < limit && terms.length > 1) {
       try {
-        let q = `
-          SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at, o.content,
-                 snippet(observations_fts, 0, '»', '«', '…', 32) as snippet,
-                 rank,
-                 ${TRUST_RECALL_SUBQ.trustScore} as trust_score,
-                 ${TRUST_RECALL_SUBQ.recallCount} as recall_count,
-                 ${TRUST_RECALL_SUBQ.usefulCount} as useful_count
-          FROM observations o
-          JOIN observations_fts fts ON o.id = fts.rowid
-          WHERE observations_fts MATCH ?
-            AND o.deleted_at IS NULL
-            AND (o.expires_at IS NULL OR o.expires_at > datetime('now'))
-        `;
-        const orParams = [terms.join(' OR ')];
-        if (project) {
-          q += " AND (o.project = ? COLLATE NOCASE OR o.scope = 'personal')";
-          orParams.push(project);
-        }
-        if (type) {
-          q += ' AND o.type = ?';
-          orParams.push(type);
-        }
-        if (scope) {
-          q += ' AND o.scope = ?';
-          orParams.push(scope);
-        }
-        q += ' ORDER BY rank LIMIT ?';
-        orParams.push(poolSize(limit));
-        rows = sqlJson(q, orParams);
-        if (rows && rows.length > 0) {
-          degraded = 'or';
-        }
+        const seen = new Set((rows || []).map((r) => r.id));
+        partial = (matchRows(terms.join(' OR ')) || []).filter((r) => !seen.has(r.id));
       } catch {
-        rows = null;
+        partial = [];
+      }
+      if (found === 0) {
+        degraded = partial.length > 0 ? 'or' : null;
+      } else {
+        // Beside a full match a partial one is a pointer: most of the words, no
+        // session logs (they mention everything), and the snippet instead of the text.
+        partial = partial
+          .filter(
+            (r) => matchesMost(`${r.title} ${r.content}`, terms) && (type || !CONTEXT.EXCLUDED_TYPES.includes(r.type)),
+          )
+          .map(({ content: _content, ...r }) => ({ ...r, partial: true }));
       }
     }
+  }
 
+  if ((!rows || rows.length === 0) && partial.length === 0) {
     // LIKE tier (phrase substring) only when the FTS tiers came up empty —
     // It must not overwrite OR-tier hits.
-    if (!rows || rows.length === 0) {
-      let q = `
+    let q = `
       SELECT o.id, o.title, o.type, o.project, o.scope, o.topic_key, o.created_at, o.content,
              '' as snippet, 0 as rank,
              ${TRUST_RECALL_SUBQ.trustScore} as trust_score,
@@ -264,31 +243,30 @@ function search(deps, args) {
         AND o.deleted_at IS NULL
         AND (o.expires_at IS NULL OR o.expires_at > datetime('now'))
     `;
-      // Escape the ESCAPE character itself first, then the LIKE wildcards,
-      // So a trailing "\" in the query can't escape the wildcard markers.
-      const like = `%${query.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}%`;
-      const params = [like, like];
-      if (project) {
-        q += " AND (o.project = ? COLLATE NOCASE OR o.scope = 'personal')";
-        params.push(project);
-      }
-      if (type) {
-        q += ' AND o.type = ?';
-        params.push(type);
-      }
-      if (scope) {
-        q += ' AND o.scope = ?';
-        params.push(scope);
-      }
-      q += ' ORDER BY o.created_at DESC LIMIT ?';
-      params.push(poolSize(limit));
-      rows = sqlJson(q, params);
+    // Escape the ESCAPE character itself first, then the LIKE wildcards,
+    // So a trailing "\" in the query can't escape the wildcard markers.
+    const like = `%${query.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}%`;
+    const params = [like, like];
+    if (project) {
+      q += " AND (o.project = ? COLLATE NOCASE OR o.scope = 'personal')";
+      params.push(project);
     }
+    if (type) {
+      q += ' AND o.type = ?';
+      params.push(type);
+    }
+    if (scope) {
+      q += ' AND o.scope = ?';
+      params.push(scope);
+    }
+    q += ' ORDER BY o.created_at DESC LIMIT ?';
+    params.push(poolSize(limit));
+    rows = sqlJson(q, params);
   }
 
-  const candidateRows = rows ? rows.length : 0,
+  const candidateRows = (rows ? rows.length : 0) + partial.length,
     capped = candidateRows >= maxRows,
-    ranked = rankObservations(rows, query)
+    ranked = [...rankObservations(rows || [], query), ...rankObservations(partial, query)]
       .slice(0, limit)
       .map((r) => withContent(r, searchCfg.content_chars));
 
@@ -321,11 +299,7 @@ function search(deps, args) {
   if (sessionId && ranked.length > 0) {
     insertRecallLog(
       { sqlRun },
-      ranked.map((r) => ({
-        memoryId: r.id,
-        sessionId,
-        query,
-      })),
+      ranked.filter((r) => !r.partial).map((r) => ({ memoryId: r.id, sessionId, query })),
     );
   }
 

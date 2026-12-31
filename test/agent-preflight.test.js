@@ -83,6 +83,18 @@ test('loads notification preferences', () => {
     expect(['medium', 'high']).toContain(result.risk);
   });
 
+  it('returns every requested code item, not only the first five', () => {
+    const extra = path.join(tmpRepo, 'src', 'widgets.js');
+    fs.writeFileSync(
+      extra,
+      Array.from({ length: 8 }, (_, i) => `export function renderWidget${i}() {\n  return 'widget';\n}\n`).join('\n'),
+    );
+    run(`index-repo --path "${tmpRepo}" --name ${repoName}`);
+    const result = run(`preflight --repo ${repoName} --task "render widget" --code-limit 8`);
+    expect(result.evidence.code_results_considered).toBeGreaterThan(5);
+    expect(result.likely_existing_code).toHaveLength(result.evidence.code_results_considered);
+  });
+
   it('accepts a positional task for the CLI shorthand', () => {
     const result = run(`preflight --repo ${repoName} "add notification preferences"`);
 
@@ -123,6 +135,8 @@ test('loads notification preferences', () => {
       const found = run(`preflight --repo ${repoName} --task "notification preferences"`).relevant_docs;
       expect(found.length).toBeGreaterThan(0);
       expect(found.every((d) => d.repo === `z-own-${repoName}`)).toBe(true);
+      const asked = run(`preflight --repo ${repoName} --task "How do notification-preferences work? (prefs.md)"`);
+      expect(asked.relevant_docs.map((d) => d.repo)).toContain(`z-own-${repoName}`);
     } finally {
       fs.rmSync(other, { recursive: true, force: true });
     }

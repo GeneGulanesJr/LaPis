@@ -232,3 +232,62 @@ describe('doc-indexer: reindex', () => {
     expect(typeof r.code_blocks).toBe('number');
   });
 });
+
+describe('doc-indexer: plain questions and whole sections', () => {
+  const fs = require('fs'),
+    os = require('os'),
+    dbModule = require('../db'),
+    repos = require('../src/doc-index/repos'),
+    analytics = require('../src/doc-index/analytics'),
+    long = `zebra ${'filler words here '.repeat(200)}end`;
+  let root, db, repoId;
+
+  const search = (query, opts) => analytics.searchDocs(db, repoId, query, opts);
+
+  beforeAll(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-docq-'));
+    fs.writeFileSync(path.join(root, 'both.md'), '# Both\n\nRun the simulation for a re-port in config.json.\n');
+    fs.writeFileSync(path.join(root, 'one.md'), '# One\n\nsimulation simulation simulation\n');
+    fs.writeFileSync(path.join(root, 'two.md'), '# Two\n\nsimulation simulation config config\n');
+    fs.writeFileSync(path.join(root, 'long.md'), `# Long\n\n${long}\n`);
+    dbModule.ensureDb();
+    db = dbModule.getDb();
+    await repos.indexDocs(db, root, 'docquestions');
+    repoId = db.prepare("SELECT id FROM doc_repos WHERE name = 'docquestions'").get().id;
+  });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('answers questions with punctuation', () => {
+    for (const query of ['How do I run a simulation?', 'the "simulation"', "what's the re-port rule?", 'config.json']) {
+      expect(search(query).results.length, query).toBeGreaterThan(0);
+    }
+  });
+
+  it('puts full matches first, then only sections with most of the words, and marks an OR-only result', () => {
+    const titles = (query, opts) => search(query, opts).results.map((r) => r.title);
+    expect(titles('simulation config port')).toEqual(['Both', 'Two']);
+    expect(search('simulation config port').degraded).toBeUndefined();
+    expect(titles('simulation config port', { limit: 1 })).toEqual(['Both']);
+    // Nothing has every word: whoever asked gets the partial matches, a prompt that did not ask gets the close ones.
+    expect(search('simulation config nowhere').degraded).toBe('or');
+    expect(titles('simulation config nowhere').sort()).toEqual(['Both', 'One', 'Two']);
+    expect(titles('simulation config nowhere', { closeOnly: true }).sort()).toEqual(['Both', 'Two']);
+    expect(titles('simulation missing nowhere', { closeOnly: true })).toEqual([]);
+  });
+
+  it('does not error on a query without a usable word', () => {
+    for (const query of ['CI', 'how to', '"?', '']) {
+      expect(search(query).error, query).toBeUndefined();
+    }
+  });
+
+  it('returns a long section whole, or cut to opts.limit', () => {
+    const { id } = search('zebra').results[0],
+      whole = analytics.getSectionContent(db, repoId, id),
+      cut = analytics.getSectionContent(db, repoId, id, { limit: 100 });
+    expect(whole.content).toContain(long);
+    expect(whole).toMatchObject({ truncated: false, content_length: whole.content.length });
+    expect(cut.content).toHaveLength(100);
+    expect(cut).toMatchObject({ truncated: true, content_length: whole.content_length });
+  });
+});

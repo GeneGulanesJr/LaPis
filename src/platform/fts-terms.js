@@ -36,4 +36,10 @@ function extractFtsTerms(query) {
   return unique.slice(0, configured > 0 ? configured : DEFAULT_TERMS).join(' ');
 }
 
-module.exports = { extractFtsTerms };
+/** Whether a text contains more than half of the terms: the bar for a partial match worth showing unasked. */
+function matchesMost(text, terms) {
+  const words = new Set(text.toLowerCase().match(/[a-z0-9]+/g));
+  return terms.filter((term) => words.has(term)).length > terms.length / 2;
+}
+
+module.exports = { extractFtsTerms, matchesMost };
