@@ -329,6 +329,35 @@ describe('config.js', () => {
     }
   });
 
+  it('with a broken config every hook skips its event with one line on stderr', () => {
+    const { spawnSync } = require('child_process'),
+      home = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lapis-broken-hooks-')),
+      memoryDir = path.join(home, '.pi', 'memory'),
+      hook = (args, payload) =>
+        spawnSync(process.execPath, [path.join(__dirname, '..', 'memory-store.js'), ...args], {
+          encoding: 'utf8',
+          env: { ...process.env, LAPIS_HOME: home },
+          input: JSON.stringify({ session_id: 's1', cwd: home, prompt: 'fix the parser', ...payload }),
+        });
+    try {
+      fs.mkdirSync(memoryDir, { recursive: true });
+      fs.writeFileSync(path.join(memoryDir, 'config.jsonc'), '{"db_path": ');
+      for (const run of [
+        hook(['claude-code', 'hook', 'SessionStart'], { source: 'startup' }),
+        hook(['claude-code', 'hook', 'UserPromptSubmit']),
+        hook(['claude-code', 'hook', 'Stop']),
+        hook(['hermes', 'hook'], { hook_event_name: 'on_session_start' }),
+        hook(['hermes', 'hook'], { hook_event_name: 'pre_llm_call', extra: { user_message: 'hello' } }),
+      ]) {
+        expect(run).toMatchObject({ status: 0, stdout: '' });
+        expect(run.stderr).toMatch(/^[^\n]*config\.jsonc: line 1, column \d+: [^\n]*\n$/);
+      }
+      expect(fs.readdirSync(memoryDir)).toEqual(['config.jsonc']);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   describe('LAPIS_HOME env override', () => {
     const CONFIG_REAL = require.resolve('../config'),
       ORIGINAL_LAPIS = process.env.LAPIS_HOME,

@@ -164,6 +164,8 @@ async function runHook(argv, opts = {}) {
       }
 
       try {
+        // With a broken config.jsonc LaPis does not know its database: skip the event.
+        require('../../config').getConfig();
         output = await handler({
           payload,
           dispatch,
