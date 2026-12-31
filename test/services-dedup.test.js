@@ -93,6 +93,64 @@ describe('services/dedup: checkDuplicate', () => {
   });
 });
 
+describe('services/dedup: checkDuplicate (real database)', () => {
+  const fs = require('fs'),
+    os = require('os'),
+    path = require('path'),
+    db = require('../db');
+  let tempDir, minutes;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-dedup-'));
+    minutes = 0;
+    db.resetDb();
+    db.createDb({ db_path: path.join(tempDir, 'memory.db') });
+  });
+
+  afterEach(() => {
+    db.resetDb();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  // Each saved memory is newer than the one before.
+  const save = (title, { type = 'decision', project = 'p' } = {}) =>
+      db.sqlJson(
+        "INSERT INTO observations (session_id, type, title, content, project, created_at) VALUES (1, ?, ?, 'x', ?, datetime('now', '-1 year', ?)) RETURNING id",
+        [type, title, project, `+${++minutes} minutes`],
+      )[0].id,
+    check = (title, type = 'decision', project = 'p') =>
+      checkDuplicate({ sqlJson: db.sqlJson }, title, type, project, null).potential_duplicates;
+
+  it('finds an old duplicate behind many newer memories of the project', () => {
+    const old = save('Use SQLite with WAL for the shared database');
+    save('Use SQLite with WAL for the shared database', { project: 'other' });
+    save('Use SQLite with WAL for the shared database', { type: 'bugfix' });
+    for (let i = 0; i < 60; i++) {
+      save(`Unrelated note ${i} about the installer`);
+    }
+    expect(check('Use SQLite with WAL for the shared database')).toMatchObject([{ id: old, similarity: 1 }]);
+    expect(check('Use SQLite in WAL mode for the shared database').map((d) => d.id)).toEqual([old]);
+    expect(check('Use Postgres with replicas for the analytics cluster')).toEqual([]);
+  });
+
+  it('names the most similar titles first, and at most 20', () => {
+    const exact = save('Bench round 7: search ranking');
+    for (let i = 0; i < 40; i++) {
+      save(`Bench round ${100 + i}: search ranking`);
+    }
+    const matches = check('Bench round 7: search ranking');
+    expect(matches).toHaveLength(20);
+    expect(matches[0]).toMatchObject({ id: exact, similarity: 1 });
+  });
+
+  it('compares letters of every alphabet', () => {
+    const russian = save('Исправил ошибку поиска в auth.js');
+    // Only "auth.js" is the same.
+    expect(check('Добавил новый тест для auth.js')).toEqual([]);
+    expect(check('Исправил ошибки поиска в auth.js').map((d) => d.id)).toEqual([russian]);
+  });
+});
+
 describe('services/dedup: markDuplicate', () => {
   it('should require source and target', () => {
     const deps = {

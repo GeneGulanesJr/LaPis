@@ -1,19 +1,35 @@
 const { DEDUP, RESULT_LIMITS } = require('../../constants'),
   { getConfig } = require('../../config');
 
+const lettersOf = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+function trigrams(s) {
+  const t = new Set(),
+    lower = lettersOf(s);
+  for (let i = 0; i <= lower.length - 3; i++) {
+    t.add(lower.slice(i, i + 3));
+  }
+  return t;
+}
+
+/** False as soon as a title misses too many of the wanted trigrams to reach the threshold: far cheaper than its score. */
+function canReach(threshold, wanted, title) {
+  const lower = lettersOf(title),
+    total = lower.length - 2;
+  let misses = 0;
+  for (let i = 0; i < total; i++) {
+    if (!wanted.has(lower.slice(i, i + 3)) && (total - ++misses) / wanted.size < threshold) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function trigramOverlap(a, b) {
-  const trigrams = (s) => {
-      const t = new Set(),
-        lower = s.toLowerCase().replace(/[^a-z0-9]/g, '');
-      for (let i = 0; i <= lower.length - 3; i++) {
-        t.add(lower.slice(i, i + 3));
-      }
-      return t;
-    },
-    ta = trigrams(a),
+  const ta = trigrams(a),
     tb = trigrams(b);
   if (ta.size === 0 && tb.size === 0) {
-    // No [a-z0-9] trigrams (CJK, emoji, very short): only identical titles count as a match (#379).
+    // No trigrams (emoji, very short): only identical titles count as a match (#379).
     return a.trim().toLowerCase() === b.trim().toLowerCase() ? 1.0 : 0.0;
   }
   if (ta.size === 0 || tb.size === 0) {
@@ -48,13 +64,12 @@ function checkDuplicate(deps, title, type, project, topicKey) {
   } else {
     q += ' ORDER BY created_at DESC';
   }
-  q += ` LIMIT ${RESULT_LIMITS.DEDUP_CANDIDATES}`;
   {
-    const candidates = sqlJson(q, params),
+    const wanted = trigrams(title),
       duplicates = [],
       warningThreshold = getConfig().dedup.warning_threshold;
-    for (const c of candidates) {
-      const score = trigramOverlap(title, c.title);
+    for (const c of sqlJson(q, params)) {
+      const score = canReach(warningThreshold, wanted, c.title) ? trigramOverlap(title, c.title) : 0;
       if (score >= warningThreshold) {
         duplicates.push({
           id: c.id,
@@ -64,7 +79,9 @@ function checkDuplicate(deps, title, type, project, topicKey) {
         });
       }
     }
-    return { potential_duplicates: duplicates };
+    // The most similar first; equal ones keep the order of the query.
+    duplicates.sort((a, b) => b.similarity - a.similarity);
+    return { potential_duplicates: duplicates.slice(0, RESULT_LIMITS.DEDUP_MATCHES) };
   }
 }
 
