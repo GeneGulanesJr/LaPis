@@ -8,6 +8,7 @@ import path from 'node:path';
 import { renderCompactToolResult } from './render';
 import { getContextBudget } from '../../../src/hooks-engine/context-builder.js';
 import { CODE_MODES, CODE_MODE_TO_COMMAND, codeHelpBody } from '../../../src/platform/tool-catalog.js';
+import { relativePaths } from '../../../src/platform/relative-paths.js';
 
 interface CodeDeps {
   mem: typeof mem;
@@ -57,7 +58,8 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
       ),
       token_budget: Type.Optional(
         Type.Number({
-          description: 'Token budget for ranked-context (default: the context budget, config.context.token_budget)',
+          description:
+            'Token budget for ranked-context and source (default: the context budget, config.context.token_budget)',
         }),
       ),
       scope: Type.Optional(Type.String({ description: 'Subdirectory scope' })),
@@ -157,6 +159,9 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
                 tokenBudget = params.token_budget || budget.token_budget;
               args['token-budget'] = String(tokenBudget);
               args.top = String(top || 20);
+            }
+            if (cmd === 'get-code-source' && params.token_budget) {
+              args['token-budget'] = String(params.token_budget);
             }
             if (params.scope) {
               args.scope = params.scope;
@@ -285,14 +290,17 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
               return toolTextResult(`Error: ${result.error}`, result ?? {}, true);
             }
 
-            const response = buildCodeToolResponse(mode, result ?? {}, top);
+            const response = buildCodeToolResponse(mode, relativePaths(result, repoMatch.path), top);
             let fmt: string | undefined | null;
             try {
               fmt = deps.formatCodeResult(mode, response.formatPayload);
             } catch {
               fmt = '';
             }
-            return toolTextResult(`${fmt || `No ${mode} results found.`}${response.metaWarning}`, response.details);
+            return toolTextResult(
+              `${fmt || `No ${mode} results found.`}\nPaths are relative to ${repoMatch.path}${response.metaWarning}`,
+              response.details,
+            );
           }
         }
       } catch (err) {
@@ -440,7 +448,7 @@ function validateCodeParams(mode: string, params: Record<string, any>): string |
     return `${mode} requires --task.\n\nExample:\nmemory-code ${mode} --repo ${params.repo || '<repo>'} --task "add notification preferences"`;
   }
 
-  if (['callers', 'callees', 'blast-radius', 'complexity'].includes(mode) && !params.symbol) {
+  if (['source', 'callers', 'callees', 'blast-radius', 'complexity'].includes(mode) && !params.symbol) {
     return `${mode} requires --symbol.\n\nExample:\nmemory-code ${mode} --repo ${params.repo || '<repo>'} --symbol <symbol>`;
   }
 

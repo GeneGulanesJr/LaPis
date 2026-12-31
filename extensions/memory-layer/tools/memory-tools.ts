@@ -13,6 +13,58 @@ interface MemoryDeps {
   trustIcon: typeof trustIcon;
 }
 
+/** One memory as text: content, expiry, edit history and relations. */
+function renderMemory(result: any): string {
+  const lines = [
+      `## #${result.id} — ${result.title}`,
+      `Type: ${result.type} | Scope: ${result.scope} | Project: ${result.project}`,
+      '',
+      result.content,
+    ],
+    versions = (() => {
+      if (result.expires_at) {
+        const expMs = Date.parse(`${String(result.expires_at).replace(' ', 'T')}Z`);
+        if (Number.isFinite(expMs)) {
+          const msLeft = expMs - Date.now();
+          if (msLeft <= 0) {
+            lines.push('', `⏰ Status: EXPIRED (${result.expires_at})`);
+          } else {
+            const days = Math.floor(msLeft / 86400000),
+              hours = Math.floor((msLeft % 86400000) / 3600000),
+              countdown = days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h` : `${Math.floor(msLeft / 60000)}m`,
+              icon = days < 3 ? '⏰' : '🕒';
+            lines.push('', `${icon} Expires: ${result.expires_at} (in ${countdown})`);
+          }
+        } else {
+          lines.push('', `⏰ Expires: ${result.expires_at}`);
+        }
+      }
+
+      return (result.versions as any[]) || [];
+    })(),
+    relations = (() => {
+      if (versions.length > 0) {
+        lines.push('', '## Edit History');
+        for (const v of versions) {
+          lines.push(`- **${v.field}** changed (${v.created_at}):`);
+          lines.push(`  from: ${String(v.old_value).slice(0, 100)}`);
+          lines.push(`  to:   ${String(v.new_value).slice(0, 100)}`);
+        }
+      }
+
+      return (result.relations as any[]) || [];
+    })();
+  if (relations.length > 0) {
+    lines.push('', '## Relations');
+    for (const rel of relations) {
+      const otherId = rel.source_id === result.id ? rel.target_id : rel.source_id,
+        icon = rel.relation === 'supersedes' ? '⚡' : rel.relation === 'duplicate' ? '📋' : '🔗';
+      lines.push(`- ${icon} ${rel.relation} → #${otherId} (confidence: ${(rel.confidence * 100).toFixed(0)}%)`);
+    }
+  }
+  return lines.join('\n');
+}
+
 export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
   pi.registerTool({
     name: 'memory-save',
@@ -325,7 +377,7 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
               : r.snippet
                 ? `  ${r.snippet}`
                 : '';
-          return `- [#${r.id}] [${r.type}] ${r.title}${score}${trust}${relationNote}${body ? `\n${body}` : ''}`;
+          return `- [#${r.id}] [${r.type}] ${r.title}${score}${trust}${relationNote}${r.partial ? ' (partial match: memory-get for the text)' : ''}${body ? `\n${body}` : ''}`;
         });
 
         return normalizeToolResult({
@@ -345,9 +397,10 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
   pi.registerTool({
     name: 'memory-get',
     label: 'Get Memory',
-    description: 'Get full memory details by ID.',
+    description: 'Get full memory details by ID: one with id, or several at once with ids.',
     parameters: Type.Object({
-      id: Type.Number({ description: 'Memory ID' }),
+      id: Type.Optional(Type.Number({ description: 'Memory ID' })),
+      ids: Type.Optional(Type.Array(Type.Number(), { description: 'Several memory IDs in one call' })),
       allow_cross_project: Type.Optional(
         Type.Boolean({
           description: 'Return full content even when the memory belongs to a different project.',
@@ -358,98 +411,39 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
     renderResult: renderCompactToolResult,
     async execute(_id, params, _signal, _onUpdate, _ctx) {
       try {
-        const result = await deps.mem('get', { id: String(params.id) }),
-          id = !(!result || result.error) ? parseInt(String(params.id), 10) : undefined;
-        if (!result || result.error) {
-          return { content: [{ type: 'text', text: `Memory #${params.id} not found.` }], details: {}, isError: true };
+        const ids = [params.id, ...(params.ids || [])].filter((id) => id !== undefined && id !== null),
+          result: any = ids.length > 0 ? await deps.mem('get', { id: ids.join(',') }) : null,
+          // One id returns the memory itself, several return { memories, errors }.
+          memories: any[] = result?.memories || (result && !result.error ? [result] : []),
+          current = deps.state.currentProject,
+          isForeign = (m: any) =>
+            current && m.scope === 'project' && m.project && m.project !== current && !params.allow_cross_project,
+          readable = memories.filter((m) => !isForeign(m));
+        for (const m of memories) {
+          deps.state.pendingRecallFeedback?.delete(Number(m.id));
         }
-        if (deps.state.pendingRecallFeedback?.has(id)) {
-          deps.state.pendingRecallFeedback.delete(id);
+        if (memories.length === 0) {
+          const text = ids.length > 0 ? `Memory #${ids.join(', #')} not found.` : 'memory-get requires id or ids.';
+          return { content: [{ type: 'text', text }], details: {}, isError: true };
         }
-        if (
-          deps.state.currentProject &&
-          result.scope === 'project' &&
-          result.project &&
-          result.project !== deps.state.currentProject &&
-          !params.allow_cross_project
-        ) {
+        const texts = [
+          ...memories.map((m) =>
+            isForeign(m)
+              ? `Memory #${m.id} belongs to project "${m.project}", not current project "${current}". ` +
+                'Search current project memory first, or retry with allow_cross_project=true if this cross-project memory is intentional.'
+              : renderMemory(m),
+          ),
+          ...(result.errors || []).map((e: any) => `Memory #${e.id}: ${e.error}`),
+        ];
+        if (readable.length === 0) {
+          const [{ id, title, type, scope, project }] = memories;
           return {
-            content: [
-              {
-                type: 'text',
-                text:
-                  `Memory #${result.id} belongs to project "${result.project}", not current project "${deps.state.currentProject}". ` +
-                  'Search current project memory first, or retry with allow_cross_project=true if this cross-project memory is intentional.',
-              },
-            ],
-            details: {
-              id: result.id,
-              title: result.title,
-              type: result.type,
-              scope: result.scope,
-              project: result.project,
-              current_project: deps.state.currentProject,
-            },
+            content: [{ type: 'text', text: texts.join('\n\n') }],
+            details: { id, title, type, scope, project, current_project: current },
             isError: true,
           };
         }
-        const lines = [
-            `## #${result.id} — ${result.title}`,
-            `Type: ${result.type} | Scope: ${result.scope} | Project: ${result.project}`,
-            '',
-            result.content,
-          ],
-          versions = (() => {
-            if (result.expires_at) {
-              const expMs = Date.parse(`${String(result.expires_at).replace(' ', 'T')}Z`);
-              if (Number.isFinite(expMs)) {
-                const msLeft = expMs - Date.now();
-                if (msLeft <= 0) {
-                  lines.push('', `⏰ Status: EXPIRED (${result.expires_at})`);
-                } else {
-                  const days = Math.floor(msLeft / 86400000),
-                    hours = Math.floor((msLeft % 86400000) / 3600000),
-                    countdown =
-                      days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h` : `${Math.floor(msLeft / 60000)}m`,
-                    icon = days < 3 ? '⏰' : '🕒';
-                  lines.push('', `${icon} Expires: ${result.expires_at} (in ${countdown})`);
-                }
-              } else {
-                lines.push('', `⏰ Expires: ${result.expires_at}`);
-              }
-            }
-
-            return (result.versions as any[]) || [];
-          })(),
-          relations = (() => {
-            if (versions.length > 0) {
-              lines.push('', '## Edit History');
-              for (const v of versions) {
-                lines.push(`- **${v.field}** changed (${v.created_at}):`);
-                lines.push(`  from: ${String(v.old_value).slice(0, 100)}`);
-                lines.push(`  to:   ${String(v.new_value).slice(0, 100)}`);
-              }
-            }
-
-            return (result.relations as any[]) || [];
-          })();
-        if (relations.length > 0) {
-          lines.push('', '## Relations');
-          for (const rel of relations) {
-            const otherId = rel.source_id === parseInt(String(params.id), 10) ? rel.target_id : rel.source_id,
-              icon = rel.relation === 'supersedes' ? '⚡' : rel.relation === 'duplicate' ? '📋' : '🔗';
-            lines.push(`- ${icon} ${rel.relation} → #${otherId} (confidence: ${(rel.confidence * 100).toFixed(0)}%)`);
-          }
-        }
-        return {
-          content: [
-            {
-              type: 'text',
-              text: lines.join('\n'),
-            },
-          ],
-          details: result ?? {},
-        };
+        return { content: [{ type: 'text', text: texts.join('\n\n') }], details: result };
       } catch (err) {
         return {
           content: [{ type: 'text', text: `Unexpected error: ${err instanceof Error ? err.message : String(err)}` }],
@@ -691,8 +685,9 @@ export function registerMemoryTools(pi: ExtensionAPI, deps: MemoryDeps) {
 
         const lines = observations.map((o: any) => {
             const trust = deps.trustIcon(o.trust_score),
-              trunc = o._truncated ? '…' : '';
-            return `- [#${o.id}] [${o.type}] ${o.title}${trust}${trunc}`;
+              trunc = o._truncated ? ' (shortened: memory-get for all of it)' : '',
+              body = String(o.content || '').replace(/^/gm, '  ');
+            return `- [#${o.id}] [${o.type}] ${o.title}${trust}${trunc}${body.trim() ? `\n${body}` : ''}`;
           }),
           totalMemories = result.stats?.total_memories ?? observations.length,
           budgetStats = result.stats?.budget_tokens
