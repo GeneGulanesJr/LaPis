@@ -377,6 +377,25 @@ describe('rich context injection', () => {
     expect(deps.state.currentProject).toBe('netcrawl');
   });
 
+  test('keeps the project that LAPIS_PROJECT_KEY names, also inside an indexed repo', async () => {
+    process.env.LAPIS_PROJECT_KEY = 'User:Alice';
+    try {
+      const deps = buildDeps({
+          state: { currentProject: 'user:alice', injected: {}, sessionId: 1 },
+          getKnownRepos: vi.fn().mockResolvedValue([{ name: 'TestRepo', path: process.cwd() }]),
+        }),
+        handler = extractHandler(deps),
+        projects = () => deps.mem.mock.calls.filter(([, args]) => 'project' in args).map(([, args]) => args.project);
+      await handler({ prompt: 'why fts5' }, { cwd: process.cwd() });
+      await handler({ prompt: 'and ranking?' }, { cwd: process.cwd() });
+
+      expect(deps.state.currentProject).toBe('user:alice');
+      expect(new Set(projects())).toEqual(new Set(['user:alice']));
+    } finally {
+      delete process.env.LAPIS_PROJECT_KEY;
+    }
+  });
+
   test('does not self-heal to a parent repo when cwd is inside a nested child repo', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-self-heal-nested-')),
       parentDir = path.join(root, 'work'),

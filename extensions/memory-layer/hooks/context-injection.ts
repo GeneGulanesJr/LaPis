@@ -138,7 +138,12 @@ export function registerBeforeAgentStart(pi: ExtensionAPI, deps: ContextDeps) {
       isNewProject = (() => {
         // Self-heal stale session-start project key when path-resolved repo name differs.
         // Context for this turn was fetched with the stale key; counts catch up next turn.
-        if (cwdRepo && cwdRepo.name.toLowerCase() !== (deps.state.currentProject || '').toLowerCase()) {
+        // A key set by hand is never stale: it keeps people apart who share a repo.
+        if (
+          cwdRepo &&
+          !process.env.LAPIS_PROJECT_KEY?.trim() &&
+          cwdRepo.name.toLowerCase() !== (deps.state.currentProject || '').toLowerCase()
+        ) {
           deps.state.currentProject = cwdRepo.name;
         }
 
