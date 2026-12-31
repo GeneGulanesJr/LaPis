@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   realStateStore = require('../../src/claude-code/state-store'),
   {
     maybeStartAutoIndex,
+    maybeRefreshCodeIndex,
     maybeRefreshDocIndex,
     describeAutoIndex,
     findRepoRoot,
@@ -197,6 +198,48 @@ describe('auto-index: maybeStartAutoIndex', () => {
   });
 });
 
+describe('auto-index: maybeRefreshCodeIndex', () => {
+  const refresh = (overrides = {}) =>
+    maybeRefreshCodeIndex({
+      cwd: path.join(repo, 'src', 'deep'),
+      repos: [{ name: 'Renamed', path: repo }],
+      config: ENABLED,
+      dir: markerDir,
+      spawnIndex: fakeSpawn(),
+      isAlive: () => false,
+      ...overrides,
+    });
+
+  test('refreshes an indexed repo by its indexed name, once per cooldown', () => {
+    const spawnIndex = fakeSpawn(),
+      t0 = Date.now();
+    expect(refresh({ spawnIndex, now: t0 }).status).toBe('started');
+    expect(refresh({ spawnIndex, now: t0 + 1000 }).status).toBe('cooldown');
+    expect(refresh({ spawnIndex, now: t0 + COOLDOWN_MS + 1 }).status).toBe('started');
+    expect(spawnIndex.calls).toHaveLength(2);
+    expect(spawnIndex.calls[0]).toMatchObject({ repoRoot: repo, name: 'Renamed', job: 'refresh' });
+    expect(spawnIndex.calls[0].logFile).toMatch(/Renamed-refresh\.log$/);
+  });
+
+  test('leaves a repo alone while its first index is still being built', () => {
+    const spawnIndex = fakeSpawn(777);
+    start({ spawnIndex });
+    expect(refresh({ spawnIndex, isAlive: (pid) => pid === 777 }).status).toBe('in-progress');
+    expect(spawnIndex.calls).toHaveLength(1);
+    expect(refresh({ spawnIndex }).status).toBe('started');
+  });
+
+  test('does nothing for an unindexed repo, a plain folder, or when disabled', () => {
+    const plain = path.join(tmp, 'plain'),
+      spawnIndex = fakeSpawn();
+    fs.mkdirSync(plain);
+    expect(refresh({ spawnIndex, repos: [] }).status).toBe('not-indexed');
+    expect(refresh({ spawnIndex, cwd: plain, repos: [{ name: 'plain', path: plain }] }).status).toBe('not-indexed');
+    expect(refresh({ spawnIndex, config: { auto_index: { enabled: false } } }).status).toBe('disabled');
+    expect(spawnIndex.calls).toHaveLength(0);
+  });
+});
+
 describe('auto-index: maybeRefreshDocIndex', () => {
   const refresh = (overrides = {}) =>
     maybeRefreshDocIndex({
@@ -213,10 +256,10 @@ describe('auto-index: maybeRefreshDocIndex', () => {
   test('indexes the docs of the whole repo, under the name of its code index', () => {
     const spawnIndex = fakeSpawn();
     expect(refresh({ spawnIndex }).status).toBe('started');
-    expect(spawnIndex.calls[0]).toMatchObject({ repoRoot: repo, name: 'myrepo', docs: true });
+    expect(spawnIndex.calls[0]).toMatchObject({ repoRoot: repo, name: 'myrepo', job: 'docs' });
     fs.rmSync(markerDir, { recursive: true });
     refresh({ spawnIndex, repos: [{ name: 'Renamed', path: repo }] });
-    expect(spawnIndex.calls[1]).toMatchObject({ repoRoot: repo, name: 'Renamed', docs: true });
+    expect(spawnIndex.calls[1]).toMatchObject({ repoRoot: repo, name: 'Renamed', job: 'docs' });
   });
 
   test('refreshes its own index at the next session after the cooldown, beside the code indexer', () => {
@@ -227,7 +270,7 @@ describe('auto-index: maybeRefreshDocIndex', () => {
     expect(refresh({ spawnIndex, now: t0 }).status).toBe('started');
     expect(refresh({ spawnIndex, docRepos, now: t0 + 1000 }).status).toBe('cooldown');
     expect(refresh({ spawnIndex, docRepos, now: t0 + COOLDOWN_MS + 1 }).status).toBe('started');
-    expect(spawnIndex.calls.map((c) => Boolean(c.docs))).toEqual([false, true, true]);
+    expect(spawnIndex.calls.map((c) => c.job)).toEqual(['index', 'docs', 'docs']);
   });
 
   test('leaves alone an index made by hand, and a name another repo uses', () => {
@@ -345,11 +388,13 @@ describe('auto-index: SessionStart integration', () => {
     expect(out.hookSpecificOutput.additionalContext).toContain('was not indexed');
   });
 
-  test('refreshes the doc index, but not when the doc indexes cannot be listed', async () => {
+  test('refreshes the code index, and the doc index unless the doc indexes cannot be listed', async () => {
     const docIndex = vi.fn(),
+      codeRefresh = vi.fn(),
       docRepos = [{ name: 'guides', path: '/elsewhere' }];
-    await run(() => null, { docIndex });
+    await run(() => null, { docIndex, codeRefresh });
     expect(docIndex).not.toHaveBeenCalled();
+    expect(codeRefresh).toHaveBeenCalledWith({ cwd: path.resolve(repo), repos: [] });
     await run(() => null, { docIndex, dispatch: async (cmd) => (cmd === 'list-doc-repos' ? { repos: docRepos } : {}) });
     expect(docIndex).toHaveBeenCalledWith({ cwd: path.resolve(repo), repos: [], docRepos });
   });

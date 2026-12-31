@@ -18,7 +18,7 @@ const { resolveCwd } = require('../../hooks-engine/project'),
   { collectContext, contextSections, fetchBrief, fetchCheckState, getClaudeCodeBudget } = require('../context-inject'),
   { renderInjection } = require('../../hooks-engine/injection'),
   { gateBaseline } = require('../../verification/gate'),
-  { maybeStartAutoIndex, maybeRefreshDocIndex, describeAutoIndex } = require('../auto-index');
+  { maybeStartAutoIndex, maybeRefreshCodeIndex, maybeRefreshDocIndex, describeAutoIndex } = require('../auto-index');
 
 /**
  * Run SessionStart.
@@ -30,6 +30,7 @@ const { resolveCwd } = require('../../hooks-engine/project'),
  * @param {Function} ctx.getKnownProjects known code+doc projects (direct mode read)
  * @param {object} ctx.stateStore        { mutateState, sweepStaleSessions }
  * @param {Function} [ctx.autoIndex]     injectable auto-index starter (defaults to maybeStartAutoIndex)
+ * @param {Function} [ctx.codeRefresh]   injectable code-index refresher (defaults to maybeRefreshCodeIndex)
  * @param {Function} [ctx.docIndex]      injectable doc-index starter (defaults to maybeRefreshDocIndex)
  * @returns {Promise<object|null>}       Claude Code JSON or null
  */
@@ -40,6 +41,7 @@ async function handleSessionStart({
   getKnownProjects,
   stateStore,
   autoIndex = maybeStartAutoIndex,
+  codeRefresh = maybeRefreshCodeIndex,
   docIndex = maybeRefreshDocIndex,
 }) {
   const source = payload.source || 'startup',
@@ -127,6 +129,7 @@ async function handleSessionStart({
   let indexNote = null;
   try {
     indexNote = describeAutoIndex(autoIndex({ cwd: resolvedCwd, repos, currentProject: project }));
+    codeRefresh({ cwd: resolvedCwd, repos });
     const listed = await dispatch('list-doc-repos', {});
     if (Array.isArray(listed?.repos)) {
       docIndex({ cwd: resolvedCwd, repos, docRepos: listed.repos });

@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Claude Code bridge: automatic background indexing of unindexed repos, and of
- * the current repo's docs.
+ * Claude Code bridge: automatic background indexing of unindexed repos, and
+ * keeping the current repo's code and doc index up to date.
  *
  * Guardrails only fire inside an indexed repo, so an unindexed repo used to be
  * silently skipped — the agent never got `memory-code` and never knew why. This
@@ -11,8 +11,8 @@
  * hook budget is never spent on indexing itself. Once the child finishes the
  * repo shows up in code_repos and every guardrail starts applying on its own.
  *
- * Each session start also spawns `lapis index-docs`, which builds the doc index
- * when it is missing and does nothing when no doc file changed.
+ * Each session start also spawns `lapis reindex-repo` and `lapis index-docs`.
+ * Both find out for themselves whether anything changed, and stop if not.
  *
  * Safety rails:
  *   - opt-out via config `auto_index.enabled: false` or env LAPIS_AUTO_INDEX=0
@@ -34,7 +34,19 @@ const fs = require('node:fs'),
   // How long a bare claim (no pid yet) is trusted before it is considered crashed.
   CLAIM_MS = 30 * 1000,
   // After a spawn, do not retry for this long unless the indexer is still alive.
-  COOLDOWN_MS = 10 * 60 * 1000;
+  COOLDOWN_MS = 10 * 60 * 1000,
+  // What each background job runs, and the suffix of its marker and log.
+  JOBS = {
+    index: { suffix: '', command: (root, name) => ['index-repo', '--path', root, '--name', name] },
+    refresh: {
+      suffix: '-refresh',
+      command: (_root, name) => ['reindex-repo', '--repo', name, '--mode', 'incremental'],
+    },
+    docs: {
+      suffix: '-docs',
+      command: (root, name) => ['index-docs', '--path', root, '--name', name, '--mode', 'incremental'],
+    },
+  };
 
 function lapisHome(env = process.env) {
   return env.LAPIS_HOME || env.HOME || env.USERPROFILE || os.homedir();
@@ -77,9 +89,9 @@ function isEnabled(config) {
   return !config || !config.auto_index || config.auto_index.enabled !== false;
 }
 
-function markerFile(dir, repoRoot, docs = false) {
+function markerFile(dir, repoRoot, job = 'index') {
   const hash = crypto.createHash('sha1').update(normalizeRepoPath(repoRoot)).digest('hex').slice(0, 16);
-  return path.join(dir, `${hash}${docs ? '-docs' : ''}.json`);
+  return path.join(dir, `${hash}${JOBS[job].suffix}.json`);
 }
 
 function readMarker(file) {
@@ -102,16 +114,14 @@ function isProcessAlive(pid) {
   }
 }
 
-/** Spawn `cli.js index-repo` (or `index-docs`) detached, logging to `logFile`. */
-function spawnDetachedIndex({ repoRoot, name, logFile, docs }) {
+/** Spawn the job's `cli.js` command detached, logging to `logFile`. */
+function spawnDetachedIndex({ repoRoot, name, logFile, job = 'index' }) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const out = fs.openSync(logFile, 'a'),
-    // The child itself finds out whether any doc file changed.
-    command = docs ? ['index-docs', '--mode', 'incremental'] : ['index-repo'];
+  const out = fs.openSync(logFile, 'a');
   try {
     const child = spawn(
       process.execPath,
-      [path.resolve(__dirname, '../../cli.js'), ...command, '--path', repoRoot, '--name', name],
+      [path.resolve(__dirname, '../../cli.js'), ...JOBS[job].command(repoRoot, name)],
       { detached: true, stdio: ['ignore', out, out], windowsHide: true },
     );
     // An async spawn failure (ENOENT etc.) must not crash the hook process.
@@ -169,6 +179,35 @@ function maybeStartAutoIndex(opts) {
 }
 
 /**
+ * Bring the code index of the repo containing `cwd` up to date in the background.
+ *
+ * @param {object} opts as maybeStartAutoIndex
+ * @returns {{status: string}} the same statuses; 'not-indexed' when there is nothing to refresh
+ */
+function maybeRefreshCodeIndex(opts) {
+  const env = opts.env || process.env;
+  try {
+    const config = opts.config || require('../../config').getConfig();
+    if (!isEnabled(config)) {
+      return { status: 'disabled' };
+    }
+    const repo = findMatchingRepo(opts.cwd, opts.repos || []);
+    if (!repo || !findRepoRoot(repo.path, env)) {
+      return { status: 'not-indexed' };
+    }
+    // A repo is listed from the moment its first index starts: leave that run alone.
+    const first = readMarker(markerFile(opts.dir || defaultMarkerDir(env), repo.path));
+    if (first && (opts.isAlive || isProcessAlive)(first.pid)) {
+      return { status: 'in-progress' };
+    }
+    return startOnce(opts, { repoRoot: repo.path, name: repo.name, job: 'refresh' });
+  } catch (e) {
+    process.stderr.write(`claude-code: code index refresh skipped: ${e instanceof Error ? e.message : String(e)}\n`);
+    return { status: 'error' };
+  }
+}
+
+/**
  * Build the doc index of the repo containing `cwd` in the background, or bring
  * it up to date.
  *
@@ -191,7 +230,7 @@ function maybeRefreshDocIndex(opts) {
     }
     const { path: repoRoot, name } = repo || { path: gitRoot, name: path.basename(gitRoot) },
       root = normalizeRepoPath(repoRoot),
-      isOurs = fs.existsSync(markerFile(opts.dir || defaultMarkerDir(env), repoRoot, true)),
+      isOurs = fs.existsSync(markerFile(opts.dir || defaultMarkerDir(env), repoRoot, 'docs')),
       // Indexing under a taken name would replace the other repo's docs, and an
       // index made by hand may leave files out on purpose.
       leaveAlone = opts.docRepos.some(
@@ -199,7 +238,7 @@ function maybeRefreshDocIndex(opts) {
           (doc.name === name && normalizeRepoPath(doc.path) !== root) ||
           (!isOurs && findMatchingRepo(doc.path, [{ path: repoRoot }])),
       );
-    return leaveAlone ? { status: 'indexed' } : startOnce(opts, { repoRoot, name, docs: true });
+    return leaveAlone ? { status: 'indexed' } : startOnce(opts, { repoRoot, name, job: 'docs' });
   } catch (e) {
     process.stderr.write(`claude-code: doc auto-index skipped: ${e instanceof Error ? e.message : String(e)}\n`);
     return { status: 'error' };
@@ -207,10 +246,10 @@ function maybeRefreshDocIndex(opts) {
 }
 
 /** Claim the marker and spawn the indexer, unless one is running or ran within the cooldown. */
-function startOnce(opts, { repoRoot, name, docs = false }) {
+function startOnce(opts, { repoRoot, name, job = 'index' }) {
   const dir = opts.dir || defaultMarkerDir(opts.env || process.env),
-    file = markerFile(dir, repoRoot, docs),
-    logFile = path.join(dir, `${name.replace(/[^\w.-]/g, '_')}${docs ? '-docs' : ''}.log`),
+    file = markerFile(dir, repoRoot, job),
+    logFile = path.join(dir, `${name.replace(/[^\w.-]/g, '_')}${JOBS[job].suffix}.log`),
     now = opts.now ?? Date.now(),
     alive = opts.isAlive || isProcessAlive,
     info = { repoRoot, name, logFile };
@@ -242,7 +281,7 @@ function startOnce(opts, { repoRoot, name, docs = false }) {
     throw e;
   }
   try {
-    const child = (opts.spawnIndex || spawnDetachedIndex)({ repoRoot, name, logFile, docs });
+    const child = (opts.spawnIndex || spawnDetachedIndex)({ repoRoot, name, logFile, job });
     fs.writeFileSync(file, JSON.stringify({ pid: child.pid || null, startedAt: now, repoRoot }));
     return { status: 'started', ...info, pid: child.pid };
   } catch (e) {
@@ -291,6 +330,7 @@ function describeAutoIndex(result) {
 
 module.exports = {
   maybeStartAutoIndex,
+  maybeRefreshCodeIndex,
   maybeRefreshDocIndex,
   describeAutoIndex,
   findRepoRoot,
