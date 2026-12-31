@@ -130,11 +130,11 @@ describe('correctness review fixes (round 2) — source-level', () => {
     expect(snippet).toMatch(/\.catch\(\s*\(err\)\s*=>/);
   });
 
-  // ── F21: context-inject logs errors on assembleContextLines failure ──
-  it('F21: buildInjectedContext logs via console.error instead of .catch(() => null)', () => {
-    const src = fs.readFileSync(require.resolve('../src/claude-code/context-inject'), 'utf8');
+  // ── F21: session-start logs errors on collectContext failure ──
+  it('F21: session-start logs via console.error instead of .catch(() => null)', () => {
+    const src = fs.readFileSync(require.resolve('../src/claude-code/handlers/session-start'), 'utf8');
     expect(src).toContain('console.error');
-    expect(src).toContain('assembleContextLines failed');
+    expect(src).toContain('collectContext failed');
     expect(src).not.toMatch(/\.catch\(\(\)\s*=>\s*null\s*\)/);
   });
 

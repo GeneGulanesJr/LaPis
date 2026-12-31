@@ -5,8 +5,7 @@
  *
  * Pure rendering core extracted from
  * extensions/memory-layer/hooks/context-injection.ts. Builds the memory-context
- * `lines` array (UNCAPPED — the adapter caps the final joined string after
- * appending preflight/coding-context/extension-hint blocks).
+ * sections; injection.js dedupes and caps them.
  *
  * Owns `extractFilePaths`, shared with preflight-assembly.
  */
@@ -17,7 +16,11 @@ const path = require('node:path'),
   { CONTEXT, RESULT_LIMITS } = require('../../constants'),
   { getConfig, DEFAULTS } = require('../../config'),
   { isNavigationPrompt } = require('./prompt-classifiers'),
-  { renderCheckState } = require('../verification/render');
+  { renderCheckState } = require('../verification/render'),
+  { flattenSections, memoryHash } = require('./injection'),
+  TOPIC_CHARS = 120,
+  // A label with nothing after it (its text is a list below) says nothing on its own.
+  MEMORY_FIELD_RE = /^\*\*(What|Why|Where|Learned)\*\*:\s*(?=\S)/i;
 
 // Small-window profile: the floors every budget field falls back to when a
 // host reports a small model window. These are the pre-modernization constants.
@@ -139,17 +142,29 @@ function truncateText(text, limit) {
   return `${text.slice(0, limit - 1).trimEnd()}…`;
 }
 
-function capInjectedContext(content, budget) {
-  const limit =
-    (budget && budget.max_injected_chars) ||
-    getContextBudget().max_injected_chars ||
-    CONTEXT.MAX_INJECTED_CONTEXT_CHARS ||
-    1800;
-  if (content.length <= limit) {
-    return content;
+/** Short fields keep their text; long ones share what is left, so a long What cannot push Learned out. */
+function fitFields(fields, limit) {
+  let parts = fields;
+  const size = () => parts.join(' ').length;
+  // Below ~80 chars per field nothing readable is left: give the room to What and Why.
+  for (const label of ['Where', 'Learned', 'Why']) {
+    if (size() > limit && limit / parts.length < 80 && parts.length > 1) {
+      parts = parts.filter((part) => !part.startsWith(`${label}: `));
+    }
   }
-
-  return `${content.slice(0, limit - 1).trimEnd()}…`;
+  if (size() <= limit) {
+    return parts.join(' ');
+  }
+  let room = limit - (parts.length - 1);
+  const fitted = [...parts];
+  parts
+    .map((part, i) => ({ part, i }))
+    .toSorted((a, b) => a.part.length - b.part.length)
+    .forEach(({ part, i }, done) => {
+      fitted[i] = truncateText(part, Math.floor(room / (parts.length - done)));
+      room -= fitted[i].length;
+    });
+  return fitted.join(' ');
 }
 
 function summarizeMemoryContent(content, snippetChars) {
@@ -159,28 +174,14 @@ function summarizeMemoryContent(content, snippetChars) {
 
   const lines = content
       .split(/\r?\n/)
-      .map((line) => line.trim())
+      .map((line) => line.replace(/\s+/g, ' ').trim())
       .filter(Boolean),
-    priority = lines.filter((line) => /^\*\*(What|Why|Where)\*\*:/i.test(line)),
-    selected = (priority.length > 0 ? priority : lines).slice(0, 3),
-    normalized = !(selected.length === 0)
-      ? selected
-          .join(' ')
-          .replace(/\*\*(What|Why|Where)\*\*:\s*/gi, '$1: ')
-          .replace(/\s+/g, ' ')
-          .trim()
-      : undefined,
-    limit =
-      !(selected.length === 0) && normalized ? positiveInt(snippetChars, getContextBudget().snippet_chars) : undefined;
-  if (selected.length === 0) {
+    fields = lines.filter((line) => MEMORY_FIELD_RE.test(line)).map((line) => line.replace(MEMORY_FIELD_RE, '$1: ')),
+    limit = positiveInt(snippetChars, 0) || getContextBudget().snippet_chars;
+  if (lines.length === 0) {
     return null;
   }
-
-  if (!normalized) {
-    return null;
-  }
-
-  return normalized.length > limit ? `${normalized.slice(0, limit - 1)}…` : normalized;
+  return fields.length > 0 ? fitFields(fields.slice(0, 4), limit) : truncateText(lines.slice(0, 3).join(' '), limit);
 }
 
 function extractFilePaths(content) {
@@ -246,9 +247,9 @@ function buildSourceLookupGuidance(repos, cwd, currentProject) {
 }
 
 /**
- * Build the memory-context lines array from a fully resolved data bag.
- * Returns string[] (UNCAPPED). The adapter appends preflight/coding-context/
- * extension-hint and then applies capInjectedContext() to the joined string.
+ * Build the memory-context sections (see injection.js) from a fully resolved
+ * data bag. The adapter adds preflight/coding-context/extension-hint sections
+ * and passes them all to renderInjection().
  *
  * @param {object} bag
  * @param {string|null} bag.promptQuery
@@ -266,7 +267,7 @@ function buildSourceLookupGuidance(repos, cwd, currentProject) {
  * @param {Array}    bag.repos              every indexed repo ({name}); the ones besides cwdRepo are listed
  * @param {object}   [bag.budget]           getContextBudget() result; defaults to the configured budget
  */
-function buildContextBlock(bag) {
+function buildContextSections(bag) {
   const {
       promptQuery,
       currentProject,
@@ -282,34 +283,33 @@ function buildContextBlock(bag) {
       checkState = null,
       repos = [],
     } = bag,
-    topicNote = topic ? ` | topic: ${topic}` : '',
+    topicNote = topic ? ` | topic: ${truncateText(String(topic).replace(/\s+/g, ' ').trim(), TOPIC_CHARS)}` : '',
     budget = bag.budget || getContextBudget(),
-    lines = ['## Memory Context (auto-loaded)', ''],
-    projectSummary = truncateText(getProjectSummary(projectDir), CONTEXT.PROJECT_SUMMARY_LENGTH || 180);
+    projectSummary = truncateText(getProjectSummary(projectDir), CONTEXT.PROJECT_SUMMARY_LENGTH || 180),
+    sections = [
+      {
+        key: 'header',
+        keep: 100,
+        always: true,
+        lines: [
+          '## Memory Context (auto-loaded)',
+          '',
+          isNewProject
+            ? `Project: **${currentProject}** | new project | ${effectiveStats?.total_memories || 0} total memories across all projects`
+            : `Project: **${currentProject}** | ${effectiveStats?.total_memories || 0} memories | ${effectiveStats?.total_personal || 0} personal preferences${topicNote}`,
+        ],
+      },
+    ],
+    project = ['### Project Context', `- Directory: \`${projectDir}\``, `- Summary: ${projectSummary}`];
 
-  if (isNewProject) {
-    lines.push(
-      `Project: **${currentProject}** | new project | ${effectiveStats?.total_memories || 0} total memories across all projects`,
-    );
-    lines.push('');
-  } else {
-    lines.push(
-      `Project: **${currentProject}** | ${effectiveStats?.total_memories || 0} memories | ${effectiveStats?.total_personal || 0} personal preferences${topicNote}`,
-    );
-    lines.push('');
-  }
-
-  lines.push('### Project Context');
-  lines.push(`- Directory: \`${projectDir}\``);
-  lines.push(`- Summary: ${projectSummary}`);
   if (cwdRepo) {
     const suppressStale = isStale && effectiveObservations.length > 0,
       staleLabel = isStale && !suppressStale ? ' (stale)' : '';
-    lines.push(
+    project.push(
       `- Code index: \`${cwdRepo.name}\` with ${cwdRepo.file_count} files / ${cwdRepo.symbol_count} symbols${staleLabel}`,
     );
   } else {
-    lines.push(`- Code index: not indexed for this project`);
+    project.push(`- Code index: not indexed for this project`);
   }
   // Name the other indexes too: an agent never queries a repo it was not told exists.
   // Skip indexes whose folder is gone (deleted temp and test repos).
@@ -317,11 +317,25 @@ function buildContextBlock(bag) {
     shownRepos = otherRepos.slice(0, 8).map((r) => `\`${r.name}\``);
   if (shownRepos.length > 0) {
     const more = otherRepos.length > shownRepos.length ? ` (+${otherRepos.length - shownRepos.length} more)` : '';
-    lines.push(`- Other code indexes (\`memory-code --repo <name>\`): ${shownRepos.join(', ')}${more}`);
+    project.push(`- Other code indexes (\`memory-code --repo <name>\`): ${shownRepos.join(', ')}${more}`);
   }
-  lines.push('');
-  // Check results go before memories: the cap cuts from the end, and a check is the judge, memory only a hint.
-  lines.push(...renderCheckState(checkState));
+  sections.push({
+    key: 'project',
+    keep: 50,
+    lines: project,
+    // Every reindex moves the counts; that alone is not worth sending again.
+    fingerprint: project.join('\n').replace(/ with \d+ files \/ \d+ symbols/, ''),
+  });
+
+  const checks = renderCheckState(checkState).filter(Boolean);
+  if (checks.length > 0) {
+    sections.push({
+      key: 'checks',
+      keep: 80,
+      lines: checks,
+      fingerprint: checks.join('\n').replace(/\d+[mhd] ago|\d+ files? (?=changed since)/g, ''),
+    });
+  }
 
   if (effectiveObservations.length > 0) {
     const navigationPrompt = isNavigationPrompt(promptQuery),
@@ -330,54 +344,74 @@ function buildContextBlock(bag) {
       injectLimit = positiveInt(
         navigationPrompt ? budget.navigation_inject_limit : budget.prompt_inject_limit,
         CONTEXT.PROMPT_INJECT_LIMIT || 1,
-      );
-    lines.push('### Prompt-Matched Memory');
-    for (const o of effectiveObservations.slice(0, injectLimit)) {
-      // Only a code link gives trust a meaning; unlinked memories carry the default score, not a signal.
-      const trust = o.linked_trust != null && o.linked_trust < 0.8 ? ' (⚠️ linked code changed since saved)' : '';
-      lines.push(`- [${o.type}] ${o.title}${trust}`);
-      const snippet = summarizeMemoryContent(o.content, budget.snippet_chars);
-      if (snippet) {
-        lines.push(`  ${snippet}`);
-      }
-      if (navigationPrompt) {
-        const filePaths = extractFilePaths(o.content);
+      ),
+      items = effectiveObservations.slice(0, injectLimit).map((o) => {
+        // Only a code link gives trust a meaning; unlinked memories carry the default score, not a signal.
+        const trust = o.linked_trust != null && o.linked_trust < 0.8 ? ' (⚠️ linked code changed since saved)' : '',
+          lines = [`- [${o.type}] ${o.title}${trust}`],
+          snippet = summarizeMemoryContent(o.content, budget.snippet_chars),
+          filePaths = navigationPrompt ? extractFilePaths(o.content) : [];
+        if (snippet) {
+          lines.push(`  ${snippet}`);
+        }
         if (filePaths.length > 0) {
           lines.push(`  Related: ${filePaths.map((p) => `\`${p}\``).join(', ')}`);
         }
-      }
-    }
-    lines.push('');
+        return { key: memoryKey(o), hash: memoryHash(o), lines };
+      });
+    sections.push({ key: 'memories', keep: 90, lines: ['### Prompt-Matched Memory'], items });
   }
 
-  // Personal preferences apply in every project, so list them in every block (#373).
+  // Personal preferences apply in every project, so list them in every session (#373).
   if (personal.length > 0 && CONTEXT.PERSONAL_INJECT_LIMIT > 0) {
-    lines.push('### Personal Preferences');
-    for (const p of personal.slice(0, CONTEXT.PERSONAL_INJECT_LIMIT)) {
-      lines.push(`- ${p.title}`);
-    }
-    lines.push('');
+    sections.push({
+      key: 'personal',
+      keep: 40,
+      lines: [
+        '### Personal Preferences',
+        ...personal.slice(0, CONTEXT.PERSONAL_INJECT_LIMIT).map((p) => `- ${p.title}`),
+      ],
+    });
   }
 
   if (crossProjectSuggestions.length > 0) {
-    lines.push('### Cross-Project Suggestions');
-    for (const s of crossProjectSuggestions) {
-      lines.push(`- [${s.type ?? '?'}] ${s.title ?? '?'} (${s.project ?? '?'})`);
-    }
-    lines.push('');
+    sections.push({
+      key: 'cross-project',
+      keep: 20,
+      lines: ['### Cross-Project Suggestions'],
+      items: crossProjectSuggestions.map((s) => ({
+        key: memoryKey(s),
+        hash: null,
+        lines: [`- [${s.type ?? '?'}] ${s.title ?? '?'} (${s.project ?? '?'})`],
+      })),
+    });
   }
 
-  lines.push('Use `memory-search` for deeper recall and `memory-save` for durable decisions.');
+  sections.push({
+    key: 'footer',
+    keep: 30,
+    lines: ['Use `memory-search` for deeper recall and `memory-save` for durable decisions.'],
+  });
 
-  return lines;
+  return sections;
+}
+
+function memoryKey(o) {
+  return `m:${o.id ?? o.title}`;
+}
+
+/** The same block as a flat lines array: no dedupe, no cap. */
+function buildContextBlock(bag) {
+  return flattenSections(buildContextSections(bag));
 }
 
 module.exports = {
+  buildContextSections,
   buildContextBlock,
+  memoryKey,
   buildSourceLookupGuidance,
   summarizeMemoryContent,
   extractFilePaths,
-  capInjectedContext,
   getContextBudget,
   CONTEXT_BUDGET_FLOOR,
   truncateText,

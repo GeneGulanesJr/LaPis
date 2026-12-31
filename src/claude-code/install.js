@@ -237,7 +237,7 @@ function hookHandler(invocation, event, { timeout, async: isAsync, ifRule, extra
 
 /**
  * The full LaPis hook configuration (issue #209 spec):
- *   - SessionStart `startup|resume|clear` and `compact` as SEPARATE matcher
+ *   - SessionStart `startup|resume|clear|fork` and `compact` as SEPARATE matcher
  *     groups (compact re-injects only; the handler branches on `source`).
  *   - PreToolUse `Read|Grep|Glob` (timeout 15), `Bash` gated per raw-search
  *     command via `if` rules, and `mcp__<name>__.*` for the memory-tool cadence.
@@ -257,7 +257,7 @@ function buildHookGroups(invocation, mcpName) {
   const h = (event, opts) => hookHandler(invocation, event, opts);
   return {
     SessionStart: [
-      { matcher: 'startup|resume|clear', hooks: [h('SessionStart', { timeout: 30 })] },
+      { matcher: 'startup|resume|clear|fork', hooks: [h('SessionStart', { timeout: 30 })] },
       { matcher: 'compact', hooks: [h('SessionStart', { timeout: 30 })] },
     ],
     UserPromptSubmit: [{ hooks: [h('UserPromptSubmit', { timeout: 30 })] }],

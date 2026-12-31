@@ -20,20 +20,18 @@
 
 const { findMatchingRepo } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
-  { isPreflightWorthyPrompt } = require('../../hooks-engine/prompt-classifiers'),
+  { isPreflightWorthyPrompt, stripNotifications } = require('../../hooks-engine/prompt-classifiers'),
   {
-    appendPreflightBlock,
+    preflightSections,
     chooseCodingContextTarget,
-    appendCodingContextBlock,
+    codingContextSection,
     unwrapAnalysisData,
   } = require('../../hooks-engine/preflight-assembly'),
-  { capInjectedContext, getContextBudget } = require('../../hooks-engine/context-builder'),
-  { collectContext, renderContextLines } = require('../context-inject'),
+  { renderInjection } = require('../../hooks-engine/injection'),
+  { collectContext, contextSections, getClaudeCodeBudget } = require('../context-inject'),
   { contextDecisionEnabled } = require('../../memory-domain/context-decision'),
   { makeMutate } = require('../state-mutate'),
-  BUDGET_MS = 30000,
-  // Claude Code delivers background-task results through UserPromptSubmit; they are not user prompts (#370).
-  TASK_NOTIFICATION_RE = /<task-notification>[\s\S]*?<\/task-notification>/g;
+  BUDGET_MS = 30000;
 
 /** Preflight dispatch for a preflight-worthy prompt (best-effort; null when skipped/failed). */
 async function fetchPreflight({ dispatch, cwdRepo, prompt }) {
@@ -41,7 +39,7 @@ async function fetchPreflight({ dispatch, cwdRepo, prompt }) {
     return { ran: false, result: null };
   }
   try {
-    const budget = getContextBudget(),
+    const budget = getClaudeCodeBudget(),
       result = await dispatch('preflight', {
         repo: cwdRepo.name,
         task: prompt,
@@ -57,20 +55,21 @@ async function fetchPreflight({ dispatch, cwdRepo, prompt }) {
 }
 
 /**
- * Append preflight + coding-context blocks (best-effort). Mutates lines.
+ * Preflight + coding-context sections (best-effort).
  * `mapCodingContext` post-processes the coding-context result (the prompt
  * filter drops paths that are not on disk).
  */
-async function appendPreflight({ lines, dispatch, cwdRepo, prompt, preflight, mapCodingContext }) {
+async function codeSections({ dispatch, cwdRepo, prompt, preflight, mapCodingContext }) {
+  const sections = [];
   if (!preflight.ran) {
-    return;
+    return sections;
   }
 
   try {
     const preflightResult = preflight.result,
       target = (() => {
         if (preflightResult && !preflightResult.error) {
-          appendPreflightBlock(lines, preflightResult);
+          sections.push(...preflightSections(preflightResult));
         }
 
         return chooseCodingContextTarget(prompt, preflightResult);
@@ -82,21 +81,22 @@ async function appendPreflight({ lines, dispatch, cwdRepo, prompt, preflight, ma
         depth: '2',
         // Scales with the budget: 5 at the small-window floor, 25 at the
         // large-context default (the engine's DEFAULT_TOP).
-        top: String(Math.max(1, getContextBudget().prompt_inject_limit) * 5),
+        top: String(Math.max(1, getClaudeCodeBudget().prompt_inject_limit) * 5),
       });
       if (codingContextResult && !codingContextResult.error) {
         const data = unwrapAnalysisData(codingContextResult);
-        appendCodingContextBlock(lines, mapCodingContext ? mapCodingContext(data) : data);
+        sections.push(codingContextSection(mapCodingContext ? mapCodingContext(data) : data));
       }
     }
   } catch {
     // Preflight/coding-context is best-effort; never block context injection.
   }
+  return sections;
 }
 
 async function run({ payload, dispatch, getKnownRepos, getKnownProjects, stateStore, isCancelled }) {
   const rawPrompt = payload.prompt || '',
-    prompt = rawPrompt.replace(TASK_NOTIFICATION_RE, '').trim();
+    prompt = stripNotifications(rawPrompt);
   if (rawPrompt && !prompt) {
     return null;
   }
@@ -150,36 +150,48 @@ async function run({ payload, dispatch, getKnownRepos, getKnownProjects, stateSt
         filtered = await filterPromptContext({ prompt, bag, preflight: preflight.result, baseDirs });
       if (filtered) {
         bag = filtered.bag;
-        preflight.result = filtered.preflight;
+        // The filter judges code and memories only: leave out what it did not judge.
+        preflight.result = filtered.preflight && {
+          ...filtered.preflight,
+          similar_past_tasks: [],
+          relevant_docs: [],
+        };
         mapCodingContext = (data) => prefilterCodingContext(data, baseDirs);
       }
     }
 
-    const lines = bag ? renderContextLines(bag) : [];
-
     // Preflight / coding context (best-effort, timeout-safe).
-    await appendPreflight({ lines, dispatch, cwdRepo, prompt, preflight, mapCodingContext });
+    const sections = [
+      ...(bag ? contextSections(bag) : []),
+      ...(await codeSections({ dispatch, cwdRepo, prompt, preflight, mapCodingContext })),
+    ];
 
     if (isCancelled?.()) {
       return null;
     }
 
-    // Routed through mutateState so parallel memory-tool hooks cannot be
-    // Clobbered by an unlocked load/save (#228).
-    const mutate = makeMutate(stateStore, claudeSessionId);
-    await mutate((s) => {
+    // Rendered under the state lock: two hooks at once must not both send the
+    // same memory, nor clobber each other's record (#228).
+    let additionalContext = null;
+    await makeMutate(
+      stateStore,
+      claudeSessionId,
+    )((s) => {
       if (isCancelled?.()) {
         return;
       }
-      s.hasInjectedContext = true;
+      s.injected ||= {};
+      additionalContext = renderInjection({
+        sections,
+        limit: getClaudeCodeBudget().max_injected_chars,
+        record: s.injected,
+      });
     });
 
     if (isCancelled?.()) {
       return null;
     }
 
-    const budget = bag?.budget || getContextBudget(),
-      additionalContext = capInjectedContext(lines.join('\n'), budget);
     if (!additionalContext) {
       return null;
     }

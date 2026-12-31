@@ -27,7 +27,7 @@ export function registerSessionStart(pi: ExtensionAPI, deps: SessionDeps) {
     deps.state.turnCount = 0;
     deps.state.lastAutoDecisionSave = 0;
     deps.state.dreamTriggeredThisSession = false;
-    deps.state.hasInjectedContext = false;
+    deps.state.injected = {};
     deps.state.projectSessionCount = 0;
     deps.state.editedFiles = new Set();
     deps.state.exploredFiles = new Set();
@@ -70,6 +70,8 @@ export function registerSessionCompact(pi: ExtensionAPI, deps: SessionDeps) {
   };
 
   pi.on('session_compact', async (_event, ctx) => {
+    // Compaction dropped the injected text from the conversation: send it again.
+    deps.state.injected = {};
     if (!deps.state.currentProject) {
       return deliver([]);
     }

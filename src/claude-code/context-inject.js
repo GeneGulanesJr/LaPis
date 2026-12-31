@@ -7,31 +7,35 @@
  * extensions/memory-layer/hooks/context-injection.ts:48-219 but adapted to the
  * Claude Code transport (injected dispatch + getKnownRepos, no Pi ExtensionAPI).
  *
- * Used by session-start (no prompt) and user-prompt-submit (prompt-qualified).
- * assembleContextLines returns the UNCAPPED lines array + the resolved cwdRepo
- * so user-prompt-submit can append preflight/coding-context before capping;
- * buildInjectedContext is the capped convenience wrapper for session-start.
+ * Used by session-start (no prompt) and user-prompt-submit (prompt-qualified):
+ * collectContext fetches, contextSections renders, and the handler passes the
+ * sections to renderInjection() together with the session's `injected` record.
  */
 
 const path = require('node:path'),
   { CONTEXT } = require('../../constants'),
-  {
-    buildContextBlock,
-    capInjectedContext,
-    appendExtensionHint,
-    getContextBudget,
-  } = require('../hooks-engine/context-builder'),
+  { buildContextSections, appendExtensionHint, getContextBudget } = require('../hooks-engine/context-builder'),
+  { sectionOf } = require('../hooks-engine/injection'),
   { findMatchingRepo, resolveCwd } = require('../hooks-engine/project'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   { getConfig } = require('../../config'),
-  { verificationEnabled } = require('../verification');
+  { verificationEnabled } = require('../verification'),
+  // Above 10,000 characters Claude Code saves additionalContext to a file and shows
+  // the model a 2,000-character preview instead (code.claude.com/docs/en/hooks).
+  CLAUDE_CODE_MAX_CHARS = 9500;
+
+/** The shared context budget, held under the host's own limit. */
+function getClaudeCodeBudget() {
+  const budget = getContextBudget();
+  return { ...budget, max_injected_chars: Math.min(budget.max_injected_chars, CLAUDE_CODE_MAX_CHARS) };
+}
 
 /**
  * Fetch project context, falling back to cross-project if empty.
  * Returns { contextResult, crossProjectResult } (each may be null on failure).
  */
 async function fetchContext({ dispatch, project, limit, query, sessionId, extraArgs }) {
-  const budget = getContextBudget(),
+  const budget = getClaudeCodeBudget(),
     baseArgs = {
       ...extraArgs,
       project,
@@ -68,13 +72,13 @@ async function fetchCheckState(dispatch, cwd) {
 }
 
 /**
- * Fetch + resolve the data bag buildContextBlock renders, without rendering.
+ * Fetch + resolve the data bag contextSections renders, without rendering.
  * Returns null when both context fetches failed. `contextArgs` are extra
  * dispatch args for the project-scoped fetch (e.g. 'decision-select').
  * @returns {Promise<object|null>}
  */
 async function collectContext({ dispatch, getKnownRepos, project, cwd, query = null, sessionId = null, contextArgs }) {
-  const budget = getContextBudget(),
+  const budget = getClaudeCodeBudget(),
     limit = query ? budget.prompt_inject_limit : CONTEXT.PROJECT_SUMMARY_LIMIT,
     [{ contextResult, crossProjectResult }, checkState] = await Promise.all([
       fetchContext({
@@ -129,52 +133,28 @@ async function collectContext({ dispatch, getKnownRepos, project, cwd, query = n
   };
 }
 
-/** Render a collectContext() bag into the UNCAPPED lines array. */
-function renderContextLines(bag) {
-  const lines = buildContextBlock(bag);
-
-  if (!bag.cwdRepo) {
-    lines.push('');
-    lines.push(
-      `⚠️ **Code not indexed:** Project "${bag.currentProject}" has no code index yet. Index it first: \`memory-code index-repo --path ${bag.resolvedCwd} --name ${bag.currentProject}\``,
-    );
-  }
-
-  appendExtensionHint(lines, bag.resolvedCwd);
-  return lines;
-}
-
-/**
- * Assemble the memory-context lines (UNCAPPED) + the matched cwd repo.
- * @returns {Promise<{lines: string[], cwdRepo: object|null} | null>}
- */
-async function assembleContextLines(opts) {
-  const bag = await collectContext(opts);
-  if (!bag) {
-    return null;
-  }
-  return { lines: renderContextLines(bag), cwdRepo: bag.cwdRepo, budget: bag.budget };
-}
-
-/** Capped convenience wrapper returning the final markdown string (or null). */
-async function buildInjectedContext(opts) {
-  const assembled = await assembleContextLines(opts).catch((err) => {
-    // Log instead of silently swallowing — a null return value is
-    // Indistinguishable from "no relevant memories" without a log line.
-    console.error(`[claude-code] assembleContextLines failed: ${err instanceof Error ? err.message : String(err)}`);
-    return null;
-  });
-  if (!assembled) {
-    return null;
-  }
-  return capInjectedContext(assembled.lines.join('\n'), assembled.budget);
+/** Render a collectContext() bag into sections for renderInjection(). */
+function contextSections(bag) {
+  return [
+    ...buildContextSections(bag),
+    bag.cwdRepo
+      ? null
+      : {
+          key: 'not-indexed',
+          keep: 45,
+          lines: [
+            `⚠️ **Code not indexed:** Project "${bag.currentProject}" has no code index yet. Index it first: \`memory-code index-repo --path ${bag.resolvedCwd} --name ${bag.currentProject}\``,
+          ],
+        },
+    sectionOf('extension-hint', 10, appendExtensionHint, bag.resolvedCwd),
+  ].filter(Boolean);
 }
 
 module.exports = {
-  assembleContextLines,
-  buildInjectedContext,
+  CLAUDE_CODE_MAX_CHARS,
+  getClaudeCodeBudget,
   fetchContext,
   collectContext,
   fetchCheckState,
-  renderContextLines,
+  contextSections,
 };

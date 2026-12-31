@@ -91,6 +91,43 @@ test('loads notification preferences', () => {
     expect(result.likely_existing_code.some((item) => item.symbol === 'getNotificationPreferences')).toBe(true);
   });
 
+  it('marks an auto-captured memory as unreviewed', () => {
+    run(
+      `save --title "Notification preferences cache" --content "**What**: Auto-detected decision: cache notification preferences" --type decision --project ${repoName} --force true`,
+    );
+    const found = run(`preflight --repo ${repoName} --task "notification preferences"`).similar_past_tasks,
+      flag = (title) => found.find((m) => m.title === title)?.auto_captured;
+    expect(flag('Notification preferences cache')).toBe(true);
+    expect(flag('Add notification preferences decision')).toBeUndefined();
+  });
+
+  it('searches only the start of a very long task', () => {
+    const result = run(
+      `preflight --repo ${repoName} --task "add notification preferences ${'pasted log '.repeat(5000)}"`,
+    );
+    expect(result.task_summary.length).toBe(500);
+    expect(result.likely_existing_code.some((item) => item.symbol === 'getNotificationPreferences')).toBe(true);
+  });
+
+  it("shows this project's docs and never another project's", () => {
+    const docs = path.join(tmpRepo, 'docs'),
+      other = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-other-docs-')),
+      page = '# Notification preferences\n\nHow notification preferences work.\n';
+    fs.writeFileSync(path.join(other, 'guide.md'), page);
+    run(`index-docs --path "${other}" --name a-other-${repoName}`);
+    try {
+      expect(run(`preflight --repo ${repoName} --task "notification preferences"`).relevant_docs).toEqual([]);
+      fs.mkdirSync(docs, { recursive: true });
+      fs.writeFileSync(path.join(docs, 'prefs.md'), page);
+      run(`index-docs --path "${docs}" --name z-own-${repoName}`);
+      const found = run(`preflight --repo ${repoName} --task "notification preferences"`).relevant_docs;
+      expect(found.length).toBeGreaterThan(0);
+      expect(found.every((d) => d.repo === `z-own-${repoName}`)).toBe(true);
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   it('builds a compact agent pack for Pi planning', () => {
     const result = run(`agent-pack --repo ${repoName} --task "add notification preferences"`);
 

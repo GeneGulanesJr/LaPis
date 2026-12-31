@@ -57,6 +57,16 @@ function extractUserPrompt(event) {
   return null;
 }
 
+// Claude Code runs UserPromptSubmit for these too, but no person typed them (#370).
+// Anchored to a line start: a prompt that only mentions such a tag keeps its text.
+const NOTIFICATION_RE =
+  /^[ \t]*<(task-notification|agent-message|cross-session-message|teammate-message|system-reminder)\b[^>]{0,500}>[\s\S]*?<\/\1>/gm;
+
+/** The user's own words: '' when the prompt holds only agent or system notifications. */
+function stripNotifications(prompt) {
+  return prompt.replace(NOTIFICATION_RE, '').trim();
+}
+
 function isSourceAuthoritativePrompt(prompt) {
   if (!prompt) {
     return false;
@@ -189,6 +199,7 @@ function extractMessageText(msg) {
 module.exports = {
   contentToText,
   extractUserPrompt,
+  stripNotifications,
   isSourceAuthoritativePrompt,
   isHistoricalMemoryPrompt,
   isNavigationPrompt,

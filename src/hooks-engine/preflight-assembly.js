@@ -9,7 +9,8 @@
  */
 
 const { CONTEXT } = require('../../constants'),
-  { extractFilePaths } = require('./context-builder');
+  { extractFilePaths, memoryKey } = require('./context-builder'),
+  { sectionOf } = require('./injection');
 
 function iconForRisk(risk) {
   if (risk === 'high') {
@@ -26,10 +27,14 @@ function appendPreflightBlock(lines, result) {
     warnings = result.duplicate_warnings || [],
     risk = result.risk,
     action = result.recommended_action,
-    relatedFiles = result.related_files || [],
-    maxFiles = CONTEXT.PREFLIGHT_RELATED_FILES || 3;
+    docs = result.relevant_docs || [],
+    warned = new Set(warnings.map((w) => `${w.symbol}\0${w.file}`)),
+    otherCode = code.filter((c) => !warned.has(`${c.symbol}\0${c.file}`)),
+    listed = new Set([...warnings, ...code].map((item) => item.file)),
+    // The code lines above already name their own files.
+    relatedFiles = (result.related_files || []).filter((f) => !listed.has(f));
 
-  if (code.length === 0 && warnings.length === 0 && risk === 'low') {
+  if (code.length === 0 && warnings.length === 0 && docs.length === 0 && risk === 'low') {
     return;
   }
 
@@ -39,25 +44,24 @@ function appendPreflightBlock(lines, result) {
   if (warnings.length > 0) {
     const riskIcon = iconForRisk(risk);
     lines.push(`${riskIcon} **Duplicate risk: ${risk}** — existing code may already handle this task.`);
-    for (const w of warnings.slice(0, 2)) {
+    for (const w of warnings) {
       lines.push(`- ⚠️ \`${w.symbol}\` in \`${w.file}\``);
     }
   } else if (code.length > 0) {
     const riskIcon = iconForRisk(risk);
     lines.push(`${riskIcon} Risk: **${risk}** — related code exists.`);
-    for (const c of code.slice(0, 2)) {
-      const loc = c.line ? `:${c.line}` : '';
-      lines.push(`- \`${c.symbol}\` (${c.kind || 'symbol'}) — \`${c.file}${loc}\``);
-    }
+  }
+  for (const c of otherCode) {
+    const loc = c.line ? `:${c.line}` : '';
+    lines.push(`- \`${c.symbol}\` (${c.kind || 'symbol'}) — \`${c.file}${loc}\``);
   }
 
   if (relatedFiles.length > 0) {
-    lines.push(
-      `Related files: ${relatedFiles
-        .slice(0, maxFiles)
-        .map((f) => `\`${f}\``)
-        .join(', ')}`,
-    );
+    lines.push(`Related files: ${relatedFiles.map((f) => `\`${f}\``).join(', ')}`);
+  }
+
+  if (docs.length > 0) {
+    lines.push(`Related docs: ${docs.map((d) => `${d.title} (\`${d.file}\`)`).join(', ')}`);
   }
 
   if (action) {
@@ -166,7 +170,36 @@ function appendCodingContextBlock(lines, result) {
   }
 }
 
+/** Preflight as sections: the code/doc block, and its memories as openable titles. */
+function preflightSections(result) {
+  // Same rule as the prompt-matched memories: no session logs, no unreviewed auto-captures.
+  const memories = (result.similar_past_tasks || []).filter(
+    (m) => !m.auto_captured && !CONTEXT.EXCLUDED_TYPES.includes(m.type),
+  );
+  return [
+    sectionOf('preflight', 60, appendPreflightBlock, result),
+    memories.length > 0
+      ? {
+          key: 'related-memories',
+          keep: 35,
+          lines: ['### Related Memories (open with `memory-get`)'],
+          items: memories.map((m) => ({
+            key: memoryKey(m),
+            hash: null,
+            lines: [`- [${m.type}] ${m.title} (#${m.id})`],
+          })),
+        }
+      : null,
+  ];
+}
+
+function codingContextSection(result) {
+  return sectionOf('coding-context', 70, appendCodingContextBlock, result);
+}
+
 module.exports = {
+  preflightSections,
+  codingContextSection,
   appendPreflightBlock,
   iconForRisk,
   appendCodingContextBlock,

@@ -19,7 +19,7 @@ function extractHandler(deps) {
 
 function buildDeps(overrides = {}) {
   return {
-    state: { currentProject: 'TestProject', hasInjectedContext: false, sessionId: 1 },
+    state: { currentProject: 'TestProject', injected: {}, sessionId: 1 },
     mem: vi.fn().mockResolvedValue({
       observations: [],
       personal: [],
@@ -179,6 +179,27 @@ describe('rich context injection', () => {
     expect(content).toContain('reindex');
   });
 
+  test('sends a memory once per session, and again after compaction', async () => {
+    const { registerSessionCompact } = await import('../extensions/memory-layer/hooks/session-lifecycle.ts'),
+      deps = buildDeps({
+        mem: vi.fn().mockResolvedValue({
+          observations: [{ id: 7, type: 'decision', title: 'Use FTS5', content: '**What**: Use FTS5' }],
+          personal: [],
+          stats: { total_memories: 1, total_personal: 0 },
+          topic: null,
+        }),
+      }),
+      handler = extractHandler(deps),
+      ask = () => handler({ prompt: 'why fts5' }, { cwd: process.cwd() });
+    expect((await ask()).message.content).toContain('Use FTS5');
+    expect(await ask()).toBeUndefined();
+
+    let compact;
+    registerSessionCompact({ on: (_e, cb) => (compact = cb), sendMessage: vi.fn() }, deps);
+    await compact({}, { cwd: process.cwd() });
+    expect((await ask()).message.content).toContain('Use FTS5');
+  });
+
   test('new project format shows cross-project context', async () => {
     const callCount = { n: 0 },
       deps = buildDeps({
@@ -270,7 +291,7 @@ describe('rich context injection', () => {
   test('self-heals stale currentProject when path-resolved repo name differs', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-self-heal-rename-')),
       deps = buildDeps({
-        state: { currentProject: 'work', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'work', injected: {}, sessionId: 1 },
         getKnownRepos: vi.fn().mockResolvedValue([
           {
             name: 'netcrawl',
@@ -294,7 +315,7 @@ describe('rich context injection', () => {
       childDir = path.join(parentDir, 'netcrawl');
     fs.mkdirSync(childDir, { recursive: true });
     const deps = buildDeps({
-        state: { currentProject: 'netcrawl', hasInjectedContext: false, sessionId: 1 },
+        state: { currentProject: 'netcrawl', injected: {}, sessionId: 1 },
         getKnownRepos: vi.fn().mockResolvedValue([
           {
             name: 'work',

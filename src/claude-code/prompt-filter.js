@@ -237,7 +237,8 @@ async function filterPromptContext({ prompt, bag, preflight, baseDirs = [] }, op
     const contextDecision = require('../memory-domain/context-decision'),
       judge = opts.judge || contextDecision.judgePromptRelevance,
       { threshold } = contextDecision.promptFilterSettings(),
-      { summarizeMemoryContent, getContextBudget } = require('../hooks-engine/context-builder'),
+      { summarizeMemoryContent } = require('../hooks-engine/context-builder'),
+      { getClaudeCodeBudget } = require('./context-inject'),
       memories = bag ? bag.effectiveObservations || [] : [],
       suggestions = bag ? bag.crossProjectSuggestions || [] : [],
       pre = prefilterPreflight(preflight, baseDirs),
@@ -256,7 +257,7 @@ async function filterPromptContext({ prompt, bag, preflight, baseDirs = [] }, op
     if (
       candidates.length > 0 &&
       contextDecision.promptFilterOnlyOverBudget() &&
-      candidateBlockChars(candidates) <= getContextBudget().max_injected_chars
+      candidateBlockChars(candidates) <= getClaudeCodeBudget().max_injected_chars
     ) {
       log({
         ...record,

@@ -1,6 +1,7 @@
 const { getConfig } = require('../../config');
 const { RESULT_LIMITS, RANKING, CONTEXT } = require('../../constants');
 const { getContextBudget } = require('../hooks-engine/context-builder');
+const { memoryHash } = require('../hooks-engine/injection');
 const { estimateTokens } = require('../../utils');
 const { TRUST_RECALL_SUBQ, TYPE_PRIORITY_CASE, _extractFtsTerms } = require('./search');
 
@@ -368,7 +369,7 @@ function applyTokenBudget(observations, budget, truncateChars) {
       if (used + tokens > budget) {
         break;
       }
-      result.push({ ...obs, content: '', _truncated: true, _tokens: tokens });
+      result.push({ ...obs, content: '', _truncated: true, _tokens: tokens, _hash: memoryHash(obs) });
       used += tokens;
     }
     return result;
@@ -398,7 +399,13 @@ function applyTokenBudget(observations, budget, truncateChars) {
     const truncTokens = estimateTokens(truncText);
 
     if (used + truncTokens <= budget) {
-      result.push({ ...obs, content: `${truncContent}…`, _truncated: true, _tokens: truncTokens });
+      result.push({
+        ...obs,
+        content: `${truncContent}…`,
+        _truncated: true,
+        _tokens: truncTokens,
+        _hash: memoryHash(obs),
+      });
       used += truncTokens;
       // oxlint-disable-next-line no-continue
       continue;
@@ -407,7 +414,7 @@ function applyTokenBudget(observations, budget, truncateChars) {
     const header = `[#${obs.id}] [${obs.type}] ${obs.title} trust=${obs.trust_score}`;
     const headerTokens = estimateTokens(header);
     if (used + headerTokens <= budget) {
-      result.push({ ...obs, content: '', _truncated: true, _tokens: headerTokens });
+      result.push({ ...obs, content: '', _truncated: true, _tokens: headerTokens, _hash: memoryHash(obs) });
       used += headerTokens;
       // oxlint-disable-next-line no-continue
       continue;

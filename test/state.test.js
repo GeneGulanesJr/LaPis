@@ -11,7 +11,7 @@ describe('state', () => {
     expect(state).toHaveProperty('exploredFiles');
     expect(state).toHaveProperty('turnCount');
     expect(state).toHaveProperty('lastAutoDecisionSave');
-    expect(state).toHaveProperty('hasInjectedContext');
+    expect(state).toHaveProperty('injected');
     expect(state).toHaveProperty('editedFiles');
   });
 

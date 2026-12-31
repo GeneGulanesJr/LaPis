@@ -3,8 +3,8 @@
 /**
  * Claude Code SessionStart handler.
  *
- * Branches on the payload `source` field (startup|resume|clear vs compact):
- *  - startup|resume|clear → sweep stale state files, call `session-start`,
+ * Branches on the payload `source` field (startup|resume|clear|fork vs compact):
+ *  - startup|resume|clear|fork → sweep stale state files, call `session-start`,
  *    store the returned numeric sessionId, then inject context.
  *  - compact → do NOT call `session-start` (would INSERT a spurious row);
  *    reuse the stored sessionId and re-inject context only.
@@ -15,7 +15,8 @@
 
 const { resolveCwd } = require('../../hooks-engine/project'),
   { resolveProjectForCwd } = require('../project-resolve'),
-  { buildInjectedContext, fetchCheckState } = require('../context-inject'),
+  { collectContext, contextSections, fetchCheckState, getClaudeCodeBudget } = require('../context-inject'),
+  { renderInjection } = require('../../hooks-engine/injection'),
   { gateBaseline } = require('../../verification/gate'),
   { maybeStartAutoIndex, describeAutoIndex } = require('../auto-index');
 
@@ -27,7 +28,7 @@ const { resolveCwd } = require('../../hooks-engine/project'),
  * @param {Function} ctx.dispatch        injected dispatch (direct mode)
  * @param {Function} ctx.getKnownRepos   known code repos (direct mode read)
  * @param {Function} ctx.getKnownProjects known code+doc projects (direct mode read)
- * @param {object} ctx.stateStore        { mutateState, clearStateLocked, sweepStaleSessions }
+ * @param {object} ctx.stateStore        { mutateState, sweepStaleSessions }
  * @param {Function} [ctx.autoIndex]     injectable auto-index starter (defaults to maybeStartAutoIndex)
  * @returns {Promise<object|null>}       Claude Code JSON or null
  */
@@ -80,6 +81,8 @@ async function handleSessionStart({
       const next = {
         ...stateStore.defaultState(),
         nativeChecked: current.nativeChecked,
+        // A resumed session replays the text it already received; every other source starts without it.
+        injected: source === 'resume' ? current.injected || {} : {},
       };
       for (const key of Object.keys(current)) {
         delete current[key];
@@ -111,6 +114,8 @@ async function handleSessionStart({
       if (current.currentProject !== project) {
         current.currentProject = project;
       }
+      // Compaction dropped the injected text from the conversation: send it again.
+      current.injected = {};
       return current;
     });
   }
@@ -127,15 +132,32 @@ async function handleSessionStart({
   // Inject (or re-inject after compact) context. sessionId may be null on a
   // Failed session-start; context still loads without a session binding.
   {
-    const baseContext = await buildInjectedContext({
+    const bag = await collectContext({
         dispatch,
         getKnownRepos,
         project,
         cwd,
         query: null,
         sessionId: state.sessionId,
-      }).catch(() => null),
-      additionalContext = [baseContext, indexNote].filter(Boolean).join('\n\n');
+      }).catch((err) => {
+        // A null result is indistinguishable from "no relevant memories" without a log line.
+        console.error(`[claude-code] collectContext failed: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      }),
+      sections = [
+        ...(bag ? contextSections(bag) : []),
+        ...(indexNote ? [{ key: 'auto-index', keep: 55, lines: [indexNote] }] : []),
+      ];
+    let additionalContext = null;
+    await stateStore.mutateState(claudeSessionId, (current) => {
+      current.injected ||= {};
+      additionalContext = renderInjection({
+        sections,
+        limit: getClaudeCodeBudget().max_injected_chars,
+        record: current.injected,
+      });
+      return current;
+    });
 
     if (!additionalContext) {
       return null;

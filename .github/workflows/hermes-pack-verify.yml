@@ -146,6 +146,7 @@ jobs:
               src/hooks-engine/guardrail-utils.js \
               src/hooks-engine/project.js \
               src/hooks-engine/context-builder.js \
+              src/hooks-engine/injection.js \
               src/code-index/scanner.js \
               hermes/SKILL.md; do
             if [ ! -f "$f" ]; then
