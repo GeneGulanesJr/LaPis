@@ -1,13 +1,16 @@
 // Everyday checkers: recognise a shell command that runs tsc, ESLint, Vitest,
 // Jest or pytest, and turn its printed output into verifier-neutral reports.
 // Parsers are pure and lenient: output without a checker's summary line (or,
-// for tsc/ESLint, an explicit clean run with empty output) yields nothing, so
-// truncated, unrelated or `--version`/`--help` output is never recorded.
+// for tsc/ESLint, which print nothing when all is well, a command line that
+// proves it: see command-line.js) yields nothing, so truncated, unrelated or
+// `--version`/`--help` output is never recorded.
 //
 // Units are the files with problems; passing runners only print totals, so
 // each report carries `totals` for the whole run, plus its scope (test
 // `files`, or pytest `tests`) so a partial run can be told from a full one. Paths are returned as
 // printed (absolute or relative to `cwd`); results.js maps them into the repo.
+
+const { endedClean, maskCommand } = require('./command-line');
 
 const CHECK_COMMAND_RE =
     /(?:^|[\s;&|(/\\])(?:(?:vue-)?tsc|eslint|vitest|jest|pytest|py\.test)(?:\.cmd|\.exe)?(?=$|[\s;&|)])|\bpython\d*(?:\.exe)?\s+-m\s+pytest\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|type-check|check)\b/i,
@@ -40,7 +43,7 @@ function report(verifier, units, totals) {
 }
 
 // --- tsc: `src/a.ts(4,14): error TS2322: msg` or, with --pretty, `src/a.ts:4:14 - error TS2322: msg`.
-function parseTsc(output, command) {
+function parseTsc(output, command, ok) {
   const units = new Map();
   let configError = false;
   for (const l of lines(output)) {
@@ -52,7 +55,7 @@ function parseTsc(output, command) {
       configError = true; // no file location: tsc did not check the project
     }
   }
-  if (configError || (!units.size && (!/(?:^|[\s/\\])(?:vue-)?tsc\b/.test(command) || output.trim()))) {
+  if (configError || (!units.size && !endedClean(command, output, '(?:vue-)?tsc', ok))) {
     return null;
   }
   const errors = [...units.values()].reduce((s, u) => s + u.unproved, 0);
@@ -60,7 +63,7 @@ function parseTsc(output, command) {
 }
 
 // --- ESLint "stylish": a file path line, then `  2:10  error  message  rule`.
-function parseEslint(output, command) {
+function parseEslint(output, command, ok) {
   const units = new Map();
   let file = null,
     summary = false;
@@ -76,8 +79,12 @@ function parseEslint(output, command) {
       file = l.trim();
     }
   }
-  if (!summary && (output.trim() || !/(?:^|[\s/\\])eslint\b/.test(command))) {
-    return null;
+  if (!summary) {
+    // Without the summary line, what looks like a finding came from another program.
+    units.clear();
+    if (!endedClean(command, output, 'eslint', ok)) {
+      return null;
+    }
   }
   const errors = [...units.values()].reduce((s, u) => s + u.unproved, 0);
   return report('eslint', units, { proved: 0, unproved: errors, justified: 0, flow_errors: 0 });
@@ -176,16 +183,20 @@ function parsePytest(output) {
 
 const PARSERS = [parseTsc, parseEslint, parseVitest, parseJest, parsePytest];
 
+/** Names in quotes, comments or here-documents do not count: `git commit -m "fix tsc errors"` checks nothing. */
 function isCheckCommand(command) {
-  return typeof command === 'string' && CHECK_COMMAND_RE.test(command);
+  return typeof command === 'string' && CHECK_COMMAND_RE.test(maskCommand(command));
 }
 
-/** Reports for every checker whose output appears in `output` (e.g. `npm run check` may run several). */
-function parseCheckOutput(command, output) {
+/**
+ * Reports for every checker whose output appears in `output` (e.g. `npm run check` may run several).
+ * `ok`: the command line exited with 0, as far as the host knows.
+ */
+function parseCheckOutput(command, output, { ok = false } = {}) {
   if (!isCheckCommand(command) || typeof output !== 'string') {
     return [];
   }
-  return PARSERS.map((p) => p(output, command)).filter(Boolean);
+  return PARSERS.map((p) => p(output, command, ok)).filter(Boolean);
 }
 
 module.exports = { isCheckCommand, parseCheckOutput };

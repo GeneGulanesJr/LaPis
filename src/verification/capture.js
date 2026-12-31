@@ -6,8 +6,9 @@ const fs = require('fs'),
   path = require('path'),
   crypto = require('crypto'),
   { getConfig } = require('../../config'),
-  { git, repoRoot } = require('./git'),
+  { git, repoRoot, repoFiles } = require('./git'),
   { parseCheckOutput, isCheckCommand } = require('./checkers'),
+  { checkDir } = require('./command-line'),
   { storeReport } = require('./results');
 
 // Safety cap on the input handed to the check-output parsers. Parsing the whole
@@ -53,34 +54,80 @@ function toRepoPath(root, cwd, printed) {
   return inside(root, abs) ?? inside(realPath(root), realPath(abs));
 }
 
-function captureCheckOutput(deps, { cwd, command, output }) {
+/**
+ * What a printed path stands for: { file } in the repo, or `known: false` when there is no such file at all.
+ * A monorepo runner prints paths relative to a package, with a prefix: `web:typecheck: src/a.ts`.
+ */
+function resolvePrinted(files, root, dir, printed) {
+  const file = toRepoPath(root, dir, printed);
+  if (file && files.has(file)) {
+    return { file, known: true };
+  }
+  const name = printed.replace(/\\/g, '/').split(/\s+/).pop().replace(/^\.\//, ''),
+    inPackages = [...files].filter((f) => f === name || f.endsWith(`/${name}`));
+  return {
+    file: inPackages.length === 1 ? inPackages[0] : null,
+    // Git may ignore it, for example a generated type.
+    known: inPackages.length > 0 || (file !== null && fs.existsSync(path.join(root, file))),
+  };
+}
+
+/**
+ * Point a report's units at repo files. False when none of the failing files exists: the output was
+ * another project's, or only text that looks like a result.
+ */
+function locateUnits(report, root, dir) {
+  if (!report.units.length) {
+    return true;
+  }
+  const files = new Set(repoFiles(root)),
+    kept = [];
+  let known = 0;
+  for (const u of report.units) {
+    const found = resolvePrinted(files, root, dir, u.file);
+    if (!found.known) {
+      report.totals.unproved = Math.max(0, report.totals.unproved - u.unproved);
+      continue;
+    }
+    known++;
+    if (found.file) {
+      kept.push({
+        ...u,
+        file: found.file,
+        unit: found.file,
+        open_checks: u.open_checks.map((c) => ({ ...c, file: found.file })),
+      });
+    }
+  }
+  report.units = kept;
+  return known > 0;
+}
+
+/** `ok`: the command line exited with 0, as far as the host knows. */
+function captureCheckOutput(deps, { cwd, command, output, ok = false }) {
   try {
     if (!isCheckCommand(command) || typeof output !== 'string' || !cwd) {
       return { captured: [] };
     }
     const text = capOutput(output),
       truncated = text.length < output.length,
-      reports = parseCheckOutput(command, text);
+      dir = checkDir(command, cwd, isCheckCommand),
+      reports = parseCheckOutput(command, text, { ok });
     if (!reports.length) {
       return { captured: [] };
     }
     let root, commit;
     try {
-      root = repoRoot(cwd);
+      root = repoRoot(dir);
       commit = git(root, ['rev-parse', '--verify', 'HEAD']).trim();
     } catch {
       return { captured: [], skipped: 'not a git repository with commits' };
     }
     const captured = [];
     for (const r of reports) {
-      for (const u of r.units) {
-        u.file = toRepoPath(root, cwd, u.file);
-        u.unit = u.file;
-        for (const c of u.open_checks) {
-          c.file = u.file;
-        }
+      if (!locateUnits(r, root, dir)) {
+        continue;
       }
-      r.units = r.units.filter((u) => u.file);
       const sha = crypto.createHash('sha256').update(`${r.verifier}\0${text}`).digest('hex'),
         res = storeReport(deps, { root, commit, parsed: r, sha, lenient: true });
       captured.push(

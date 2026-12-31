@@ -36,7 +36,7 @@ const path = require('node:path'),
   } = require('../../hooks-engine/passive-capture'),
   { getConfig } = require('../../../config'),
   { gateEnabled } = require('../../verification'),
-  { evaluateGate } = require('../../verification/gate'),
+  { evaluateEdits } = require('../../verification/gate'),
   { AUDIT_DIFF } = require('../../../constants'),
   // Cooldown mirrors AUTO_DECISION_COOLDOWN in extensions/memory-layer/state.ts.
   // The checkpoint interval is config-driven (checkpointInterval()) — the old
@@ -144,13 +144,14 @@ async function handleVerifyGate({ payload, dispatch, stateStore }) {
   if ((state.gateBlocks || 0) >= max) {
     return null;
   }
-  let checks = null;
-  try {
-    checks = await dispatch('proof-state', { path: path.resolve(resolveCwd(payload.cwd)) });
-  } catch {
-    return null; // fail open
-  }
-  const verdict = evaluateGate(checks && !checks.error ? checks : null, state.checkBaseline, state.editedFiles);
+  const cwd = path.resolve(resolveCwd(payload.cwd)),
+    getState = async (root) => {
+      const checks = await dispatch('proof-state', { path: root });
+      return checks && !checks.error ? checks : null;
+    },
+    editedFiles = (state.editedFiles || []).map((file) => path.resolve(cwd, file)),
+    // Fails open.
+    verdict = await evaluateEdits(getState, state.checkBaseline, editedFiles).catch(() => ({ block: false }));
   if (!verdict.block) {
     return null;
   }

@@ -358,9 +358,11 @@ function storeReport({ sqlJson, sqlRun, withTransaction }, { root, commit, parse
       totals,
     },
     snapshotJson = snapshot ? JSON.stringify(snapshot) : null,
+    // Only the newest run can be a duplicate: a check that passed, failed and passes again is a new result.
     existing = sqlJson(
-      `SELECT id FROM verifier_runs WHERE repo_root = ? AND verifier = ? AND commit_sha = ? AND source_sha256 = ?
-         AND dirty = ? AND worktree_json IS ?`,
+      `SELECT id FROM verifier_runs
+       WHERE id = (SELECT MAX(id) FROM verifier_runs WHERE repo_root = ? AND verifier = ?)
+         AND commit_sha = ? AND source_sha256 = ? AND dirty = ? AND worktree_json IS ?`,
       [root, r.verifier, commit, sha, dirty, snapshotJson],
     );
   if (existing.length) {

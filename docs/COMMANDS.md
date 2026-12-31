@@ -111,18 +111,26 @@ The latest result per checker is shown to the agent before recalled memories, fo
 
 A run that covered fewer test files (pytest: tests) than the largest recent run of the same checker is shown as a **partial run** (`partial run: 3 of 202 test files`), with the last full run's result on the next line. A partial run never clears the full run's failures: only a full run does.
 
-The **stop gate** (on by default; `verification.gate`, `LAPIS_VERIFY_GATE=0`) refuses the agent's "done" when, in this session, it edited files after a checker's last run, or a checker that had a run at session start now reports failures it didn't then. Failures that existed before the session never block, nothing blocks when the agent edited no files, and the gate gives up after `verification.gate_max_blocks` (3) reminders. In Claude Code it is a synchronous `Stop` hook; in Pi a follow-up message at `agent_end`. Re-run `lapis claude-code install` to add the new hooks to an existing install. Hermes shows the results in context but has no capture or gate yet.
+The newest result of a checker counts, and it belongs to the git work tree the command ran in: a check in a worktree says nothing about the main checkout. `tsc` and ESLint print nothing when all is well, so a clean run is recorded only when its success is visible:
+
+- the command printed nothing at all, or exited with 0 with the check as its last part or chained with `&&`;
+- its exit status was printed: `npx tsc --noEmit; echo "tsc $?"`;
+- a package script ran it and succeeded: `npm run typecheck`.
+
+Through a pipe (`npx tsc --noEmit | tail -3; …`) only failures are recorded. Text that looks like an error in a file that doesn't exist is ignored.
+
+The **stop gate** (on by default; `verification.gate`, `LAPIS_VERIFY_GATE=0`) refuses the agent's "done" when, in this session, it edited files after a checker's last run, or a checker that had a run at session start now reports failures it didn't then. Failures that existed before the session never block, nothing blocks when the agent edited no files, each git work tree is judged by its own results, and the gate gives up after `verification.gate_max_blocks` (3) reminders. In Claude Code it is a synchronous `Stop` hook; in Pi a follow-up message at `agent_end`. Re-run `lapis claude-code install` to add the new hooks to an existing install. Hermes shows the results in context but has no capture or gate yet.
 
 | Command | Purpose |
 | ------- | ------- |
-| `capture-checks --command <cmd> --output <text> [--path <cwd>]` | What the hooks call: parse a check command's output and store the result. |
+| `capture-checks --command <cmd> --output <text> [--ok true] [--path <cwd>]` | What the hooks call: parse a check command's output and store the result. `--ok true`: the command exited with 0. |
 | `proof-state [--verifier NAME] [--path <dir>]` | The same latest-runs view the agent sees, as JSON (also `memory-code` mode `proof-state`). Includes `changed_since` per run. |
 
 ### Prover results
 
 | Command | Purpose |
 | ------- | ------- |
-| `verify-ingest --report <path> [--format gnatprove\|neutral] [--path <dir>]` | Store a prover run for the repo at `--path` (default cwd), tied to its current HEAD. `<path>` is the GNATprove output folder (`obj/<profile>/gnatprove`, read from its `*.spark` files and `gnatprove.sarif`) or a verifier-neutral `.json`. Bare GNATprove file names are resolved to repo paths; a unit whose file isn't in the repo is rejected. The run is marked `dirty` when Ada, Lean or project files differ from HEAD. Origin is always `imported`: a report file can't claim to be signed. Re-ingesting the same report for the same commit returns the existing run (`duplicate: true`). |
+| `verify-ingest --report <path> [--format gnatprove\|neutral] [--path <dir>]` | Store a prover run for the repo at `--path` (default cwd), tied to its current HEAD. `<path>` is the GNATprove output folder (`obj/<profile>/gnatprove`, read from its `*.spark` files and `gnatprove.sarif`) or a verifier-neutral `.json`. Bare GNATprove file names are resolved to repo paths; a unit whose file isn't in the repo is rejected. The run is marked `dirty` when Ada, Lean or project files differ from HEAD. Origin is always `imported`: a report file can't claim to be signed. Ingesting the newest report again for the same commit returns the existing run (`duplicate: true`). |
 | `proof-state [--verifier NAME] [--path <dir>]` | Latest run per verifier, with each unit's status: `proved`, `justified` (`pragma Annotate` or `pragma Assume`, never counted as proved), `unproved` (failed proof or flow checks, with the open checks), `not-analyzed` (body has `SPARK_Mode => Off`), or `stale`. A unit is stale when its file, or its Ada spec/body, changed since the run's commit, including uncommitted edits. A `.gpr`, `.adc` or Lake file change, or a run commit that no longer exists, makes every unit stale. |
 
 Run GNATprove so it writes its files, then ingest the folder:

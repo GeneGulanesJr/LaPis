@@ -125,7 +125,8 @@ async function collectContext({ dispatch, getKnownRepos, project, cwd, query = n
         sessionId,
         extraArgs: contextArgs,
       }),
-      fetchCheckState(dispatch, path.resolve(resolveCwd(cwd))),
+      // Where the agent works now, which can be a git worktree of the project.
+      fetchCheckState(dispatch, path.resolve(cwd || resolveCwd())),
     ]);
 
   if (!contextResult && !crossProjectResult) {

@@ -125,14 +125,16 @@ async function gitTrustSync({ input, dispatch, repos, state, cwd }) {
 /**
  * Record a check command's results (tsc, ESLint, Vitest, Jest, pytest) from
  * the Bash tool's output. Shared by PostToolUse (success) and
- * PostToolUseFailure (non-zero exit). Best-effort, never throws.
+ * PostToolUseFailure (non-zero exit: `ok` is false). `cwd` is the shell's folder,
+ * not the project's: in a git worktree the result belongs to that work tree.
+ * Best-effort, never throws.
  */
-async function captureChecks({ command, output, dispatch, cwd }) {
+async function captureChecks({ command, output, dispatch, cwd, ok }) {
   if (!isCheckCommand(command) || typeof output !== 'string' || !verificationEnabled(getConfig())) {
     return;
   }
   try {
-    await dispatch('capture-checks', { command, output: capOutput(output), path: cwd });
+    await dispatch('capture-checks', { command, output: capOutput(output), path: cwd, ok: String(ok) });
   } catch {
     // Capture is best-effort.
   }
@@ -174,7 +176,13 @@ async function handlePostToolUse({ payload, dispatch, getKnownRepos, getKnownPro
     if (role === 'git-trust') {
       const state = stateStore.loadState(claudeSessionId);
       await gitTrustSync({ input, dispatch, repos, state, cwd: resolvedCwd });
-      await captureChecks({ command: input.command, output: bashOutputText(toolResponse), dispatch, cwd: resolvedCwd });
+      await captureChecks({
+        command: input.command,
+        output: bashOutputText(toolResponse),
+        dispatch,
+        cwd: path.resolve(payload.cwd || resolvedCwd),
+        ok: true,
+      });
       return null;
     }
 
