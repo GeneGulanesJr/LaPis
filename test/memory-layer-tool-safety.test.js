@@ -156,6 +156,30 @@ describe('memory tool renderer safety', () => {
     expect((await tool.execute('id', {}, undefined, vi.fn(), {})).isError).toBe(true);
   });
 
+  it.each(['memory-save', 'memory-save-classified'])('%s counts and lists only what was saved', async (name) => {
+    const state = { currentProject: 'app', memoriesSavedThisSession: 0, savedMemoryNotes: [] },
+      mem = vi.fn(),
+      tool = captureNamedTool(registerMemoryTools, { state, mem, memCmd: vi.fn(), trustIcon: vi.fn() }, name),
+      save = (answer, title) => {
+        mem.mockResolvedValueOnce(answer);
+        return tool.execute('id', { title, content: '**What**: x' }, undefined, vi.fn(), {});
+      };
+    await save({ status: 'potential_duplicate', matches: [{ id: 1, title: 'Use WAL', similarity: 90 }] }, 'Use WAL');
+    await save(null, 'No answer');
+    if (name === 'memory-save-classified') {
+      await save({ error: 'Refusing to save: prompt injection detected' }, 'Injection');
+      await save({ refused: true, message: 'no' }, 'Refused');
+    }
+    expect(state).toMatchObject({ memoriesSavedThisSession: 0, savedMemoryNotes: [] });
+
+    await save({ id: 7, title: 'Use FTS5' }, 'Use FTS5');
+    expect(state.memoriesSavedThisSession).toBe(1);
+    // A classified text can be a stored attack: the session summary counts it, but never repeats it.
+    expect(state.savedMemoryNotes).toEqual(
+      name === 'memory-save' ? [{ title: 'Use FTS5', content: '**What**: x' }] : [],
+    );
+  });
+
   it('memory-load-context prints the memories, not only their titles', async () => {
     const mem = vi.fn().mockResolvedValue({
         observations: [
