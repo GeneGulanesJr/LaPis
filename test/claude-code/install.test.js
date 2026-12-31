@@ -328,7 +328,7 @@ describe('claude-code install: after an install of another kind', () => {
     expect(runs()).toBe(1);
     expect(readJson(files.localSettings).hooks).toEqual({ PreToolUse: [foreign] });
     // Claude Code would use the local server, not the new one.
-    expect(localServers()).toBeUndefined();
+    expect(localServers()).toEqual({});
     expect(toDefault).toContain(`Removed the earlier install from ${files.localSettings}`);
     expect(toDefault).not.toContain('Warning');
 
@@ -340,13 +340,15 @@ describe('claude-code install: after an install of another kind', () => {
 
     await runInstall(['--global'], io);
     expect(runs()).toBe(1);
-    expect(localServers()).toBeUndefined();
+    expect(localServers()).toEqual({});
     expect(readJson(files.claudeJson).mcpServers.lapis.command).toBe('npx');
   });
 
   test('it leaves a file that is in git to the team, and says that the hooks run twice', async () => {
     const git = (...args) =>
-      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: io.cwd });
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+        cwd: io.cwd,
+      });
     await runInstall([], io);
     git('init', '-q');
     git('add', '.');

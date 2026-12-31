@@ -297,7 +297,7 @@ function buildHookGroups(invocation, mcpName) {
   };
 }
 
-/** The LaPis hooks in a settings object, as Claude Code compares them: one with the same command and arguments runs once. */
+/** The LaPis hooks in a settings object, as Claude Code compares them: the same command and arguments run once. */
 function lapisHookIds(settings) {
   return Object.values(settings?.hooks || {})
     .flat()
@@ -753,35 +753,39 @@ function inGit(file) {
  * @returns {{ removed: string[], twice: string[] }} cleaned files, and those whose hooks run next to the new ones
  */
 function replaceEarlierInstall({ paths, targets, groups, mcpName, mcpEntry, projectKey }) {
-  const { cleanSettingsFile, cleanProjectMcp, cleanClaudeJson } = require('./uninstall'),
-    installed = new Set(lapisHookIds({ hooks: groups })),
-    isOther = ([name, entry]) =>
-      isLapisMcpEntry(entry) && (name !== mcpName || commandString(entry) !== commandString(mcpEntry)),
-    hasOther = (servers) => Object.entries(servers || {}).some(isOther),
+  const installed = new Set(lapisHookIds({ hooks: groups })),
     removed = [],
     twice = [];
   for (const file of new Set([paths.localSettings, paths.projectSettings, paths.userSettings])) {
-    if (file === targets.hooksFile || lapisHookIds(readJson(file)).every((id) => installed.has(id))) {
+    const settings = readJson(file);
+    if (file === targets.hooksFile || lapisHookIds(settings).every((id) => installed.has(id))) {
       continue;
     }
     // In the home folder the project's settings are the user's.
     const mine = file !== paths.userSettings && (file === paths.localSettings || !inGit(file));
-    (mine && cleanSettingsFile(file, []) ? removed : twice).push(file);
+    (mine && writeJsonOrRemove(file, stripLapisHooks(settings)) ? removed : twice).push(file);
   }
-  if (
-    targets.mcp.kind !== 'local' &&
-    hasOther(readJson(paths.claudeJson).projects?.[projectKey]?.mcpServers) &&
-    cleanClaudeJson(paths.claudeJson, { projectKey }).length > 0
-  ) {
-    removed.push(paths.claudeJson);
-  }
-  if (
-    targets.mcp.kind !== 'project' &&
-    hasOther(readJson(paths.projectMcp).mcpServers) &&
-    !inGit(paths.projectMcp) &&
-    cleanProjectMcp(paths.projectMcp).length > 0
-  ) {
-    removed.push(paths.projectMcp);
+  for (const [kind, file] of [
+    ['local', paths.claudeJson],
+    ['project', paths.projectMcp],
+  ]) {
+    const config = readJson(file),
+      servers = mcpServersFor(config, { kind, projectKey }),
+      others = Object.keys(servers).filter(
+        (name) =>
+          isLapisMcpEntry(servers[name]) &&
+          (name !== mcpName || commandString(servers[name]) !== commandString(mcpEntry)),
+      );
+    if (kind === targets.mcp.kind || others.length === 0 || (kind === 'project' && inGit(file))) {
+      continue;
+    }
+    for (const name of others) {
+      delete servers[name];
+    }
+    // ~/.claude.json holds more than servers: never delete it.
+    if (kind === 'project' ? writeJsonOrRemove(file, config) : writeJson(file, config)) {
+      removed.push(file);
+    }
   }
   return { removed, twice };
 }
@@ -863,7 +867,8 @@ async function runInstall(argv, io) {
       log('  They are for all your projects, so install left them alone. Keep one of the two:');
       log('  `lapis claude-code uninstall` takes LaPis out of this project, with --global out of all others.');
     } else {
-      log('  The file is in git, so your team may use them: install left it alone. Keep one of the two:');
+      const why = isSymlink(file) ? 'a symlink' : 'in git, so your team may use them';
+      log(`  The file is ${why}: install left it alone. Keep one of the two:`);
       log(
         `  ${flags.global ? 'run `uninstall --global`' : "repeat the team's `install`"} to go back to theirs, or remove theirs from that file.`,
       );
