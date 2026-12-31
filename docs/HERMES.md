@@ -88,7 +88,7 @@ LaPis keeps its database in `.pi/memory/` below `LAPIS_HOME`, or below your home
 
 If you set `LAPIS_HOME` yourself, set it for Hermes too: the hooks take it from the environment that Hermes was started in.
 
-LaPis 1.4.0 and older gave the tools a database of their own, `~/.hermes/.pi/memory/memory.db`. `hermes doctor` reports such an entry: run `hermes install` of a newer LaPis again and restart Hermes. As long as you use 1.4.0, change `LAPIS_HOME` under `mcp_servers.lapis.env` in Hermes' `config.yaml` to your home directory instead. Memories saved before stay in the old file. The installer tells you where it is and never deletes it.
+LaPis 1.4.0 and older gave the tools a database of their own, `~/.hermes/.pi/memory/memory.db`. `hermes doctor` reports such an entry: run `hermes install` of a newer LaPis again and restart Hermes. As long as you use 1.4.0, change `LAPIS_HOME` under `mcp_servers.lapis.env` in Hermes' `config.yaml` to your home directory instead. Memories saved before are still in the old file. The installer says how many there are; run it with `--copy-memories` to copy them into the shared database. It never changes or deletes the old file, and a second run copies nothing twice.
 
 ## Troubleshooting
 

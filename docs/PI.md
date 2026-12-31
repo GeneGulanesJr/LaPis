@@ -107,7 +107,7 @@ Off by default. With `"tool_guardrails": { "enabled": true }` in `~/.pi/memory/c
 - `read` of a whole code file. Still allowed: a part of it (`offset` or `limit`), project files such as `package.json`, files outside the folder Pi runs in, and a file the agent already passed to `memory-code`.
 - a broad `grep`, `rg`, `ag`, `ack` or `find` in `bash`. Still allowed: one quoted name of 4 or more characters, a quoted pattern in one text, JavaScript or TypeScript file, and `grep` on the output of another command.
 
-Without an index, the first such call builds one and is refused. Where that fails, for example in a folder without git, every such call is refused: start Pi with `LAPIS_GUARDRAILS=0` there. If another indexed repository has [the same name](code-indexing.md#names), nothing is refused until you index this one.
+Without an index, the first such call builds one and is refused. Where that fails, for example in a folder without git, every such call is refused: start Pi with `LAPIS_GUARDRAILS=0` there.
 
 ## How it runs
 
