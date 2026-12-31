@@ -15,6 +15,7 @@
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mem, memStreaming } from '../extensions/memory-layer/host/memory-client.ts';
 
@@ -37,21 +38,23 @@ function mockExecFileSuccess(stdout = '{}') {
   });
 }
 
-function mockSpawnSuccess() {
+/** Every spawned child, still running: write to its streams, then emit 'close'. */
+function mockSpawn(run: (child: any) => void) {
   spawnMock.mockImplementation(() => {
-    const child = new EventEmitter() as EventEmitter & {
-      stdout: EventEmitter;
-      stderr: EventEmitter;
-      kill: () => void;
-    };
-    child.stdout = new EventEmitter();
-    child.stderr = new EventEmitter();
-    child.kill = vi.fn();
-    queueMicrotask(() => {
-      child.stdout.emit('data', Buffer.from('{}'));
-      child.emit('close', 0);
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new PassThrough(),
+      kill: vi.fn(),
     });
+    queueMicrotask(() => run(child));
     return child;
+  });
+}
+
+function mockSpawnSuccess() {
+  mockSpawn((child) => {
+    child.stdout.emit('data', Buffer.from('{}'));
+    child.emit('close', 0);
   });
 }
 
@@ -127,5 +130,42 @@ describe('memory-client command lines', () => {
       const received = { ...parseArgs([process.execPath, ...argv]), progress: undefined };
       expect(received).toEqual({ ...args, limit: '5', force: 'true', ids: '1,2', empty: undefined, _: [] });
     }
+  });
+});
+
+describe('memStreaming()', () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    spawnMock.mockReset();
+    mockExecFileSuccess();
+  });
+
+  it('waits as long as progress comes in, also when nobody shows it', async () => {
+    vi.useFakeTimers();
+    try {
+      let child: any;
+      mockSpawn((c) => (child = c));
+      const result = memStreaming('index-repo', { path: '/repo' });
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 5; i++) {
+        child.stderr.write('{"progress":true,"phase":"parsing"}\n');
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(child.kill).not.toHaveBeenCalled();
+      }
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(child.kill).toHaveBeenCalled();
+      expect(await result).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns the reason a command failed for, and does not run it again', async () => {
+    mockSpawn((child) => {
+      child.stderr.end('{"error":"repo guard: no .git at /repo"}\n');
+      child.stderr.on('close', () => child.emit('close', 1));
+    });
+    expect(await memStreaming('index-repo', { path: '/repo' })).toEqual({ error: 'repo guard: no .git at /repo' });
+    expect(execFileMock).not.toHaveBeenCalled();
   });
 });
