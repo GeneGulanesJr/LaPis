@@ -102,10 +102,11 @@ function buildCallGraphForFiles(db, repoId, changedFileIds, deletedFileIds = [],
   }
 
   // Unresolved calls are normal (builtins, libraries), so only re-resolve the
-  // Ones whose callee name is now defined in a changed file.
+  // Ones whose callee name is now defined in a changed file. The `+` keeps SQLite
+  // From looking up every caller with every name (80s for 360 files, now 0.1s).
   const changedPh = changedFileIds.map(() => '?').join(','),
     newNames = changedFileIds.length
-      ? `AND callee_name IN (SELECT name FROM code_symbols WHERE file_id IN (${changedPh}))`
+      ? `AND +callee_name IN (SELECT name FROM code_symbols WHERE file_id IN (${changedPh}))`
       : 'AND 0',
     staleCallers = db
       .prepare(
