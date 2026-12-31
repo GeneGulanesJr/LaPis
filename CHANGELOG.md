@@ -113,6 +113,16 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **The check gate no longer holds an agent back over errors that are already fixed.**
+  - A check that passed, failed and passed again kept its failure: the last result
+    was dropped as a duplicate of the first. The newest result now always counts.
+  - Clean `tsc` and ESLint runs were missed in combined commands, such as
+    `npx tsc --noEmit; echo "tsc $?"`, and in package scripts. In real sessions 4 of
+    44 clean type checks were recorded, but every failing one.
+  - A command that only mentions a checker, in quotes or a here-document, no longer
+    counts as running it. Error text for files that don't exist is ignored.
+  - Results from a git worktree were filed under the main checkout, so a failure
+    there could hold up another session. Each work tree now has its own.
 - **Prompts in a Claude Code summary are the ones a person typed.** Compaction
   summaries and "Tool loaded." counted as prompts, and a message typed while the
   agent was working was listed under its wrapper text.

@@ -13,10 +13,10 @@ const fs = require('fs'),
   { captureCheckOutput } = require('../src/verification/capture'),
   { proofState, gateEnabled, verificationEnabled } = require('../src/verification'),
   { renderCheckState } = require('../src/verification/render'),
-  { evaluateGate, gateBaseline, failureKeys } = require('../src/verification/gate'),
+  { evaluateGate, evaluateEdits, gateBaseline, failureKeys } = require('../src/verification/gate'),
   { handleVerifyGate } = require('../src/claude-code/handlers/stop'),
   { handlePostToolUseFailure } = require('../src/claude-code/handlers/post-tool-use-failure'),
-  { captureChecks } = require('../src/claude-code/handlers/post-tool-use');
+  { captureChecks, handlePostToolUse } = require('../src/claude-code/handlers/post-tool-use');
 
 const FIX = path.join(__dirname, 'fixtures', 'checks'),
   fixture = (name, root = '/repo') =>
@@ -116,6 +116,64 @@ describe('check output parsers (real output)', () => {
     }
     expect(parseCheckOutput('echo jest', 'jest')).toEqual([]);
   });
+
+  it('a name in quotes, a comment or a here-document runs nothing', () => {
+    for (const c of [
+      'git commit -m "fix tsc errors"',
+      "node -e 'run(`npx tsc --noEmit`)'",
+      "cat > notes.md <<'E'\nnpx tsc --noEmit\nE\ncat notes.md",
+      'ls # then npx vitest run',
+    ]) {
+      expect([c, isCheckCommand(c)]).toEqual([c, false]);
+    }
+    expect(isCheckCommand('bash -c "npx tsc --noEmit"')).toBe(true);
+    expect(isCheckCommand("python3 - <<'E'\nprint(1)\nE\nnpx tsc --noEmit")).toBe(true);
+  });
+
+  // tsc and ESLint print nothing when all is well: only the exit status tells it apart from "did not run".
+  describe('a clean run between other commands', () => {
+    const tsc = (command, output, ok = true) => {
+      const r = parseCheckOutput(command, output, { ok }).find((x) => x.verifier === 'tsc');
+      return r ? (r.totals.unproved ? 'failing' : 'clean') : 'unknown';
+    };
+
+    it.each([
+      ['the status is printed', 'npx tsc --noEmit; echo "tsc $?"; npx vitest run', 'tsc 0\n Tests  3 passed (3)'],
+      ['a message that needs a success', 'npx tsc --noEmit >/dev/null 2>&1 && echo "types ok"; ls', 'types ok\na.ts'],
+      ['chained to the end with &&', 'cd app && npx tsc --noEmit && npx vitest run', 'anything'],
+      ['the last command', 'git diff --stat; (cd app && timeout 60 npx tsc --noEmit)', ' 1 file changed'],
+      ['an npm script', 'npm run typecheck', '\n> app@1.0.0 typecheck\n> tsc --noEmit\n'],
+      ['an npm script with a printed status', 'npm run check; echo $?', '> app@1 check\n> tsc && eslint .\n0'],
+      ['a yarn script', 'yarn typecheck', '$ tsc -p .\nDone in 1.2s.'],
+      ['two runs both print it', 'npx tsc -p a; echo "exit $?"; npx tsc -p b; echo "exit $?"', 'exit 0\nexit 0'],
+    ])('counts when %s', (_name, command, output) => {
+      expect(tsc(command, output)).toBe('clean');
+    });
+
+    it.each([
+      ['the printed status is an error', 'npx tsc --noEmit; echo "tsc $?"', 'tsc 127'],
+      ['the message is missing', 'npx tsc --noEmit && echo ok; ls', 'a.ts'],
+      ['the status is that of a filter', 'npx tsc --noEmit 2>&1 | tail -1; echo "exit $?"', 'Unknown\nexit 0'],
+      ['the number can be that of another command', 'npx tsc -p a > log; echo $?; ls | wc -l', '2\n0'],
+      ['another command says the same', 'npx tsc -p a >log && echo ok; npx eslint . && echo ok', 'ok'],
+      ['only one of two runs is known', 'npx tsc -p a; echo "a $?"; npx tsc -p b > log; ls', 'a 0\nb.ts'],
+      ['its status is lost', 'npx tsc --noEmit; npx vitest run', ' Tests  3 passed (3)'],
+      ['a script hides its status', 'npm run check', '> app@1 check\n> tsc --noEmit || true\n'],
+      ['it printed into a file', 'npx tsc --noEmit > out.txt; true', ''],
+      ['it still runs', 'npx tsc --noEmit &', ''],
+      ['it checked nothing', 'npx tsc --version && echo ok', 'Version 6.0.3\nok'],
+      ['another program has it as an argument', 'grep -rn tsc src && echo ok', 'src/a.ts:1: tsc\nok'],
+    ])('proves nothing when %s', (_name, command, output) => {
+      expect(tsc(command, output)).toBe('unknown');
+    });
+
+    it('needs the exit status of the whole command for a chain, and errors always win', () => {
+      expect(tsc('npx tsc --noEmit && npx vitest run', 'x', false)).toBe('unknown');
+      expect(tsc('npx tsc --noEmit | head -3; echo "exit $?"', 'a.ts(1,2): error TS1: x\nexit 0')).toBe('failing');
+      const [eslint] = parseCheckOutput('npx eslint src && echo ok', 'ok', { ok: true });
+      expect(eslint).toMatchObject({ verifier: 'eslint', units: [], totals: { unproved: 0 } });
+    });
+  });
 });
 
 describe('capture, staleness, rendering and the gate', () => {
@@ -206,6 +264,52 @@ describe('capture, staleness, rendering and the gate', () => {
       captureCheckOutput(dbModule, { cwd: dir, command: 'npm test', output: 'npm ERR! missing script' }).captured,
     ).toEqual([]);
     expect(state().runs).toEqual([]);
+  });
+
+  it('the newest result counts, also when the same one was stored before', () => {
+    const tsc = (output) => captureCheckOutput(dbModule, { cwd: dir, command: 'npx tsc --noEmit', output }).captured[0],
+      first = tsc(''),
+      baseline = gateBaseline(state()),
+      edited = [path.join(dir, 'src', 'other.ts')];
+    expect(tsc('').run_id).toBe(first.run_id); // nothing new
+    tsc("src/ok.ts(1,1): error TS2304: Cannot find name 'x'.");
+    expect(evaluateGate(state(), baseline, edited).block).toBe(true);
+    // No file changed in between: a flaky check, or work in another folder.
+    expect(tsc('').run_id).not.toBe(first.run_id);
+    expect(run('tsc').totals.unproved).toBe(0);
+    expect(evaluateGate(state(), baseline, edited).block).toBe(false);
+  });
+
+  it('ignores failures in files that do not exist, and finds those a monorepo runner prints', () => {
+    const tsc = (command, output) => captureCheckOutput(dbModule, { cwd: dir, command, output }).captured,
+      error = (file) => `${file}(1,1): error TS2322: no`;
+    // A sample line in some source code, or the output of another project.
+    expect(tsc('npx tsc --noEmit | cat', error('42:// `src/a.ts'))).toEqual([]);
+    expect(tsc('npx tsc --noEmit', error('../elsewhere/b.ts'))).toEqual([]);
+    expect(state().runs).toEqual([]);
+
+    write('packages/web/src/page.ts', '//\n');
+    tsc('npm run typecheck --workspaces', [error('web:typecheck: src/page.ts'), error('src/nowhere.ts')].join('\n'));
+    expect(run('tsc').totals.unproved).toBe(1);
+    expect(run('tsc').units.map((u) => u.file)).toEqual(['packages/web/src/page.ts']);
+    tsc('cd packages/web && npx tsc --noEmit', error('src/page.ts'));
+    expect(run('tsc').units.map((u) => u.file)).toEqual(['packages/web/src/page.ts']);
+
+    // A folder change in brackets ends with them.
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-elsewhere-'));
+    write('src/math.ts', '//\n');
+    tsc(`(cd ${elsewhere} && ls); npx tsc --noEmit`, error('src/math.ts'));
+    expect(run('tsc').units.map((u) => u.file)).toEqual(['src/math.ts']);
+    // Another project's file exists too, but not in this repo.
+    fs.writeFileSync(path.join(elsewhere, 'far.ts'), '//\n');
+    expect(tsc('npx tsc --noEmit', error(path.join(elsewhere, 'far.ts')))).toEqual([]);
+    fs.rmSync(elsewhere, { recursive: true });
+
+    // Exists, but git ignores it: a failure all the same.
+    write('.gitignore', 'dist/\n');
+    write('dist/types.ts', '//\n');
+    tsc('npx tsc --noEmit', error('dist/types.ts'));
+    expect(run('tsc')).toMatchObject({ totals: { unproved: 1 }, units: [] });
   });
 
   it('a file edited before the run is not "changed since"; editing it again is', () => {
@@ -312,6 +416,33 @@ describe('capture, staleness, rendering and the gate', () => {
       expect(evaluateGate(state(), baseline, ['src/ok.ts']).block).toBe(false);
     });
 
+    it('a git worktree has results of its own, and the gate asks about the one that was edited', async () => {
+      const tree = path.join(dir, '.worktrees', 'fix'),
+        getState = async (root) => proofState(dbModule, { cwd: root }),
+        verdict = (baseline, ...files) => evaluateEdits(getState, baseline, files),
+        error = "src/ok.ts(1,1): error TS2304: Cannot find name 'x'.",
+        tsc = (cwd, output) => captureCheckOutput(dbModule, { cwd, command: 'npx tsc --noEmit', output });
+      git('worktree', 'add', '-q', tree);
+      tsc(dir, '');
+      const baseline = gateBaseline(state()); // the session starts in the main work tree
+
+      tsc(tree, error);
+      expect(run('tsc').totals.unproved).toBe(0);
+      expect((await verdict(baseline, path.join(dir, 'src', 'other.ts'))).block).toBe(false);
+      expect((await verdict(baseline, path.join(tree, 'src', 'other.ts'))).fresh).toEqual([
+        "tsc|src/ok.ts|TS2304|Cannot find name 'x'.",
+      ]);
+      expect((await verdict(baseline, path.join(os.tmpdir(), 'notes.ts'))).block).toBe(false); // in no repo
+
+      // The baseline says nothing about another repository: its failures may be old.
+      const other = { ...baseline, repository: '/another/.git' };
+      expect((await verdict(other, path.join(tree, 'src', 'other.ts'))).block).toBe(false);
+      fs.writeFileSync(path.join(tree, 'src', 'other.ts'), '// edited\n');
+      expect((await verdict(other, path.join(tree, 'src', 'other.ts'))).reason).toMatch(
+        /Re-run tsc: you edited src\/other/,
+      );
+    });
+
     it('failure keys ignore line numbers', () => {
       const s = (line) => ({
         runs: [
@@ -375,12 +506,33 @@ describe('capture, staleness, rendering and the gate', () => {
       expect(calls[0][1].output).toMatch(/TS2322/);
     });
 
+    it('a result is filed under the folder of the shell, with the exit status', async () => {
+      const calls = [],
+        dispatch = async (cmd, args) => (cmd === 'capture-checks' ? calls.push(args) : null),
+        hook = { tool_name: 'Bash', tool_input: { command: 'npx tsc --noEmit; echo "tsc $?"' }, cwd: dir };
+      vi.stubEnv('CLAUDE_PROJECT_DIR', path.join(os.tmpdir(), 'the-project'));
+      try {
+        await handlePostToolUse({
+          payload: { ...hook, tool_response: { stdout: 'tsc 0' } },
+          dispatch,
+          stateStore: store(),
+        });
+        await handlePostToolUseFailure({ payload: { ...hook, error: 'Exit code 1\ntsc 2' }, dispatch });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(calls.map(({ path: where, ok }) => [where, ok])).toEqual([
+        [path.resolve(dir), 'true'],
+        [path.resolve(dir), 'false'],
+      ]);
+    });
+
     it('a silent exit-0 tsc / eslint run is captured as clean; a silent failure is not (#434)', async () => {
       const calls = [],
         dispatch = async (cmd, args) => calls.push([cmd, args]),
         commands = {};
-      await captureChecks({ command: 'npx tsc --noEmit', output: '', dispatch, cwd: dir });
-      expect(calls).toEqual([['capture-checks', { command: 'npx tsc --noEmit', output: '', path: dir }]]);
+      await captureChecks({ command: 'npx tsc --noEmit', output: '', dispatch, cwd: dir, ok: true });
+      expect(calls).toEqual([['capture-checks', { command: 'npx tsc --noEmit', output: '', path: dir, ok: 'true' }]]);
       await handlePostToolUseFailure({
         payload: { tool_name: 'Bash', tool_input: { command: 'npx eslint src' }, cwd: dir },
         dispatch,

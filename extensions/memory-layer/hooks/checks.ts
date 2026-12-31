@@ -11,7 +11,7 @@ import { state } from '../state';
 import { mem } from '../host/memory-client';
 import { isCheckCommand } from '../../../src/verification/checkers.js';
 import { capOutput } from '../../../src/verification/capture.js';
-import { evaluateGate, gateBaseline } from '../../../src/verification/gate.js';
+import { evaluateEdits, gateBaseline } from '../../../src/verification/gate.js';
 import { gateEnabled, verificationEnabled } from '../../../src/verification/index.js';
 
 interface CheckDeps {
@@ -70,7 +70,12 @@ export function registerCheckCapture(pi: ExtensionAPI, deps: CheckDeps) {
       return;
     }
     try {
-      await deps.mem('capture-checks', { command, output: capOutput(output), path: ctx.cwd });
+      await deps.mem('capture-checks', {
+        command,
+        output: capOutput(output),
+        path: ctx.cwd,
+        ok: String(!event.isError),
+      });
     } catch {
       // Capture is best-effort and never changes the tool result.
     }
@@ -93,9 +98,8 @@ export function registerCheckGate(pi: ExtensionAPI, deps: CheckDeps) {
     if (!gateEnabled(config) || deps.state.gateBlocks >= max || deps.state.editedFiles.size === 0) {
       return;
     }
-    const checks = await fetchCheckState(deps, ctx.cwd),
-      edited = [...deps.state.editedFiles].map((f) => path.resolve(ctx.cwd, f)),
-      verdict = evaluateGate(checks, deps.state.checkBaseline, edited);
+    const edited = [...deps.state.editedFiles].map((f) => path.resolve(ctx.cwd, f)),
+      verdict = await evaluateEdits((root: string) => fetchCheckState(deps, root), deps.state.checkBaseline, edited);
     if (!verdict.block) {
       return;
     }

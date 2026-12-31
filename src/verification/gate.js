@@ -5,8 +5,12 @@
 //     checkers that had a run when the session started;
 //   - unchecked edits: files the agent edited after the checker's last run.
 // Nothing blocks when the agent edited no files. Hosts cap repeated blocks.
+// A git work tree has results of its own, also when it lies inside another one:
+// what fails there does not hold up a session that works somewhere else.
 
-const { toRepoPath } = require('./capture');
+const fs = require('fs'),
+  path = require('path'),
+  { toRepoPath } = require('./capture');
 
 // Which edited files each checker covers.
 const COVERS = {
@@ -60,9 +64,42 @@ function failureKeys(state) {
   return [...new Set(keys)];
 }
 
+/** The git work tree a folder is in, or null. */
+function workTreeOf(folder) {
+  for (let dir = folder; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      return dir;
+    }
+    if (dir === path.dirname(dir)) {
+      return null;
+    }
+  }
+}
+
+/** The same for every work tree of a repository: its main `.git` folder. */
+function repositoryOf(root) {
+  let gitDir = path.join(root, '.git');
+  try {
+    // A linked work tree has a file here: `gitdir: <main>/.git/worktrees/<name>`.
+    const [, target] = /^gitdir: (.+)$/m.exec(fs.readFileSync(gitDir, 'utf8'));
+    gitDir = path.resolve(root, target.trim()).replace(/[\\/]worktrees[\\/][^\\/]+$/, '');
+  } catch {
+    // The main work tree: `.git` is the folder itself.
+  }
+  try {
+    return fs.realpathSync(gitDir);
+  } catch {
+    return gitDir;
+  }
+}
+
 /** The baseline a host stores at session start. */
 function gateBaseline(state) {
-  return { keys: failureKeys(state), verifiers: ((state && state.runs) || []).map((r) => r.verifier) };
+  return {
+    keys: failureKeys(state),
+    verifiers: ((state && state.runs) || []).map((r) => r.verifier),
+    repository: state && state.repo_root ? repositoryOf(state.repo_root) : null,
+  };
 }
 
 function relEdited(root, editedFiles) {
@@ -70,8 +107,8 @@ function relEdited(root, editedFiles) {
 }
 
 /**
- * @param state proof-state result for the session's repo
- * @param baseline { keys, verifiers } from gateBaseline at session start
+ * @param state proof-state result for one repo
+ * @param baseline gateBaseline() at session start; it says nothing about another repository
  * @param editedFiles files the agent edited this session (absolute or repo-relative)
  * @returns { block: false } | { block: true, reason, fresh, unchecked }
  */
@@ -84,8 +121,10 @@ function evaluateGate(state, baseline, editedFiles, options = {}) {
   if (!edited.length) {
     return { block: false };
   }
-  const base = new Set((baseline && baseline.keys) || []),
-    known = new Set((baseline && baseline.verifiers) || []),
+  const own =
+      baseline && (!baseline.repository || baseline.repository === repositoryOf(state.repo_root)) ? baseline : {},
+    base = new Set(own.keys || []),
+    known = new Set(own.verifiers || []),
     fresh = failureKeys(state).filter((k) => !base.has(k) && known.has(k.split('|')[0])),
     unchecked = [];
   for (const run of state.runs) {
@@ -124,9 +163,32 @@ function evaluateGate(state, baseline, editedFiles, options = {}) {
     }
   }
   lines.push(
-    'Fix them and re-run the checks. If a failure is unrelated to your change or cannot be fixed, say so to the user explicitly.',
+    'Fix them and re-run the checks, not through a pipe: LaPis has to see that a clean run succeeded.',
+    'If a failure is unrelated to your change or cannot be fixed, say so to the user explicitly.',
   );
   return { block: true, reason: lines.join('\n'), fresh, unchecked };
 }
 
-module.exports = { failureKeys, gateBaseline, evaluateGate, COVERS, maxListed, DEFAULT_MAX_LISTED };
+/**
+ * evaluateGate() for every work tree the agent edited files in; returns the first verdict that blocks.
+ * @param getState async (root) => proof-state result for that work tree, or null
+ * @param editedFiles absolute paths
+ */
+async function evaluateEdits(getState, baseline, editedFiles) {
+  const byWorkTree = new Map();
+  for (const file of editedFiles || []) {
+    const root = workTreeOf(path.dirname(file));
+    if (root) {
+      byWorkTree.set(root, [...(byWorkTree.get(root) || []), file]);
+    }
+  }
+  for (const [root, files] of byWorkTree) {
+    const verdict = evaluateGate(await getState(root), baseline, files);
+    if (verdict.block) {
+      return verdict;
+    }
+  }
+  return { block: false };
+}
+
+module.exports = { failureKeys, gateBaseline, evaluateGate, evaluateEdits, COVERS, maxListed, DEFAULT_MAX_LISTED };

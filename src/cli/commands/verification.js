@@ -4,7 +4,8 @@ const verification = require('../../verification'),
     'verify-ingest':
       '--report <gnatprove output folder | results .json> [--format gnatprove|neutral] [--path <repo dir>]',
     'proof-state': '[--verifier NAME] [--path <repo dir>]',
-    'capture-checks': '--command <shell command> --output <its output> [--path <cwd>]  (used by agent hooks)',
+    'capture-checks':
+      '--command <shell command> --output <its output> [--ok true] [--path <cwd>]  (used by agent hooks)',
   };
 
 const str = (v) => (typeof v === 'string' ? v : undefined);
@@ -25,6 +26,7 @@ function register(commands, deps) {
       cwd: str(args.path) || process.cwd(),
       command: str(args.command),
       output: str(args.output) ?? '', // Empty means a silent clean run: mem() and flag parsing drop ''
+      ok: String(args.ok) === 'true',
     });
 }
 
