@@ -5,8 +5,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-#[cfg(test)]
-use crosshash_core::Language;
 use crosshash_core::{Repo, WorkspaceType};
 use crosshash_graph::GraphStorage;
 use crosshash_impact::{
@@ -298,6 +296,7 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
+    use crosshash_core::{Edge, EdgeKind, EdgeSource, Entity, EntityKind, Language, Visibility};
     use tower::ServiceExt;
 
     fn no_auth_config() -> ApiConfig {
@@ -400,6 +399,80 @@ mod tests {
         let (status, body) = send_post(app, "/v1/impact", Some("{}"), None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["status"], "ok");
+    }
+
+    /// `caller` calls `callee`.
+    fn storage_with_a_call() -> GraphStorage {
+        let storage = GraphStorage::open_in_memory().unwrap();
+        let repo = Repo {
+            id: Uuid::now_v7(),
+            name: "test-repo".into(),
+            root_path: "/tmp/test".into(),
+            git_remote: None,
+            default_branch: "main".into(),
+            languages: vec![Language::Rust],
+            workspace_type: WorkspaceType::None,
+            last_indexed_at: chrono::Utc::now(),
+            commit_hash: "abc".into(),
+        };
+        storage.insert_repo(&repo).unwrap();
+        let [caller, callee] = ["caller", "callee"].map(|name| {
+            let id = Uuid::now_v7();
+            storage
+                .insert_entity(&Entity {
+                    id,
+                    repo_id: repo.id,
+                    file_path: "src/lib.rs".into(),
+                    language: Language::Rust,
+                    kind: EntityKind::Function,
+                    name: name.into(),
+                    qualified_name: name.into(),
+                    signature: format!("fn {name}()"),
+                    start_line: 1,
+                    end_line: 1,
+                    start_byte: 0,
+                    end_byte: 1,
+                    signature_hash: [1; 32],
+                    content_hash: [2; 32],
+                    structural_hash: [3; 32],
+                    identity_hash: [4; 32],
+                    context_hash: [5; 32],
+                    visibility: Visibility::Public,
+                    is_exported: true,
+                    is_async: false,
+                    is_test: false,
+                    first_seen_commit: "abc".into(),
+                    last_seen_commit: "abc".into(),
+                    deleted_at_commit: None,
+                })
+                .unwrap();
+            id
+        });
+        storage
+            .insert_edge(&Edge {
+                id: Uuid::now_v7(),
+                source_entity_id: caller,
+                target_entity_id: callee,
+                kind: EdgeKind::Calls,
+                confidence: 1.0,
+                source: EdgeSource::Static,
+                metadata: None,
+                created_at: chrono::Utc::now(),
+                validated_at: None,
+            })
+            .unwrap();
+        storage
+    }
+
+    #[tokio::test]
+    async fn run_impact_rates_a_direct_caller_high() {
+        let app = api_router_with_storage(no_auth_config(), storage_with_a_call());
+        let (status, body) =
+            send_post(app, "/v1/impact", Some(r#"{"entity":"callee"}"#), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let classifications = body["report"]["classifications"].as_array().unwrap();
+        assert_eq!(classifications.len(), 1);
+        assert_eq!(classifications[0]["risk_level"], "High");
     }
 
     #[tokio::test]

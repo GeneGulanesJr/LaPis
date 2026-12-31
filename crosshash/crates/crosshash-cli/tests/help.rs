@@ -363,7 +363,18 @@ fn impact_command_runs_end_to_end() {
         ])
         .assert()
         .success()
-        .stdout(contains("changed_entities"));
+        .stdout(contains("changed_entities"))
+        .stdout(contains("\"risk_level\": \"High\""));
+
+    Command::cargo_bin("crosshash")
+        .unwrap()
+        .args(["--db", db.to_str().unwrap(), "mcp"])
+        .write_stdin(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"crosshash_impact","arguments":{"entity":"api_endpoint"}}}"#,
+        )
+        .assert()
+        .success()
+        .stdout(contains("High"));
 }
 
 #[test]
