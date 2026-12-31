@@ -123,6 +123,28 @@ function logLines() {
     .map((l) => JSON.parse(l));
 }
 
+describe('the judgment log', () => {
+  it("is private, and goes to LaPis' folder when the config can't be read", () => {
+    const { judgmentLogPath, writeJudgmentLog } = require('../src/judgment/log'),
+      { CONFIG_PATH, MEMORY_DIR } = require('../config');
+    setEnv({});
+    writeJudgmentLog({ surface: 'test' });
+    expect(logLines()).toEqual([{ surface: 'test' }]);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(logFile).mode & 0o777).toBe(0o600);
+    }
+    delete process.env.LAPIS_JUDGE_LOG;
+    fs.mkdirSync(MEMORY_DIR, { recursive: true });
+    fs.writeFileSync(CONFIG_PATH, '{ broken');
+    try {
+      resetConfigCache();
+      expect(judgmentLogPath()).toBe(path.join(MEMORY_DIR, 'judgment.log'));
+    } finally {
+      fs.rmSync(CONFIG_PATH);
+    }
+  });
+});
+
 describe('buildSurfaceJudge — the shared seam', () => {
   it('returns the judge FUNCTION, not the createJudge() object', () => {
     setEnv(ON);

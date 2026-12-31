@@ -9,22 +9,21 @@
 
 const fs = require('node:fs'),
   path = require('node:path'),
-  os = require('node:os');
+  { getConfig, MEMORY_DIR } = require('../../config');
 
 function judgmentLogPath() {
   if (process.env.LAPIS_JUDGE_LOG) {
     return process.env.LAPIS_JUDGE_LOG;
   }
   try {
-    const { getConfig } = require('../../config'),
-      dbPath = getConfig().db_path;
+    const dbPath = getConfig().db_path;
     if (typeof dbPath === 'string' && dbPath) {
       return path.join(path.dirname(dbPath), 'judgment.log');
     }
   } catch {
     // Fall through to the default location
   }
-  return path.join(os.homedir(), '.pi', 'memory', 'judgment.log');
+  return path.join(MEMORY_DIR, 'judgment.log');
 }
 
 /** Append one JSON line to the judgment log (best-effort, never throws). */
@@ -35,7 +34,7 @@ function writeJudgmentLog(record) {
     }
     const file = judgmentLogPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`);
+    fs.appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
   } catch {
     // Logging must never affect the caller.
   }

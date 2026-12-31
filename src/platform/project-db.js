@@ -123,7 +123,7 @@ function writeSnapshot() {
       file = snapshotFile();
     tmp = `${file}.${process.pid}.tmp`;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, file);
   } catch {
     if (tmp) {

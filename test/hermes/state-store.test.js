@@ -24,6 +24,11 @@ describe('hermes state-store', () => {
     expect(loadState(dir, 'sess-1')).toMatchObject({ lapisSessionId: 42, turnCount: 3 });
   });
 
+  test.skipIf(process.platform === 'win32')('a state file is for its owner only', () => {
+    saveState(dir, 'sess-1', { turnCount: 1 });
+    expect(fs.statSync(statePath(dir, 'sess-1')).mode & 0o777).toBe(0o600);
+  });
+
   test('missing/placeholder session id → defaults, no file written', () => {
     for (const bad of [undefined, null, '', 'None', 'none']) {
       expect(loadState(dir, bad)).toEqual({});
