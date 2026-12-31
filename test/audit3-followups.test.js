@@ -108,6 +108,8 @@ describe('aurex todo updates', () => {
       withTransaction = vi.fn((fn) => dbModule.withTransaction(fn)),
       repo = createAurexRepository({ sqlJson: dbModule.sqlJson, sqlRun: dbModule.sqlRun, withTransaction }),
       todo = newTodo(repo);
+    // Creating the ledger and the todo runs in transactions of its own.
+    withTransaction.mockClear();
 
     expect(repo.updateTodo(todo.id, { title: 'second' })[0].title).toBe('second');
     expect(repo.addTodoNote(todo.id, 'a note')[0].evidence.notes).toContain('a note');
