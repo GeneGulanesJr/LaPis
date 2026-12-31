@@ -10,7 +10,7 @@ Three things have similar names:
 - **The check after a compaction** exists only in Pi. It asks the same provider with the same key, but has its own switches, the `DECISION_*` variables. See [Check after a compaction (Pi)](#check-after-a-compaction-pi).
 - **DecisionMCP** is a separate service, on your own machine by default. Only `save-classified` uses it. Its variables are `LAPIS_DECISIONMCP_*`, see [Environment Variables](CONFIGURATION.md#environment-variables).
 
-Nothing else in LaPis sends text to a remote service, unless you point `LAPIS_DAEMON_URL` at another machine. What it keeps on your machine: [What Gets Stored](CONFIGURATION.md#what-gets-stored).
+Nothing else in LaPis sends text to a remote service, unless you point `LAPIS_DAEMON_URL` at another machine, which works over `https` only. What it keeps on your machine: [What Gets Stored](CONFIGURATION.md#what-gets-stored).
 
 ## Switch it on
 

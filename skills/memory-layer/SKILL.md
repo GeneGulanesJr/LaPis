@@ -5,7 +5,7 @@ description: LaPis reference for saved memories, the code index and the doc inde
 
 # Pi Memory Layer
 
-LaPis keeps memories, a code index and a doc index in one local SQLite database, `~/.pi/memory/memory.db`. All projects on this machine share it, and so do Claude Code and other MCP clients (Hermes only after an edit to its config). It needs no cloud service and no API key.
+LaPis keeps memories, a code index and a doc index in one local SQLite database, `~/.pi/memory/memory.db`. All projects on this machine share it, and so do Claude Code, Hermes and other MCP clients. It needs no cloud service and no API key.
 
 In Pi, use the tools in your tool list first: `memory-search`, `memory-save`, `memory-code`, `memory-doc` and the others. The commands below cover what the tools don't.
 
@@ -53,7 +53,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 - `get-code-source --repo NAME --symbol A,B [--file PATH]` — Source of several symbols in one call. `stale: true` means the code changed since: read the file.
 - `ranked-code-context --query TEXT --repo NAME [--token-budget N]` — Search with the source of each hit, not checked against the files.
 - `reindex-repo --repo NAME [--mode full]` — Bring the index up to date after edits, a pull or a branch switch. The tool can't do `--mode full`: use `index-repo`.
-- `index-repo --path ABS_PATH --name NAME` — Index a git repo from scratch. Use the folder's name: memories are filed under it. A name that another repo uses replaces that repo's index, or fails with `UNIQUE constraint failed` if this folder already has one. With 500 or more code files it returns a job ID: wait until `index-status --job N` says `completed`.
+- `index-repo --path ABS_PATH [--name NAME]` — Index a git repo from scratch, by default under the folder's name: memories are filed under it. If another folder uses that name, the command refuses and suggests a free one: ask the user before you take it, because the new memories of the folder are then filed under it. With 500 or more code files it returns a job ID: wait until `index-status --job N` says `completed`.
 - `health-code-repo --repo NAME` — `stale: true` means another commit is checked out than was indexed. Uncommitted edits don't count.
 - `list-code-repos` / `remove-code-repo --repo NAME` — List or delete indexes.
 

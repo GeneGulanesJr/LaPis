@@ -22,11 +22,9 @@ The rest of these files stays as it is.
    npx -y @genegulanesjr/lapis hermes install
    ```
 
-2. Open `config.yaml` in the Hermes home and change `LAPIS_HOME` under `mcp_servers.lapis.env` to your home directory. Without this edit, Hermes saves memories to a database that its own hooks, Pi and Claude Code don't read: see [LAPIS_HOME](#lapis_home).
+2. Restart Hermes. `/reload-mcp` in a session loads the tools, but hooks load only when Hermes starts.
 
-3. Restart Hermes. `/reload-mcp` in a session loads the tools, but hooks load only when Hermes starts.
-
-4. Check the install:
+3. Check the install:
 
    ```bash
    npx -y @genegulanesjr/lapis hermes doctor
@@ -34,7 +32,7 @@ The rest of these files stays as it is.
 
 `--no-hooks` leaves out the hooks, their consent and `hooks_auto_accept`; `--no-skill` leaves out the skill. All flags: [`COMMANDS.md`](COMMANDS.md#hermes-bridge).
 
-The entries hold the full path of `node` and of the LaPis that ran the command (with `npx`, a copy in npm's cache). Run `install` again when either moves, and after a LaPis update, because the skill is a copy. It replaces its own entries; then repeat step 2.
+The entries hold the full path of `node` and of the LaPis that ran the command (with `npx`, a copy in npm's cache). Run `install` again when either moves, and after a LaPis update, because the skill is a copy. It replaces its own entries.
 
 To remove everything that install wrote:
 
@@ -86,27 +84,15 @@ In Hermes, LaPis does not save decisions by itself, write session summaries or c
 
 ## LAPIS_HOME
 
-LaPis keeps its database in `.pi/memory/` below `LAPIS_HOME`, or below your home directory if that variable is not set. The installer sets it for the MCP server only, to the Hermes home. This gives two databases:
+LaPis keeps its database in `.pi/memory/` below `LAPIS_HOME`, or below your home directory if that variable is not set. The installer writes the home of the `lapis` that runs it into the entry of the MCP server. So the LaPis tools in Hermes, its hooks, your terminal, Pi and Claude Code all use one database, `~/.pi/memory/memory.db`.
 
-| Used by | Database |
-| --- | --- |
-| The LaPis tools in Hermes | `~/.hermes/.pi/memory/memory.db` |
-| The Hermes hooks, `lapis` in a terminal, Pi, Claude Code | `~/.pi/memory/memory.db` |
+If you set `LAPIS_HOME` yourself, set it for Hermes too: the hooks take it from the environment that Hermes was started in.
 
-To use one database, change the line and restart Hermes:
-
-```yaml
-mcp_servers:
-  lapis:
-    env:
-      LAPIS_HOME: /Users/you
-```
-
-`hermes install` writes the old value back, and `hermes doctor` does not report the difference. Memories saved before the change stay in the old file.
+LaPis 1.4.0 and older gave the tools a database of their own, `~/.hermes/.pi/memory/memory.db`. `hermes doctor` reports such an entry: run `hermes install` of a newer LaPis again and restart Hermes. As long as you use 1.4.0, change `LAPIS_HOME` under `mcp_servers.lapis.env` in Hermes' `config.yaml` to your home directory instead. Memories saved before stay in the old file. The installer tells you where it is and never deletes it.
 
 ## Troubleshooting
 
-`lapis hermes doctor` checks the MCP entry, the five hooks, `hooks_auto_accept`, the consent file, the database your terminal uses, the `better-sqlite3` module and the skill. It exits with 1 when a check fails.
+`lapis hermes doctor` checks the MCP entry and its `LAPIS_HOME`, the five hooks, `hooks_auto_accept`, the consent file, the database your terminal uses, the `better-sqlite3` module and the skill. It exits with 1 when a check fails.
 
 | Symptom | Fix |
 | --- | --- |
@@ -114,7 +100,7 @@ mcp_servers:
 | The hooks do nothing | Restart Hermes, then run `doctor` |
 | `doctor` says the hooks are missing, but they are in `config.yaml` | They point to another `node` or another copy of LaPis. Run `install` again |
 | `doctor` fails after `--no-hooks` or `--no-skill` | It always checks for all parts. Ignore the parts you left out |
-| Memories the agent saved never come back in a prompt, or `memory-code` says `Repo "…" not found` for a repo you indexed in a terminal | The tools use another database: see [LAPIS_HOME](#lapis_home) |
+| Memories the agent saved never come back in a prompt, or `memory-code` says `Repo "…" not found` for a repo you indexed in a terminal | The tools use another database. Run `doctor`, and see [LAPIS_HOME](#lapis_home) |
 | Memories land in the wrong project | The tools take the [project](MCP.md#project-detection) from the folder Hermes was started in, the hooks from the folder Hermes sends with each event. Start Hermes in the project folder |
 | Hermes asks for consent when it starts | Look at `hooks_auto_accept` in `config.yaml`: `install` leaves your own value alone, even `false` |
 | `install` stops with "has an inline value" or "is not valid JSON" | It wrote nothing. Rewrite the named block over several lines, or repair the file, and try again |

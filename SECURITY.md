@@ -24,5 +24,5 @@ What helps:
 This policy covers the code in this repository. What LaPis is meant to guarantee is written down, so a way around these rules is worth a report:
 
 - **Access to the HTTP server**: only programs on your machine, unless you set an API key. See [Access Control](docs/API.md#access-control).
-- **What leaves your machine**: LaPis sends text to a remote service only if you configure one: for judgments, for [classified saves](docs/COMMANDS.md#classified-saves), or by pointing [`LAPIS_DAEMON_URL`](docs/CONFIGURATION.md#claude-code-bridge-configuration) at another machine. See [What leaves the machine](docs/JUDGMENT.md#what-leaves-the-machine).
-- **What is stored**: your memories and the full text of indexed files, unencrypted, in your home folder. See [What Gets Stored](docs/CONFIGURATION.md#what-gets-stored).
+- **What leaves your machine**: LaPis sends text to a remote service only if you configure one: for judgments, for [classified saves](docs/COMMANDS.md#classified-saves), or by pointing [`LAPIS_DAEMON_URL`](docs/CONFIGURATION.md#claude-code-bridge-configuration) at another machine, which works over `https` only. See [What leaves the machine](docs/JUDGMENT.md#what-leaves-the-machine).
+- **What is stored**: your memories and the full text of indexed files, unencrypted, in a folder that only your account can open. See [What Gets Stored](docs/CONFIGURATION.md#what-gets-stored).

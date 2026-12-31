@@ -4,7 +4,7 @@ LaPis needs no configuration. To change something, use the [config file](CONFIGU
 
 ## Database and files
 
-LaPis keeps its data in `~/.pi/memory/`; [What Gets Stored](CONFIGURATION.md#what-gets-stored) lists the files. The main one is `memory.db`, an SQLite database that all projects and all agents on the machine share. One exception: after `lapis hermes install`, the LaPis tools in Hermes use a database of their own until you change one line, see [`HERMES.md`](HERMES.md#lapis_home).
+LaPis keeps its data in `~/.pi/memory/`; [What Gets Stored](CONFIGURATION.md#what-gets-stored) lists the files. The main one is `memory.db`, an SQLite database that all projects and all agents on the machine share. If LaPis 1.4.0 or older set up your Hermes, its tools still use a database of their own: see [`HERMES.md`](HERMES.md#lapis_home).
 
 **Back up.** Don't copy `memory.db` on its own: the latest writes can still be in `memory.db-wal`, even when nothing is running. SQLite's own command-line tool makes a complete copy, also while LaPis is in use. This one goes to the current folder:
 
@@ -20,12 +20,12 @@ sqlite3 ~/.pi/memory/memory.db ".backup lapis-backup.db"
 
 ## Config File
 
-LaPis reads `~/.pi/memory/config.jsonc`. The file is optional, and LaPis never writes to it. It is JSON that may have `//` and `/* */` comments, but no trailing commas.
+LaPis reads `~/.pi/memory/config.jsonc`. The file is optional, and LaPis never writes to it. It is JSON that may have `//` and `/* */` comments and trailing commas.
 
 - Put in only what you want to change. Blocks are merged key by key: `{ "ranking": { "recency": 0.5 } }` keeps the other three weights.
 - `db_path` and `tier_config_path` may start with `~/`. Otherwise use an absolute path.
 - Running agents and servers pick up a change at their next call. Only `db_path`, `busy_timeout_ms`, `wal_autocheckpoint`, `http_api_key` and, for Pi's auto-save, `judgment` need a restart.
-- If the file has a syntax error, LaPis ignores all of it, prints `[config] Invalid JSON in …` on stderr and uses the defaults. If you moved the database, your memories then seem to be gone.
+- If the file has a syntax error, commands stop with exit code 1 and name the place: `Cannot use …/config.jsonc: line 4, column 3: …`. Hooks skip LaPis until the file is repaired, with the same message on stderr. In Pi, LaPis is off until you repair the file and run `/reload`. Agents and servers that are already running keep the settings they have.
 - Unknown keys are ignored without a message, and values are not checked. Most wrong numbers fall back to the default. A switch in quotes (`"false"`) counts as on. A wrong type in `db_path`, `context_limit`, `ranking` or `dedup` breaks the commands that use it.
 
 To check the file, run `lapis init`: it reports a syntax error and prints the database in use.
@@ -310,7 +310,7 @@ Where the Default column names a setting, the variable replaces that setting. Sw
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LAPIS_HOME` | your home folder (`HOME` or `USERPROFILE`) | The folder that contains `.pi/memory/`. It moves the config file, the database with everything next to it (unless `db_path` is set), `auto-index/` and `hermes-sessions/`; `~` in the config file then means this folder. It does not move Claude Code's `claude-sessions/` and `claude-daemon.json`, nor the agents' own folders (`~/.claude`, `~/.hermes`): those follow `HOME`. Set it for every program that uses LaPis, or they work on different databases. See [What Gets Stored](CONFIGURATION.md#what-gets-stored). |
+| `LAPIS_HOME` | your home folder (`HOME` or `USERPROFILE`) | The folder that contains `.pi/memory/`. It moves everything that LaPis keeps there: the config file, the database (unless `db_path` is set), session files and logs; `~` in the config file then means this folder. The agents' own folders (`~/.claude`, `~/.hermes`) follow `HOME`. Set it for every program that uses LaPis, or they work on different databases. See [What Gets Stored](CONFIGURATION.md#what-gets-stored). |
 | `LAPIS_PROJECT_KEY` | (from the folder) | One fixed project name, in lower case, for all memories in Claude Code, Hermes, MCP and Pi. Inside an indexed repo, Pi drops it at the first prompt and uses the repo's name. Commands take `--project` instead. How the name is found without it: [Project detection](MCP.md#project-detection). |
 | `LAPIS_CONTEXT_BRIEF`, `LAPIS_CONTEXT_WINDOW`, `LAPIS_CONTEXT_MAX_INJECTED_CHARS`, `LAPIS_CONTEXT_TOKEN_BUDGET`, `LAPIS_CONTEXT_PROMPT_INJECT_LIMIT`, `LAPIS_CONTEXT_NAVIGATION_INJECT_LIMIT`, `LAPIS_CONTEXT_SNIPPET_CHARS`, `LAPIS_CONTEXT_SEARCH_MAX_ROWS`, `LAPIS_CONTEXT_PREFLIGHT_CODE`, `LAPIS_CONTEXT_PREFLIGHT_MEMORY`, `LAPIS_CONTEXT_PREFLIGHT_DOCS` | `context.*` | How much LaPis adds to the agent's context. See [Context budget](CONFIGURATION.md#context-budget-context). |
 | `LAPIS_SEARCH_CONTENT_CHARS`, `LAPIS_SEARCH_FTS_TERMS`, `LAPIS_SEARCH_CANDIDATE_MULTIPLIER`, `LAPIS_SEARCH_BODY_MATCH_LINES`, `LAPIS_SEARCH_BODY_MATCH_CHARS`, `LAPIS_SEARCH_OUTLINE_FILES` | `search.*` | How much text searches return. `search.body_scan_files` has no variable. See [Index quality](CONFIGURATION.md#index-quality-symbol_body_lines-search). |
@@ -353,15 +353,13 @@ The hooks follow the same `config.jsonc` and [variables](CONFIGURATION.md#enviro
 | `CLAUDE_PROJECT_DIR` | set by Claude Code | The project folder. LaPis uses it instead of the working folder to find the project and its index. The MCP server and the Hermes hooks read it too. |
 | `LAPIS_SESSION_TTL_HOURS` | `24` | A session start deletes [session state files](CLAUDE_CODE.md#session-state-files) that were not written for this many hours. Also the default age for `lapis claude-code gc`. |
 | `LAPIS_HOOK_AUTODAEMON` | (unset) | `1` or `true`: a hook that finds no [daemon](CLAUDE_CODE.md#daemon) starts one on `127.0.0.1:9100`. |
-| `LAPIS_DAEMON_URL` | (from the lockfile) | Send the hooks' work to this LaPis server, e.g. `http://127.0.0.1:9100`. |
+| `LAPIS_DAEMON_URL` | (from the lockfile) | Send the hooks' work to this LaPis server, e.g. `http://127.0.0.1:9100`. For another machine the address must start with `https://`, because prompts, memories and the API key go there; with a plain `http://` address the hooks do nothing. `lapis serve` itself only speaks `http`: put an HTTPS proxy in front of it, or use an SSH tunnel to `127.0.0.1`. |
 | `LAPIS_DAEMON_LOCKFILE` | `~/.pi/memory/claude-daemon.json` | Where the running daemon is recorded. |
 | `LAPIS_REPO_SNAPSHOT_TTL_MS` | `300000` | How long, in milliseconds, LaPis reuses the list of indexed repos and projects in `repos-snapshot.json`, so that a hook need not open the database for it. `0` turns that file off. |
 
-`LAPIS_HOME` moves neither the session state files nor the daemon lockfile: they stay in `~/.pi/memory/` under `HOME`.
-
 ## What Gets Stored
 
-LaPis keeps its data on your machine, in the files below. Nothing is encrypted, and the files get your account's default permissions: anyone who can read your home folder can read them. LaPis sends text elsewhere only if you turn on [judgments](JUDGMENT.md), or point `save-classified` or `LAPIS_DAEMON_URL` at another machine. Memories that it adds to a conversation go to that agent's model provider, like the rest of the prompt.
+LaPis keeps its data on your machine, in the files below. Nothing is encrypted, but only your account can open the folder `~/.pi/memory/` and the database, wherever `db_path` puts it. A folder that you chose with `db_path` keeps its permissions, and on Windows LaPis changes none. LaPis sends text elsewhere only if you turn on [judgments](JUDGMENT.md), or point `save-classified` or `LAPIS_DAEMON_URL` at another machine. Memories that it adds to a conversation go to that agent's model provider, like the rest of the prompt.
 
 ### In the database
 
@@ -382,7 +380,7 @@ LaPis keeps its data on your machine, in the files below. Nothing is encrypted, 
 | Shell commands | The full command line and a one-line summary of the output, for commands run with `lapis run` or shortened by Pi's output compression. | Until `lapis token-saver-clear`. |
 | HTTP server data | Missions, todos, costs and the like, and any value a client stores under `/settings/:key`, in plain text. | No limit. |
 
-Claude Code builds both indexes by itself for the git repo you work in ([`auto_index.enabled`](CLAUDE_CODE.md#auto-indexing)). The code index leaves out files listed in `.gitignore` or `.memorycodeignore`, private keys and environment files; it does not read `.git/info/exclude` or your global ignore file. The doc index leaves out what git ignores, so a doc that git already tracks stays in even if `.gitignore` lists it. A password in any other indexed file is stored with it.
+Claude Code builds both indexes by itself for the git repo you work in ([`auto_index.enabled`](CLAUDE_CODE.md#auto-indexing)). The code index leaves out files listed in `.gitignore` or `.memorycodeignore`, private keys, environment files, and JSON and YAML files that are named after the secrets in them, such as `credentials.json`; it does not read `.git/info/exclude` or your global ignore file. The doc index leaves out what git ignores, so a doc that git already tracks stays in even if `.gitignore` lists it. A password in any other indexed file is stored with it.
 
 ### In other files
 
@@ -398,7 +396,7 @@ These sit in `~/.pi/memory/`. `spill/`, `repos-snapshot.json` and `judgment.log`
 | `judgment.log` | With judgments on: memory IDs and scores for each request, no text. | No limit. |
 | `claude-daemon.json` | Address and process ID of the Claude Code daemon. | While the daemon runs. |
 
-`LAPIS_HOME` moves this folder, except `claude-sessions/` and `claude-daemon.json`: those stay in your real home folder. The installers also edit the agents' own settings; [`CLAUDE_CODE.md`](CLAUDE_CODE.md) and [`HERMES.md`](HERMES.md) say which.
+`LAPIS_HOME` moves this folder. The installers also edit the agents' own settings; [`CLAUDE_CODE.md`](CLAUDE_CODE.md) and [`HERMES.md`](HERMES.md) say which.
 
 ### Removing data
 
@@ -409,7 +407,7 @@ These sit in `~/.pi/memory/`. `spill/`, `repos-snapshot.json` and `judgment.log`
 | One file from the code index | Add it to `.gitignore` or `.memorycodeignore` in the repo, then run `lapis reindex-repo --repo NAME`. |
 | One doc from the doc index | Stop tracking it with `git rm --cached FILE`, which also removes it from the repo for everyone else, add it to `.gitignore`, then run `lapis reindex-docs --repo NAME`. |
 | Shell command history | `lapis token-saver-clear`. |
-| Everything | Uninstall LaPis from your agents first, or the next session creates the folder again and Claude Code stores your project again. Then quit the agents, run `lapis claude-code stop` and delete `~/.pi/memory/`, and the database file if you moved it. Your `config.jsonc` is in that folder too. The LaPis tools in Hermes may use a second database: see [`HERMES.md`](HERMES.md#lapis_home). |
+| Everything | Uninstall LaPis from your agents first, or the next session creates the folder again and Claude Code stores your project again. Then quit the agents, run `lapis claude-code stop` and delete `~/.pi/memory/`, and the database file if you moved it. Your `config.jsonc` is in that folder too. If LaPis 1.4.0 or older set up your Hermes, there is a second database: see [`HERMES.md`](HERMES.md#lapis_home). |
 
 No command deletes all memories of one project. Removed text can stay readable inside the database file until SQLite rewrites it. To force that for a memory, quit your agents, stop the daemon if you use it, and run `lapis compact` twice: the first run leaves single words behind. After removing a repo or a file, words stay in the search indexes however often you run it. This clears them:
 

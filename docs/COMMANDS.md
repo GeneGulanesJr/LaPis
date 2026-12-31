@@ -103,12 +103,12 @@ These commands build and search the code index. [`code-indexing.md`](code-indexi
 
 | Command | Purpose |
 | --- | --- |
-| `index-repo --path P [--name X] [--async true] [--mode full] [--progress]` | Build the index of the repo in folder `P` from scratch. `X`, by default the folder's name, is what the other commands call it, and the project its memories are filed under: read [Names](code-indexing.md#names) before you choose another one. With 500 or more files to index (`async_index_file_threshold`), `--async true` or `--mode full` it runs as a [background job](code-indexing.md#background-jobs) and returns a job ID. `--progress` prints JSON lines on stderr, but not for a job. |
+| `index-repo --path P [--name X] [--async] [--mode full] [--progress]` | Build the index of the repo in folder `P` from scratch. `X`, by default the folder's name, is what the other commands call it, and the project its memories are filed under: read [Names](code-indexing.md#names) before you choose another one. A name that another existing folder uses is refused, with a free one as a suggestion. With 500 or more files to index (`async_index_file_threshold`), `--async` or `--mode full` it runs as a [background job](code-indexing.md#background-jobs) and returns a job ID. `--progress` prints JSON lines on stderr, but not for a job. |
 | `index-repo-async --path P [--name X] [--mode full\|incremental]` | The same, always as a job. `incremental` updates the index that `X` already has. |
 | `reindex-repo --repo X [--mode incremental\|full] [--changed-paths LIST] [--progress]` | Bring an index up to date: only files whose content changed are parsed again. `full` [starts from scratch](code-indexing.md#full-and-incremental-runs), and not as a job. `--changed-paths src/a.js,src/b.js` checks only these files and then takes the index as current for the checked-out commit. |
 | `health-code-repo --repo X` | Is the index [current](code-indexing.md#when-the-index-is-out-of-date) and complete? Shows `stale`, new or deleted files (`scan.indexed_file_delta`), files that failed (`error`) or gave no symbols (`zero_symbols`), and a `health_score` from 0 to 1. |
 | `index-status --job N` | A job's `status` (`running`, `completed`, `error` or `cancelled`), files done, current file and error. |
-| `list-index-jobs [--running true] [--limit N]` | The 20 newest jobs, or all that are marked as running. A job whose process was killed stays `running`. |
+| `list-index-jobs [--running] [--limit N]` | The 20 newest jobs, or all that are marked as running. A job whose process was killed stays `running`. |
 | `cancel-index --job N` | Stop a job, but only one that the same LaPis process started. That makes it useful as an MCP tool. In a shell it prints `false`: stop the command that runs the job instead. |
 | `list-code-repos` | All indexed repos with their folder, files and symbols. `indexed_at` is when a repo was first added, `updated_at` when its index last changed. |
 | `remove-code-repo --repo X` | Delete the index of a repo. Your files and memories stay. |
@@ -468,7 +468,7 @@ Markdown (`.md`, `.mdx`) and HTML (`.html`, `.htm`) files are split into section
 
 | Command | Purpose |
 | --- | --- |
-| `index-docs --path P --name X [--mode full\|incremental] [--ignore GLOB]` | Index the docs in folder `P` as doc repo `X`, except [files that are left out](#files-left-out). `full`, the default, rebuilds the index. `incremental` rebuilds it only when a doc was added, changed or removed. A folder has one index and a name belongs to one folder. A full run with a new name renames the index; an incremental run does so only when a doc changed. A name that another folder uses replaces that folder's index, but only if this folder has none yet: otherwise the command fails, so run `remove-doc-repo` first. |
+| `index-docs --path P --name X [--mode full\|incremental] [--ignore GLOB]` | Index the docs in folder `P` as doc repo `X`, except [files that are left out](#files-left-out). `full`, the default, rebuilds the index. `incremental` rebuilds it only when a doc was added, changed or removed. A folder has one index: a new name renames it. A name that another folder uses is refused as long as that folder exists; if the docs have moved, the new folder takes the name over. |
 | `reindex-docs --repo X [--mode full\|incremental] [--ignore GLOB]` | The same for an existing doc repo. `--ignore` is not remembered, so pass it again. |
 | `list-doc-repos` | Every doc repo with its folder, its number of files and sections, and when it was last rebuilt (`updated_at`). |
 | `remove-doc-repo --repo X` | Remove a doc repo from the index. The files stay. |
@@ -668,7 +668,7 @@ Commands for the [Hermes Agent](https://hermes-agent.nousresearch.com/) integrat
 
 | Command | Purpose |
 | --- | --- |
-| `hermes install [--home <dir>] [--mcp-name <name>] [--no-hooks] [--no-skill]` | Add the MCP server, five hooks with their consent, and the skill to the Hermes home: `--home`, else `$HERMES_HOME`, else `~/.hermes`. Afterwards change `LAPIS_HOME` as [`HERMES.md`](HERMES.md#lapis_home) says; `doctor` does not check that. Running it again replaces its own entries and nothing else. `--mcp-name` sets the name of the MCP server (default `lapis`); the skill keeps naming the tools `mcp_lapis_*`. To rename an installed server, run `hermes uninstall` with the old name first, or both stay. |
+| `hermes install [--home <dir>] [--mcp-name <name>] [--no-hooks] [--no-skill]` | Add the MCP server, five hooks with their consent, and the skill to the Hermes home: `--home`, else `$HERMES_HOME`, else `~/.hermes`. The server gets the home of your `lapis`, so that [all agents use one database](HERMES.md#lapis_home); `doctor` checks this. Running it again replaces its own entries and nothing else. `--mcp-name` sets the name of the MCP server (default `lapis`); the skill keeps naming the tools `mcp_lapis_*`. To rename an installed server, run `hermes uninstall` with the old name first, or both stay. |
 | `hermes doctor [--home <dir>] [--mcp-name <name>]` | Check every part that `install` writes, the database and the `better-sqlite3` module. Exits with 1 when a check fails. Parts left out with `--no-hooks` or `--no-skill` count as failed. |
 | `hermes uninstall [--home <dir>] [--mcp-name <name>]` | Remove what `install` wrote and leave the rest, memories included. Give the same `--mcp-name` as for `install`. |
 | `hermes hook` | Called by Hermes, not by you. Reads one event as JSON from stdin; prints a block decision, context or nothing. |
