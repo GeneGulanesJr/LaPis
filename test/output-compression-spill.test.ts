@@ -2,7 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { registerOutputCompression, spillRawOutput } from '../extensions/memory-layer/hooks/output-compression.ts';
+import {
+  pruneSpill,
+  registerOutputCompression,
+  spillRawOutput,
+} from '../extensions/memory-layer/hooks/output-compression.ts';
 
 vi.mock('../src/token-saver/compress-output', () => ({
   compressOutput: vi.fn(({ stdout }: { stdout: string }) => ({
@@ -100,6 +104,27 @@ describe('output compression spill', () => {
     expect(spilled!.lines).toBe(4);
   });
 
+  test('prunes raw outputs that are a week old, and only those', async () => {
+    const dbPath = tmpDb(),
+      config = { db_path: dbPath },
+      dir = path.join(path.dirname(dbPath), 'spill'),
+      now = Date.now(),
+      age = (file: string, days: number) => fs.utimesSync(file, now / 1000, now / 1000 - days * 86_400);
+    pruneSpill(config, now); // no directory yet
+    const old = spillRawOutput('old output', config)!.path,
+      recent = spillRawOutput('recent output', config)!.path,
+      foreign = path.join(dir, 'notes.txt');
+    fs.writeFileSync(foreign, 'not a spill file');
+    age(old, 8);
+    age(recent, 6);
+    age(foreign, 100);
+
+    const pi = makePi();
+    registerOutputCompression(pi as any, { state: makeState() as any, getConfig: makeConfig(dbPath) });
+    await pi.getHandler('session_start')({}, {});
+    expect(fs.readdirSync(dir).toSorted()).toEqual([path.basename(recent), 'notes.txt'].toSorted());
+  });
+
   test('does not compress when the spill cannot be written (never destroy)', async () => {
     // db_path under a regular file → mkdir fails → spill fails → keep original
     const blocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-spill-')), 'not-a-dir');
@@ -126,19 +151,18 @@ describe('output compression spill', () => {
 
   test("mode: 'auto' skips outputs under 1% of a >=200k window", async () => {
     const pi = makePi(),
-      // 200k window → 1% = 2000 chars; 10k chars is 5% → still compresses...
-      // so use a 1M window: 1% = 10k, output 6000 < 10k → skipped.
+      // 1% of a 1M window is 10,000 tokens, about 40,000 characters.
       ctx = { model: { contextWindow: 1_000_000 } };
     registerOutputCompression(pi as any, {
       state: makeState() as any,
       getConfig: makeConfig(tmpDb(), { mode: 'auto' }),
     });
-    const small = 'x'.repeat(6000),
+    const small = 'x'.repeat(39_000),
       skipped = await pi.getHandler('tool_result')(bashEvent('npm test', small), ctx);
     expect(skipped).toBeUndefined();
 
     // Same window, output above 1% → compresses.
-    const big = 'x'.repeat(20_000),
+    const big = 'x'.repeat(41_000),
       compressed = await pi.getHandler('tool_result')(bashEvent('npm test', big), ctx);
     expect(compressed).toBeDefined();
   });

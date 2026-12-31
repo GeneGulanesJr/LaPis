@@ -42,7 +42,9 @@ const DEFAULT_MIN_CHARS = 2000,
   // At or above this context window, an output that is under AUTO_SKIP_RATIO of
   // the window is cheaper to keep verbatim than to compress + spill (P0).
   LARGE_WINDOW_MIN = 200_000,
-  AUTO_SKIP_RATIO = 0.01;
+  AUTO_SKIP_RATIO = 0.01,
+  // A resumed session can still point to a raw output from last week.
+  SPILL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function contextWindowOf(ctx: any): number {
   const w = ctx?.model?.contextWindow;
@@ -72,7 +74,24 @@ export function spillRawOutput(raw: string, config: CompressionConfig): { path: 
   }
 }
 
+/** Delete raw outputs nobody wrote again for a week. */
+export function pruneSpill(config: CompressionConfig, now = Date.now()): void {
+  try {
+    const dir = spillDirFor(config);
+    for (const name of fs.readdirSync(dir)) {
+      const file = path.join(dir, name);
+      if (/^[0-9a-f]{16}\.txt$/.test(name) && now - fs.statSync(file).mtimeMs > SPILL_MAX_AGE_MS) {
+        fs.unlinkSync(file);
+      }
+    }
+  } catch {
+    // No spill directory yet, or another session pruned the same file: the next session goes on.
+  }
+}
+
 export function registerOutputCompression(pi: ExtensionAPI, deps: CompressionDeps) {
+  pi.on('session_start', async () => pruneSpill(deps.getConfig()));
+
   pi.on('tool_result', async (event, ctx) => {
     // Only process bash tool results
     if (!safeIsBashToolResult(event)) {
@@ -104,8 +123,9 @@ export function registerOutputCompression(pi: ExtensionAPI, deps: CompressionDep
 
     // `auto` keeps large-window outputs that are a rounding error verbatim;
     // `aggressive` compresses regardless of the host window.
-    const window = contextWindowOf(ctx);
-    if (mode === 'auto' && window >= LARGE_WINDOW_MIN && output.length < window * AUTO_SKIP_RATIO) {
+    const window = contextWindowOf(ctx),
+      originalTokens = estimateTokens(output);
+    if (mode === 'auto' && window >= LARGE_WINDOW_MIN && originalTokens < window * AUTO_SKIP_RATIO) {
       return;
     }
 
@@ -125,7 +145,6 @@ export function registerOutputCompression(pi: ExtensionAPI, deps: CompressionDep
         exitCode,
       }),
       // Calculate savings
-      originalTokens = estimateTokens(output),
       compressedTokens = estimateTokens(compressed.importantOutput),
       savedTokens = Math.max(0, originalTokens - compressedTokens),
       savingsPercent = originalTokens > 0 ? Math.round((savedTokens / originalTokens) * 1000) / 10 : 0;
