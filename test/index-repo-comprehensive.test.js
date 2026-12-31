@@ -346,6 +346,88 @@ describe('index-repo (comprehensive)', () => {
     });
   });
 
+  describe('names', () => {
+    let root;
+    const at = (...parts) => path.join(root, ...parts),
+      paths = (list) => Object.fromEntries(run(list).repos.map((r) => [r.name, r.path])),
+      find = (query, repo) => run(`search-code --query ${query} --repo ${repo}`).results.map((r) => r.file),
+      move = (from, to) => {
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.renameSync(from, to);
+      };
+
+    beforeEach(() => {
+      root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-idx-names-')));
+      writeTmpRepo(at('work', 'api'), { 'a.js': 'function fromWork() {}', 'a.md': '# Work' });
+      writeTmpRepo(at('home', 'api'), { 'b.js': 'function fromHome() {}', 'b.md': '# Home' });
+      expect(run(`index-repo --path "${at('work', 'api')}"`)).toMatchObject({ success: true, repo: 'api' });
+      expect(run(`index-docs --path "${at('work', 'api')}" --name api`)).toMatchObject({ success: true });
+    });
+    afterEach(() => {
+      for (const name of Object.keys(paths('list-code-repos'))) {
+        cleanupRepo(name);
+      }
+      for (const name of Object.keys(paths('list-doc-repos'))) {
+        run(`remove-doc-repo --repo ${name}`);
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it('two folders called api can both be searched, and indexing again keeps the names', () => {
+      const both = { api: at('work', 'api'), 'home-api': at('home', 'api') },
+        // LaPis suggests the other name, but does not take it by itself: the memories move with it.
+        { error } = runFail(`index-repo --path "${both['home-api']}"`);
+      expect(error).toContain(`"api" belongs to ${both.api}`);
+      expect(error).toContain('"home-api"');
+      expect(error).toContain('ask the user first');
+      expect(paths('list-code-repos')).toEqual({ api: both.api });
+
+      run(`index-repo --path "${both['home-api']}" --name home-api`);
+      const out = execFileSync(process.execPath, [STORE, 'index-repo', '--path', '.'], {
+        encoding: 'utf8',
+        cwd: both['home-api'],
+      });
+      expect(JSON.parse(out).repo).toBe('home-api');
+      expect(paths('list-code-repos')).toEqual(both);
+      expect(find('fromWork', 'api')).toEqual([path.join(both.api, 'a.js')]);
+      expect(find('fromHome', 'home-api')).toEqual([path.join(both['home-api'], 'b.js')]);
+    });
+
+    it('refuses a name that belongs to another existing folder, and changes nothing', () => {
+      for (const command of ['index-repo', 'index-repo-async', 'index-docs']) {
+        const { error } = runFail(`${command} --path "${at('home', 'api')}" --name api`);
+        expect(error).toContain(at('work', 'api'));
+        expect(error).toContain('"home-api"');
+      }
+      expect(paths('list-code-repos')).toEqual({ api: at('work', 'api') });
+      expect(paths('list-doc-repos')).toEqual({ api: at('work', 'api') });
+      expect(find('fromWork', 'api')).toHaveLength(1);
+    });
+
+    it('a moved repo keeps its name', () => {
+      const moved = at('moved', 'api');
+      move(at('work', 'api'), moved);
+      expect(run(`index-repo --path "${moved}"`)).toMatchObject({ success: true, repo: 'api' });
+      expect(run(`index-docs --path "${moved}" --name api --mode incremental`)).toMatchObject({ sections: 1 });
+      expect(paths('list-code-repos')).toEqual({ api: moved });
+      expect(paths('list-doc-repos')).toEqual({ api: moved });
+      expect(find('fromWork', 'api')).toEqual([path.join(moved, 'a.js')]);
+    });
+
+    it('a moved repo takes its name back when its new folder has an index already', () => {
+      const moved = at('moved', 'service');
+      move(at('work', 'api'), moved);
+      expect(run(`index-repo --path "${moved}"`).repo).toBe('service');
+      expect(run(`index-docs --path "${moved}" --name service`)).toMatchObject({ success: true });
+      expect(run(`index-repo --path "${moved}" --name api`)).toMatchObject({ success: true, repo: 'api' });
+      // Nothing in the docs has changed, so only the name can make this run rebuild them.
+      expect(run(`index-docs --path "${moved}" --name api --mode incremental`)).toMatchObject({ sections: 1 });
+      expect(paths('list-code-repos')).toEqual({ api: moved });
+      expect(paths('list-doc-repos')).toEqual({ api: moved });
+      expect(find('fromWork', 'api')).toEqual([path.join(moved, 'a.js')]);
+    });
+  });
+
   describe('import graph and call graph', () => {
     const name = repoName('graph');
     let tmpRepo;

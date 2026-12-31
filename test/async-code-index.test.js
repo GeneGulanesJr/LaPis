@@ -118,3 +118,21 @@ describe('indexRepo auto-switch', () => {
     expect(codeCmd.listIndexJobs({ running: flag }).map((job) => job.id)).not.toContain(finished);
   });
 });
+
+describe('the repo guard', () => {
+  it('refuses a folder before anything reads it', async () => {
+    const scanner = require('../src/code-index/scanner'),
+      codeCmd = require('../commands/code-impl'),
+      scan = vi.spyOn(scanner, 'scanRepository').mockReturnValue({ files: [] });
+    try {
+      for (const args of [{ path: '/' }, { path: '/', async: 'true' }, { path: os.homedir(), name: 'home' }]) {
+        for (const command of [codeCmd.indexRepo, codeCmd.indexRepoAsync]) {
+          expect((await command(args)).error).toMatch(/^repo guard: /);
+        }
+      }
+      expect(scan).not.toHaveBeenCalled();
+    } finally {
+      scan.mockRestore();
+    }
+  });
+});

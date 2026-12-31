@@ -1,7 +1,29 @@
-const { createParserRegistry } = require('../src/code-index/parser-registry'),
+const path = require('path'),
+  { createParserRegistry } = require('../src/code-index/parser-registry'),
   { getCodeRepoHealth, indexRepository, reindexRepository } = require('../src/code-index/incremental-indexer'),
   { createJobQueue } = require('../src/code-index/job-queue'),
-  jobStore = require('../src/code-index/job-store');
+  jobStore = require('../src/code-index/job-store'),
+  { isIndexableRepoPath } = require('../src/code-index/repo-guard'),
+  { memoryNote, nameConflict, repoAt } = require('../src/platform/repo-names');
+
+/** What to settle before anything reads the folder: that it is a repo, and a name that no other folder uses. */
+function chooseRepoName(repoPath, name) {
+  const folder = path.resolve(repoPath),
+    guard = isIndexableRepoPath(folder);
+  if (!guard.ok) {
+    return { error: `repo guard: ${guard.reason}` };
+  }
+  const repos = require('../db').sqlJson('SELECT name, path FROM code_repos'),
+    own = path.basename(folder),
+    indexed = repoAt(folder, repos),
+    repoName = name || indexed?.name || own,
+    conflict = nameConflict(repoName, folder, repos);
+  if (conflict) {
+    // LaPis suggests another name but never takes it by itself: the memories of the folder are filed under it.
+    return { error: indexed || repoName !== own ? conflict : `${conflict} ${memoryNote(folder, repos)}` };
+  }
+  return { repoName };
+}
 
 async function ensureParserAvailable() {
   return createParserRegistry().ensureReady();
@@ -41,7 +63,7 @@ async function indexRepoAsyncInternal(deps, repoPath, repoName, options = {}) {
     queue = getQueue();
 
   queue.startJob(jobId, { repoName, repoPath, mode });
-  return { jobId, filesTotal, status: 'running' };
+  return { jobId, repo: repoName, filesTotal, status: 'running' };
 }
 
 function indexStatusInternal(jobId) {
@@ -61,6 +83,7 @@ function listIndexJobsInternal({ onlyRunning = false, limit = 20 } = {}) {
 }
 
 module.exports = {
+  chooseRepoName,
   ensureParserAvailable,
   indexRepoInternal,
   reindexRepoInternal,

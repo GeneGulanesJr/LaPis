@@ -7,8 +7,10 @@ async function indexRepo(args) {
     const { jsonErrNoExit } = require('../db');
     return jsonErrNoExit('Usage: index-repo --path <path> [--name NAME]');
   }
-  const path = require('path'),
-    repoName = args.name || path.basename(repoPath);
+  const { error, repoName } = codeIndexingService.chooseRepoName(repoPath, args.name);
+  if (error) {
+    return { error };
+  }
   // Auto-switch to async when --async, when file count exceeds the configured
   // Threshold, or for explicit full reindex (already slow on large repos).
   if (args.async === true || args.async === 'true' || args.mode === 'full') {
@@ -41,8 +43,10 @@ async function indexRepoAsync(args) {
     const { jsonErrNoExit } = require('../db');
     return jsonErrNoExit('Usage: index-repo-async --path <path> [--name NAME] [--mode full|incremental]');
   }
-  const path = require('path'),
-    repoName = args.name || path.basename(repoPath);
+  const { error, repoName } = codeIndexingService.chooseRepoName(repoPath, args.name);
+  if (error) {
+    return { error };
+  }
   return codeIndexingService.indexRepoAsyncInternal({}, repoPath, repoName, { mode: args.mode || 'full' });
 }
 

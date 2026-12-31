@@ -23,6 +23,8 @@ const path = require('node:path'),
   { flattenSections, sectionOf } = require('../hooks-engine/injection'),
   { CHARS_PER_TOKEN } = require('../../utils'),
   { findMatchingRepo, resolveCwd } = require('../hooks-engine/project'),
+  { notIndexedHint, repoForFolder } = require('../platform/repo-names'),
+  { findRepoRoot } = require('./auto-index'),
   { isAutoCaptured } = require('../hooks-engine/passive-capture'),
   { getConfig } = require('../../config'),
   { verificationEnabled } = require('../verification'),
@@ -172,16 +174,15 @@ async function collectContext({ dispatch, getKnownRepos, project, cwd, query = n
 
 /** Render a collectContext() bag into sections for renderInjection(). */
 function contextSections(bag) {
+  const root = findRepoRoot(bag.resolvedCwd) || bag.resolvedCwd;
   return [
     ...buildContextSections(bag),
-    bag.cwdRepo
+    bag.cwdRepo || repoForFolder(root, bag.repos)
       ? null
       : {
           key: 'not-indexed',
           keep: 45,
-          lines: [
-            `⚠️ **Code not indexed:** Project "${bag.currentProject}" has no code index yet. Index it first: \`memory-code index-repo --path ${bag.resolvedCwd} --name ${bag.currentProject}\``,
-          ],
+          lines: [notIndexedHint(bag.currentProject, root, bag.repos)],
         },
     sectionOf('extension-hint', 10, appendExtensionHint, bag.resolvedCwd),
   ].filter(Boolean);

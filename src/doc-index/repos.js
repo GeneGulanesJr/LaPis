@@ -8,7 +8,8 @@ const fs = require('fs'),
   { buildSectionHierarchy } = require('./sections'),
   { extractLinks, isInternalLink, resolveLinks } = require('./links'),
   { extractGlossaryTerms } = require('./glossary'),
-  { extractCodeBlocks } = require('./examples');
+  { extractCodeBlocks } = require('./examples'),
+  { nameConflict } = require('../platform/repo-names');
 
 function clearRepo(db, repoId) {
   db.prepare('DELETE FROM doc_code_blocks WHERE section_id IN (SELECT id FROM doc_sections WHERE repo_id = ?)').run(
@@ -27,6 +28,10 @@ function upsertDocRepo(db, rootPath, repoName) {
     existingByPath = db.prepare('SELECT id FROM doc_repos WHERE path = ?').get(rootPath);
   if (existingByName) {
     if (existingByName.id !== existingByPath?.id) {
+      if (existingByPath) {
+        // The docs moved, and their new folder has an index by now: this run rebuilds that one under the old name.
+        db.prepare('DELETE FROM doc_repos WHERE id = ?').run(existingByPath.id);
+      }
       db.prepare('UPDATE doc_repos SET path = ? WHERE id = ?').run(rootPath, existingByName.id);
     }
     clearRepo(db, existingByName.id);
@@ -87,9 +92,9 @@ function gitIgnored(rootPath) {
   );
 }
 
-/** Whether the index already holds exactly these files, with none changed since. */
-function isCurrent(db, rootPath, files) {
-  const repo = db.prepare('SELECT id FROM doc_repos WHERE path = ?').get(rootPath);
+/** Whether the index has this name already and holds exactly these files, with none changed since. */
+function isCurrent(db, rootPath, repoName, files) {
+  const repo = db.prepare('SELECT id, name FROM doc_repos WHERE path = ?').get(rootPath);
   if (!repo) {
     return files.length === 0;
   }
@@ -100,6 +105,7 @@ function isCurrent(db, rootPath, files) {
       .map((f) => [f.path, f.mtime]),
   );
   return (
+    repo.name === repoName &&
     files.length === known.size &&
     files.every((f) => known.get(path.relative(rootPath, f)) === fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs)
   );
@@ -114,10 +120,16 @@ async function indexDocs(db, rootPath, repoName, ignoreGlob, mode = 'full') {
   // Walk first, then clear in one transaction: a failed walk or a crash
   // Mid-clear leaves the old index whole instead of half-deleted.
   const files = walkDir(rootPath, ignoreGlob, gitIgnored(rootPath));
-  if (mode === 'incremental' && isCurrent(db, rootPath, files)) {
+  if (mode === 'incremental' && isCurrent(db, rootPath, repoName, files)) {
     return { success: true, repo: repoName, files: files.length, unchanged: true };
   }
-  const repoId = useTx(db, () => upsertDocRepo(db, rootPath, repoName));
+  const { error, repoId } = useTx(db, () => {
+    const conflict = nameConflict(repoName, rootPath, db.prepare('SELECT name, path FROM doc_repos').all());
+    return conflict ? { error: conflict } : { repoId: upsertDocRepo(db, rootPath, repoName) };
+  });
+  if (error) {
+    return { error };
+  }
   let totalSections = 0,
     totalLinks = 0,
     totalTerms = 0,
