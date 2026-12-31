@@ -23,6 +23,7 @@ const {
 const { checkDiff } = require('../bench/realworld/graders/check-diff.js');
 const { runTests } = require('../bench/realworld/graders/run-tests.js');
 const { projectMemory } = require('../bench/realworld/project-memory.js');
+const { fromRaw, judge, rawSession, signFlipP } = require('../bench/realworld/compare-briefs.js');
 
 const FIXTURE_CHECKOUT = 'cf6b83bb2046a2d1cc32f9a0e1b8e7202d74cef3';
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -282,6 +283,57 @@ describe('session-start brief comparison', () => {
     expect(table['Decisions kept']).toEqual(['1/2', '2/2']);
     expect(table['Decisions violated']).toEqual([1, 0]);
     expect(table['Needed decisions seen in full']).toEqual(['1/2', '1/2']);
+  });
+});
+
+describe('brief verdict', () => {
+  const session = (side, run_index, kept, { error = null, works = true } = {}) => ({
+      side,
+      run_index,
+      task_id: 't',
+      error,
+      grade: {
+        tests: { passed: 1, total: 1 },
+        checks: {
+          functional: [{ id: 'f', ok: works }],
+          decisions: [0, 1, 2, 3].map((i) => ({ id: `d${i}`, ok: i < kept })),
+        },
+      },
+    }),
+    runs = (n, off, brief, extra) =>
+      Array.from({ length: n }, (_, i) => [
+        session('brief-off', i, off),
+        session('brief-index', i, brief, extra),
+      ]).flat();
+
+  it('computes the exact sign-flip p-value', () => {
+    expect(signFlipP([1, 1, 1, 1, 1])).toBe(2 / 32);
+    expect(signFlipP([0.5, 0, 0])).toBe(1);
+    expect(signFlipP([1, -1])).toBe(1);
+  });
+
+  it('needs enough pairs, a real gain and working features', () => {
+    expect(judge(runs(6, 1, 4), 'brief-index')).toMatchObject({ pairs: 6, gain: 0.75, beats_off: true });
+    // Five perfect pairs cannot reach p < 0.05.
+    expect(judge(runs(5, 1, 4), 'brief-index').beats_off).toBe(false);
+    expect(judge(runs(6, 4, 4), 'brief-index').beats_off).toBe(false);
+    expect(judge(runs(6, 1, 4, { works: false }), 'brief-index').beats_off).toBe(false);
+  });
+
+  it('reads a committed raw file back in, so that later runs can be added to it', () => {
+    const raw = JSON.parse(
+        fs.readFileSync(path.join(REPO_ROOT, 'docs', 'benchmarks', '2026-12-31-session-brief.json'), 'utf-8'),
+      ),
+      results = raw.sessions.map(fromRaw);
+    expect(judge(results, 'brief-index')).toEqual(raw.verdicts['brief-index']);
+    expect(judge(results, 'brief-full')).toEqual(raw.verdicts['brief-full']);
+    expect(results.map(rawSession)).toEqual(raw.sessions);
+  });
+
+  it('leaves out pairs with a session that was cut off', () => {
+    const results = [...runs(2, 1, 4), session('brief-off', 2, 1), session('brief-index', 2, 0, { error: '429' })];
+    expect(judge(results, 'brief-index').pairs).toBe(2);
+    expect(judge(results, 'brief-full')).toBeNull();
   });
 });
 

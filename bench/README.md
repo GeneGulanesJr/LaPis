@@ -128,6 +128,23 @@ node bench/realworld/bench-pi-realworld.js --timeout-ms 600000
 
 Results are written under `bench/realworld/results/` with JSONL transcripts and a `report.json` summary.
 
+### Session-start brief comparison
+
+`--brief` runs the tasks in `tasks/brief/` three times: with `context.brief` off, `index` and `full`. All three load the same LaPis commit and the same project memory of 194 entries. Each task touches earlier decisions that its prompt does not mention, and hidden scripts in `fixtures/checks/` test every decision on its own.
+
+```bash
+# Check the hidden checks against two known solutions (no model needed)
+node bench/realworld/bench-pi-realworld.js --self-test
+
+# One run of every task and version: 15 sessions
+node bench/realworld/bench-pi-realworld.js --brief --runs 1 --model <provider/id> --out-dir <folder>
+
+# Judge one or more reports by the rule in the script
+node bench/realworld/compare-briefs.js <folder>/report-run0.json
+```
+
+The run stops when the model's quota is used up, and a session that was cut off counts as an error, not as a failed task. Results: [`docs/benchmarks/2026-12-31-session-brief.md`](../docs/benchmarks/2026-12-31-session-brief.md).
+
 ### Long-horizon tasks (5 tasks)
 
 | Task                                        | Category                 | Description                                                                                  |

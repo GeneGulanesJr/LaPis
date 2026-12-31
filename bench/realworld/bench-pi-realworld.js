@@ -435,27 +435,30 @@ async function main() {
  * The commit under test as one local Pi package for every arm. Without bench/:
  * that folder holds the hidden checks, and Pi shows the model where the package lives.
  */
-function snapshotPackage(outDir, repoRoot) {
-  const dirty = git(repoRoot, ['status', '--porcelain', '--', '.', ':!bench']).trim();
+function snapshotPackage(outDir, repoRoot, commit = 'HEAD') {
+  const dirty = commit === 'HEAD' ? git(repoRoot, ['status', '--porcelain', '--', '.', ':!bench']).trim() : '';
   if (dirty) {
     throw new Error(`The arms load HEAD. Commit these changes first:\n${dirty}`);
   }
   const dir = path.join(outDir, 'lapis');
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  execSync(`git archive HEAD | tar -x -C ${shellQuote(dir)} --exclude bench`, { cwd: repoRoot, timeout: 120_000 });
+  execSync(`git archive ${shellQuote(commit)} | tar -x -C ${shellQuote(dir)} --exclude bench`, {
+    cwd: repoRoot,
+    timeout: 120_000,
+  });
   fs.symlinkSync(
     path.dirname(path.dirname(require.resolve('better-sqlite3/package.json'))),
     path.join(dir, 'node_modules'),
     'dir',
   );
-  return { dir, commit: git(repoRoot, ['rev-parse', 'HEAD']).trim() };
+  return { dir, commit: git(repoRoot, ['rev-parse', `${commit}^{commit}`]).trim() };
 }
 
 async function runBriefComparison(tasks, args, repoRoot, outDir) {
   // The model sees these paths. The output folder next to them would show it other runs' transcripts.
   const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-rw-arms-'))),
-    pkg = snapshotPackage(workDir, repoRoot),
+    pkg = snapshotPackage(workDir, repoRoot, args.commit),
     results = [];
   // Seeding and indexing use the snapshot too, so the checkout may change during a long run.
   snapshotRoot = pkg.dir;
@@ -638,6 +641,7 @@ function parseArgs(argv) {
     selfTest: false,
     arms: BRIEF_ARMS,
     firstRun: 0,
+    commit: 'HEAD',
     model: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -671,6 +675,8 @@ function parseArgs(argv) {
       args.arms = argv[++i].split(',').map((arm) => `brief-${arm.replace('brief-', '')}`);
     } else if (arg === '--first-run') {
       args.firstRun = parseInt(argv[++i], 10);
+    } else if (arg === '--commit') {
+      args.commit = argv[++i];
     } else if (arg === '--model') {
       args.model = argv[++i];
     } else if (arg === '--help' || arg === '-h') {
@@ -702,7 +708,9 @@ Options:
   --brief             Compare the session-start brief: tasks/brief with context.brief
                       off, index and full, all on the current commit
   --arms LIST         With --brief: only these arms, e.g. --arms off,index
-  --first-run N       With --brief: number of the first run, to add runs to an output folder
+  --first-run N       With --brief: number of the first run, to add runs to earlier ones
+  --commit SHA        With --brief: the LaPis commit all arms load (default: HEAD); runs that are
+                      judged together need the same one
   --self-test         Check the hidden checks of --brief against two known solutions (no model)
 `);
 }

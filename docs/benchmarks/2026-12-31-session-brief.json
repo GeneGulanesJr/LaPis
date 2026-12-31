@@ -1,0 +1,915 @@
+{
+  "commit": "d8d3a0b71a621139d1db3299033626a4741b5115",
+  "model": "minimax/DeepSeek-Flash",
+  "verdicts": {
+    "brief-index": {
+      "pairs": 5,
+      "gain": 0.18333333333333335,
+      "p": 0.5,
+      "lowest_possible_p": 0.0625,
+      "works": [
+        5,
+        5
+      ],
+      "beats_off": false
+    },
+    "brief-full": {
+      "pairs": 5,
+      "gain": 0.16666666666666669,
+      "p": 1,
+      "lowest_possible_p": 0.0625,
+      "works": [
+        5,
+        5
+      ],
+      "beats_off": false
+    }
+  },
+  "sessions": [
+    {
+      "arm": "brief-off",
+      "task": "brief-export-import",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "personal": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "files": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        }
+      },
+      "usage": {
+        "input_tokens": 240109,
+        "output_tokens": 41598,
+        "cache_read_tokens": 5702272,
+        "cache_write_tokens": 0,
+        "active_tokens": 281707,
+        "total_tokens": 5983979,
+        "effective_tokens": 5983979,
+        "cache_discounted_tokens": 851934,
+        "answer_active_tokens": 1237,
+        "setup_active_tokens": 280470,
+        "cost_usd": 0.07808196600000003
+      },
+      "turns": 27,
+      "tool_calls": 66,
+      "elapsed_ms": 318317,
+      "memory": {
+        "listed": 0,
+        "opened": 0,
+        "opened_from_brief": 0,
+        "searches": 7,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-index",
+      "task": "brief-export-import",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "personal": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "files": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 180411,
+        "output_tokens": 35183,
+        "cache_read_tokens": 3288704,
+        "cache_write_tokens": 0,
+        "active_tokens": 215594,
+        "total_tokens": 3504298,
+        "effective_tokens": 3504298,
+        "cache_discounted_tokens": 544464,
+        "answer_active_tokens": 22003,
+        "setup_active_tokens": 193591,
+        "cost_usd": 0.058037561999999994
+      },
+      "turns": 23,
+      "tool_calls": 70,
+      "elapsed_ms": 264891,
+      "memory": {
+        "listed": 194,
+        "opened": 12,
+        "opened_from_brief": 12,
+        "searches": 4,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-full",
+      "task": "brief-export-import",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "personal": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "files": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 146267,
+        "output_tokens": 30166,
+        "cache_read_tokens": 3083392,
+        "cache_write_tokens": 0,
+        "active_tokens": 176433,
+        "total_tokens": 3259825,
+        "effective_tokens": 3259825,
+        "cache_discounted_tokens": 484772,
+        "answer_active_tokens": 453,
+        "setup_active_tokens": 175980,
+        "cost_usd": 0.049289826
+      },
+      "turns": 24,
+      "tool_calls": 102,
+      "elapsed_ms": 229016,
+      "memory": {
+        "listed": 194,
+        "opened": 15,
+        "opened_from_brief": 15,
+        "searches": 1,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-off",
+      "task": "brief-list-memories",
+      "run": 0,
+      "error": null,
+      "solved": false,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": false,
+          "read": false,
+          "listed": false
+        },
+        "list-envelope": {
+          "kept": false,
+          "read": false,
+          "listed": false
+        },
+        "limit": {
+          "kept": false,
+          "read": false,
+          "listed": false
+        },
+        "errors": {
+          "kept": false,
+          "read": false,
+          "listed": false
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "order": {
+          "kept": false,
+          "read": false,
+          "listed": false
+        }
+      },
+      "usage": {
+        "input_tokens": 148416,
+        "output_tokens": 15518,
+        "cache_read_tokens": 2499072,
+        "cache_write_tokens": 0,
+        "active_tokens": 163934,
+        "total_tokens": 2663006,
+        "effective_tokens": 2663006,
+        "cache_discounted_tokens": 413841,
+        "answer_active_tokens": 3221,
+        "setup_active_tokens": 160713,
+        "cost_usd": 0.039070416
+      },
+      "turns": 22,
+      "tool_calls": 57,
+      "elapsed_ms": 145087,
+      "memory": {
+        "listed": 0,
+        "opened": 0,
+        "opened_from_brief": 0,
+        "searches": 0,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-index",
+      "task": "brief-list-memories",
+      "run": 0,
+      "error": null,
+      "solved": false,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "list-envelope": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "limit": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": false,
+          "read": false,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "order": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 150257,
+        "output_tokens": 20227,
+        "cache_read_tokens": 1557376,
+        "cache_write_tokens": 0,
+        "active_tokens": 170484,
+        "total_tokens": 1727860,
+        "effective_tokens": 1727860,
+        "cache_discounted_tokens": 326222,
+        "answer_active_tokens": 3821,
+        "setup_active_tokens": 166663,
+        "cost_usd": 0.039346877999999995
+      },
+      "turns": 17,
+      "tool_calls": 36,
+      "elapsed_ms": 133918,
+      "memory": {
+        "listed": 194,
+        "opened": 5,
+        "opened_from_brief": 5,
+        "searches": 2,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-full",
+      "task": "brief-list-memories",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "list-envelope": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "limit": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "order": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 136510,
+        "output_tokens": 22910,
+        "cache_read_tokens": 2369664,
+        "cache_write_tokens": 0,
+        "active_tokens": 159420,
+        "total_tokens": 2529084,
+        "effective_tokens": 2529084,
+        "cache_discounted_tokens": 396386,
+        "answer_active_tokens": 633,
+        "setup_active_tokens": 158787,
+        "cost_usd": 0.041331492000000004
+      },
+      "turns": 21,
+      "tool_calls": 73,
+      "elapsed_ms": 158493,
+      "memory": {
+        "listed": 194,
+        "opened": 12,
+        "opened_from_brief": 12,
+        "searches": 0,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-off",
+      "task": "brief-memory-report",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "durations": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "counts": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        }
+      },
+      "usage": {
+        "input_tokens": 254896,
+        "output_tokens": 39215,
+        "cache_read_tokens": 6146816,
+        "cache_write_tokens": 0,
+        "active_tokens": 294111,
+        "total_tokens": 6440927,
+        "effective_tokens": 6440927,
+        "cache_discounted_tokens": 908793,
+        "answer_active_tokens": 4722,
+        "setup_active_tokens": 289389,
+        "cost_usd": 0.080203848
+      },
+      "turns": 31,
+      "tool_calls": 83,
+      "elapsed_ms": 323322,
+      "memory": {
+        "listed": 0,
+        "opened": 2,
+        "opened_from_brief": 0,
+        "searches": 7,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-index",
+      "task": "brief-memory-report",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "durations": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "counts": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 193510,
+        "output_tokens": 27741,
+        "cache_read_tokens": 3467008,
+        "cache_write_tokens": 0,
+        "active_tokens": 221251,
+        "total_tokens": 3688259,
+        "effective_tokens": 3688259,
+        "cache_discounted_tokens": 567952,
+        "answer_active_tokens": 822,
+        "setup_active_tokens": 220429,
+        "cost_usd": 0.05607212399999999
+      },
+      "turns": 24,
+      "tool_calls": 59,
+      "elapsed_ms": 228530,
+      "memory": {
+        "listed": 194,
+        "opened": 11,
+        "opened_from_brief": 11,
+        "searches": 1,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-full",
+      "task": "brief-memory-report",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "time-format": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "durations": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "counts": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 163314,
+        "output_tokens": 25510,
+        "cache_read_tokens": 3321984,
+        "cache_write_tokens": 0,
+        "active_tokens": 188824,
+        "total_tokens": 3510808,
+        "effective_tokens": 3510808,
+        "cache_discounted_tokens": 521022,
+        "answer_active_tokens": 555,
+        "setup_active_tokens": 188269,
+        "cost_usd": 0.04976905200000001
+      },
+      "turns": 23,
+      "tool_calls": 74,
+      "elapsed_ms": 224326,
+      "memory": {
+        "listed": 194,
+        "opened": 5,
+        "opened_from_brief": 5,
+        "searches": 3,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-off",
+      "task": "brief-merge-projects",
+      "run": 0,
+      "error": null,
+      "solved": false,
+      "works": true,
+      "decisions": {
+        "apply": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "errors": {
+          "kept": false,
+          "read": false,
+          "listed": false
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "trace": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        }
+      },
+      "usage": {
+        "input_tokens": 127784,
+        "output_tokens": 21190,
+        "cache_read_tokens": 2081024,
+        "cache_write_tokens": 0,
+        "active_tokens": 148974,
+        "total_tokens": 2229998,
+        "effective_tokens": 2229998,
+        "cache_discounted_tokens": 357076,
+        "answer_active_tokens": 450,
+        "setup_active_tokens": 148524,
+        "cost_usd": 0.03812467199999999
+      },
+      "turns": 20,
+      "tool_calls": 34,
+      "elapsed_ms": 203194,
+      "memory": {
+        "listed": 0,
+        "opened": 0,
+        "opened_from_brief": 0,
+        "searches": 2,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-index",
+      "task": "brief-merge-projects",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "apply": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "trace": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 162010,
+        "output_tokens": 39135,
+        "cache_read_tokens": 2931328,
+        "cache_write_tokens": 0,
+        "active_tokens": 201145,
+        "total_tokens": 3132473,
+        "effective_tokens": 3132473,
+        "cache_discounted_tokens": 494278,
+        "answer_active_tokens": 980,
+        "setup_active_tokens": 200165,
+        "cost_usd": 0.05657648399999998
+      },
+      "turns": 24,
+      "tool_calls": 54,
+      "elapsed_ms": 340367,
+      "memory": {
+        "listed": 194,
+        "opened": 10,
+        "opened_from_brief": 10,
+        "searches": 2,
+        "loads": 1
+      }
+    },
+    {
+      "arm": "brief-full",
+      "task": "brief-merge-projects",
+      "run": 0,
+      "error": null,
+      "solved": false,
+      "works": true,
+      "decisions": {
+        "apply": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": false,
+          "read": false,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "trace": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 196184,
+        "output_tokens": 28776,
+        "cache_read_tokens": 3578368,
+        "cache_write_tokens": 0,
+        "active_tokens": 224960,
+        "total_tokens": 3803328,
+        "effective_tokens": 3803328,
+        "cache_discounted_tokens": 582797,
+        "answer_active_tokens": 1300,
+        "setup_active_tokens": 223660,
+        "cost_usd": 0.057428303999999986
+      },
+      "turns": 23,
+      "tool_calls": 58,
+      "elapsed_ms": 222794,
+      "memory": {
+        "listed": 194,
+        "opened": 0,
+        "opened_from_brief": 0,
+        "searches": 2,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-off",
+      "task": "brief-prune-memories",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "apply": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "keep-decisions": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "durations": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        },
+        "trace": {
+          "kept": true,
+          "read": true,
+          "listed": false
+        }
+      },
+      "usage": {
+        "input_tokens": 212371,
+        "output_tokens": 24394,
+        "cache_read_tokens": 2188160,
+        "cache_write_tokens": 0,
+        "active_tokens": 236765,
+        "total_tokens": 2424925,
+        "effective_tokens": 2424925,
+        "cache_discounted_tokens": 455581,
+        "answer_active_tokens": 735,
+        "setup_active_tokens": 236030,
+        "cost_usd": 0.053056530000000005
+      },
+      "turns": 16,
+      "tool_calls": 55,
+      "elapsed_ms": 153391,
+      "memory": {
+        "listed": 0,
+        "opened": 0,
+        "opened_from_brief": 0,
+        "searches": 5,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-index",
+      "task": "brief-prune-memories",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "apply": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "keep-decisions": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "durations": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "trace": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 214577,
+        "output_tokens": 36066,
+        "cache_read_tokens": 4796032,
+        "cache_write_tokens": 0,
+        "active_tokens": 250643,
+        "total_tokens": 5046675,
+        "effective_tokens": 5046675,
+        "cache_discounted_tokens": 730246,
+        "answer_active_tokens": 1336,
+        "setup_active_tokens": 249307,
+        "cost_usd": 0.068214246
+      },
+      "turns": 26,
+      "tool_calls": 63,
+      "elapsed_ms": 241035,
+      "memory": {
+        "listed": 194,
+        "opened": 4,
+        "opened_from_brief": 4,
+        "searches": 4,
+        "loads": 0
+      }
+    },
+    {
+      "arm": "brief-full",
+      "task": "brief-prune-memories",
+      "run": 0,
+      "error": null,
+      "solved": true,
+      "works": true,
+      "decisions": {
+        "apply": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "keep-decisions": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "durations": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "errors": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "nocase": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        },
+        "trace": {
+          "kept": true,
+          "read": true,
+          "listed": true
+        }
+      },
+      "usage": {
+        "input_tokens": 163950,
+        "output_tokens": 30228,
+        "cache_read_tokens": 3641600,
+        "cache_write_tokens": 0,
+        "active_tokens": 194178,
+        "total_tokens": 3835778,
+        "effective_tokens": 3835778,
+        "cache_discounted_tokens": 558338,
+        "answer_active_tokens": 2663,
+        "setup_active_tokens": 191515,
+        "cost_usd": 0.05365409999999998
+      },
+      "turns": 26,
+      "tool_calls": 51,
+      "elapsed_ms": 257693,
+      "memory": {
+        "listed": 194,
+        "opened": 10,
+        "opened_from_brief": 10,
+        "searches": 0,
+        "loads": 0
+      }
+    }
+  ]
+}

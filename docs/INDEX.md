@@ -63,6 +63,7 @@ That subset collects **20** test files and **327** tests (the `test/claude-code`
 | Memory layer skill (authoritative) | [`../skills/memory-layer/SKILL.md`](../skills/memory-layer/SKILL.md) |
 | Hermes skill (bundled) | [`../hermes/SKILL.md`](../hermes/SKILL.md) |
 | Token efficiency benchmark | [`../bench/README.md`](../bench/README.md) |
+| Session-start brief benchmark | [`benchmarks/2026-12-31-session-brief.md`](benchmarks/2026-12-31-session-brief.md) |
 | CrossHash Rust engine | [`../crosshash/README.md`](../crosshash/README.md) |
 | CrossHash configuration | [`../crosshash/docs/configuration.md`](../crosshash/docs/configuration.md) |
 | CrossHash language support | [`../crosshash/docs/language-support.md`](../crosshash/docs/language-support.md) |

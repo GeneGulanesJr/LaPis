@@ -75,6 +75,9 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
 
 ### Fixed
 
+- **Benchmark graders never touch the real memory database.** The realworld tasks
+  check out an old LaPis, whose tests opened `~/.pi/memory/memory.db`. They now
+  run in a throwaway home.
 - **Injected memory reaches the model in Claude Code.** Claude Code swaps any
   injected text above 10,000 characters for a preview the model is not told to
   open, and LaPis allowed 12,000. The block, including the auto-index note, now
@@ -128,9 +131,14 @@ structural_full_body`); `stale-flags` reads the indexed content. Apply with
   tokens). Pi attaches it to the first prompt and again after compaction; Claude
   Code gets a shorter one at session start. `memory-load-context` without a topic
   returns it on demand (MCP and Pi), and so does the new `brief` command.
+  It stays off because the benefit is not proven: in a first round of 15 sessions
+  both styles kept 25 of 26 needed decisions, against 20 without a brief, but one
+  run per task is too few
+  (`docs/benchmarks/2026-12-31-session-brief.md`).
 - **Benchmark for the brief** (`bench-pi-realworld.js --brief`): five tasks whose
   hidden checks test earlier decisions that the prompt does not mention, in a
-  project with about 190 memories. `--self-test` checks the checks.
+  project with about 190 memories. `--self-test` checks the checks, and
+  `compare-briefs.js` judges the runs by a rule fixed beforehand.
 - **Check results for everyday projects, with a stop gate (on by default).**
   When the agent runs `tsc`, ESLint, Vitest, Jest or pytest (directly or via
   `npm test`/`lint`/`typecheck`), Claude Code and Pi record the result
