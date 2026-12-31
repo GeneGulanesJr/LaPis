@@ -63,6 +63,32 @@ describe('doc-parser (markdown internals)', () => {
       expect(sections[1].level).toBe(2);
     });
 
+    it('takes neither a horizontal rule nor a comment in a code block for a heading', () => {
+      const md = [
+          '# Setup',
+          '',
+          'Text.',
+          '',
+          '---',
+          '',
+          '````sh',
+          '# install',
+          '```',
+          '# still inside',
+          '````',
+          '',
+          '~~~',
+          '# also inside',
+          '~~~',
+          '',
+          '## Next',
+          'End.',
+        ].join('\n'),
+        sections = parseSections(md, '/test/fence.md');
+      expect(sections.map((s) => s.title)).toEqual(['Setup', 'Next']);
+      expect(sections[0].content).toContain('# still inside');
+    });
+
     it('should handle headings with inline code', () => {
       const sections = parseSections('### `codeParser.parseFile()`\n\nContent about parsing.', '/test/code.md');
       expect(sections[0].title).toBe('`codeParser.parseFile()`');

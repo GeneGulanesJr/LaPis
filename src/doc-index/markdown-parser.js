@@ -60,7 +60,8 @@ function parseMarkdownSections(content, filePath) {
 
   let i = 0,
     currentSection = null,
-    hasHeadings = false;
+    hasHeadings = false,
+    fence = null;
   if (lines[0] && lines[0].trim() === '---') {
     i = 1;
     while (i < lines.length && lines[i].trim() !== '---') {
@@ -71,8 +72,27 @@ function parseMarkdownSections(content, filePath) {
 
   while (i < lines.length) {
     const line = lines[i],
+      marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line),
       atxMatch = line.match(/^(#{1,6})\s+(.+)$/),
-      setextMatch = i + 1 < lines.length && (lines[i + 1].match(/^={3,}\s*$/) || lines[i + 1].match(/^-{3,}\s*$/));
+      // Under a blank line, `---` is a horizontal rule.
+      setextMatch =
+        line.trim() && i + 1 < lines.length && (lines[i + 1].match(/^={3,}\s*$/) || lines[i + 1].match(/^-{3,}\s*$/));
+
+    // Inside a code block, `# comment` is not a heading.
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        fence = null;
+      }
+      i++;
+      // oxlint-disable-next-line no-continue
+      continue;
+    }
+    if (marker) {
+      fence = marker[1];
+      i++;
+      // oxlint-disable-next-line no-continue
+      continue;
+    }
 
     if (atxMatch) {
       hasHeadings = true;
