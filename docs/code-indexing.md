@@ -15,10 +15,17 @@ lapis search-code --repo my-project --query "database is locked"
 
 ## Names
 
-Every index has one name, by default the name of the repo's folder.
+Every index has one name, by default the name of the repo's folder. Your agents file the memories of the folder under this name too: if you choose another one with `--name`, memories saved before are no longer found.
 
-- Your agents file the memories of the folder under this name too. If you choose another one with `--name`, memories saved before are no longer found.
-- If another folder uses the name already, `index-repo` puts the parent folder in front, as in `work-api`, and the result says so. The memories stay under the folder's name, so folders with the same name share them. [`LAPIS_PROJECT_KEY`](CONFIGURATION.md#environment-variables) keeps them apart. A folder with memories under `work-api` already, for example from LaPis 1.5.0, keeps using those.
+If another indexed folder is called the same, LaPis looks at git to see whether both hold the same project:
+
+| The new folder holds | Its index is called | Its memories |
+| --- | --- | --- |
+| another project | `work-api`, with the parent folder in front | its own |
+| a copy of the same project | `api@work`, with the parent folder behind | shared with `api` |
+
+Copies have the same `origin`. If one of them has none, they start with the same commit. Without git, the name decides and the folders share their memories. The same goes for two folders that both have no index, because LaPis compares only with folders it has indexed. [`LAPIS_PROJECT_KEY`](CONFIGURATION.md#environment-variables) goes before all of this.
+
 - A name belongs to a repo as long as its folder exists. `--name` with a name that another folder uses is refused, with a free one as a suggestion.
 - Indexing the same folder under a new name renames its index. Without `--name` the index keeps the name it has.
 - After moving a repo, run `index-repo` with the new path. If the folder has a new name too, pass the old one with `--name`: it works even when the new folder has an index already, which then goes by the old name. Claude Code does this by itself if the folder is still called the same.
