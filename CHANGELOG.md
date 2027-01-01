@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`lapis hermes install --copy-memories`** copies the memories that Hermes' tools saved
   in a database of their own up to 1.4.0. The installer says so when it finds some. The
   old file stays as it is.
+- **`repo: "all"` searches the code of every indexed repo,** in the modes `search` and
+  `ranked-context` of `memory-code`, for example to find something you built elsewhere.
+  Without `repo` the search stays in the repo you work in.
 
 ### Changed
 

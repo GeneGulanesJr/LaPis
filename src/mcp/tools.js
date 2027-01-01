@@ -352,7 +352,10 @@ module.exports.DOC_MODE_TO_COMMAND = DOC_MODE_TO_COMMAND;
         'Include repo when known; if omitted, LaPis infers the current indexed repo when possible.',
       inputSchema: obj({
         mode: { schema: opt(strEnum('Analysis mode', CODE_MODES)), optional: true },
-        repo: { schema: opt(str('Indexed repo name')), optional: true },
+        repo: {
+          schema: opt(str('Indexed repo name. "all" searches every indexed repo (search, ranked-context)')),
+          optional: true,
+        },
         symbol: { schema: opt(str('Symbol name; several separated by commas for source')), optional: true },
         query: { schema: opt(str('Search query')), optional: true },
         task: { schema: opt(str('Agent task for preflight or agent-pack')), optional: true },

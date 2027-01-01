@@ -391,6 +391,16 @@ describe('index-repo (comprehensive)', () => {
       expect(paths('list-code-repos')).toEqual(both);
       expect(find('fromWork', 'api')).toEqual([path.join(both.api, 'a.js')]);
       expect(find('fromHome', 'home-api')).toEqual([path.join(both['home-api'], 'b.js')]);
+      // `all` is every repo, for both kinds of search.
+      const repos = (hits) => hits.map((hit) => hit.repo).sort();
+      expect(repos(run('search-code --query from --repo all').results)).toEqual(['api', 'home-api']);
+      expect(repos(run('ranked-code-context --query from --repo all').context_items)).toEqual(['api', 'home-api']);
+      expect(repos(run('search-code --query from --repo api').results)).toEqual(['api']);
+    });
+
+    it('a repo that is called all is still the one that is searched', () => {
+      run(`index-repo --path "${at('home', 'api')}" --name all`);
+      expect(run('search-code --query from --repo all').results.map((hit) => hit.repo)).toEqual(['all']);
     });
 
     it('preflight finds the memories that two copies share, or those of the project it is given', () => {
