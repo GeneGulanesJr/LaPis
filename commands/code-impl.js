@@ -98,17 +98,24 @@ function codeRepoHealth(args) {
   return codeIndexingService.codeRepoHealthInternal({ db: require('../db').getDb(), args }, repo);
 }
 
+/** The repo that a search is limited to. `all` is no limit, like no repo, unless a repo is called so. */
+function repoToSearch({ repo }) {
+  const isEveryRepo =
+    repo === 'all' && require('../db').sqlJson("SELECT 1 FROM code_repos WHERE name = 'all'").length === 0;
+  return repo && !isEveryRepo ? repo : null;
+}
+
 function searchCode(args) {
   const query = args.query;
   if (!query) {
     const { jsonErrNoExit } = require('../db');
     return jsonErrNoExit(
-      'Usage: search-code --query <text> [--repo NAME] [--kind TYPE] [--max-results N] [--scope DIR]',
+      'Usage: search-code --query <text> [--repo NAME|all] [--kind TYPE] [--max-results N] [--scope DIR]',
     );
   }
   return codeSearchService.searchCode(
     query,
-    args.repo || null,
+    repoToSearch(args),
     args.kind || null,
     parseInt(args['max-results'] || '20', 10),
     args.scope || null,
@@ -119,9 +126,9 @@ function rankedContext(args) {
   const query = args.query;
   if (!query) {
     const { jsonErrNoExit } = require('../db');
-    return jsonErrNoExit('Usage: ranked-code-context --query <text> [--repo NAME] [--token-budget N]');
+    return jsonErrNoExit('Usage: ranked-code-context --query <text> [--repo NAME|all] [--token-budget N]');
   }
-  return codeSearchService.rankedContext(query, args.repo || null, {
+  return codeSearchService.rankedContext(query, repoToSearch(args), {
     tokenBudget: parseInt(args['token-budget'] || args.tokenBudget || '4000', 10),
     maxResults: parseInt(args['max-results'] || '20', 10),
     kind: args.kind || null,

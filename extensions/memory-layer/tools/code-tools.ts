@@ -38,7 +38,9 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
           enum: CODE_MODES,
         }),
       ),
-      repo: Type.Optional(Type.String({ description: 'Indexed repo name' })),
+      repo: Type.Optional(
+        Type.String({ description: 'Indexed repo name. "all" searches every indexed repo (search, ranked-context)' }),
+      ),
       symbol: Type.Optional(
         Type.String({
           description: 'Symbol name',
@@ -249,8 +251,9 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
               return toolTextResult(formatHealthResult(result), result ?? {});
             }
 
-            const repoMatch = codeRepos.find((r) => r.name.toLowerCase() === params.repo?.toLowerCase());
-            if (!repoMatch) {
+            const repoMatch = codeRepos.find((r) => r.name.toLowerCase() === params.repo?.toLowerCase()),
+              isEveryRepo = params.repo === 'all' && (mode === 'search' || mode === 'ranked-context');
+            if (!repoMatch && !isEveryRepo) {
               const available = codeRepos.map((r) => r.name).join(', ') || 'none',
                 root = findRepoRoot(process.cwd()) || process.cwd();
               return normalizeToolResult({
@@ -292,7 +295,11 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
               return toolTextResult(`Error: ${result.error}`, result ?? {}, true);
             }
 
-            const response = buildCodeToolResponse(mode, relativePaths(result, repoMatch.path), top);
+            const response = buildCodeToolResponse(
+              mode,
+              repoMatch ? relativePaths(result, repoMatch.path) : result,
+              top,
+            );
             let fmt: string | undefined | null;
             try {
               fmt = deps.formatCodeResult(mode, response.formatPayload);
@@ -300,7 +307,7 @@ export function registerCodeTools(pi: ExtensionAPI, deps: CodeDeps) {
               fmt = '';
             }
             return toolTextResult(
-              `${fmt || `No ${mode} results found.`}\nPaths are relative to ${repoMatch.path}${response.metaWarning}`,
+              `${fmt || `No ${mode} results found.`}${repoMatch ? `\nPaths are relative to ${repoMatch.path}` : ''}${response.metaWarning}`,
               response.details,
             );
           }

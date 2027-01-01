@@ -675,6 +675,31 @@ describe('memory tool renderer safety', () => {
     }
   });
 
+  it('repo "all" searches every indexed repo, and is no repo for the other modes', async () => {
+    const mem = vi.fn().mockResolvedValue({
+        results: [
+          { repo: 'app', symbol: 'retry', kind: 'function', file: '/repo/app/a.js', line: 1 },
+          { repo: 'shop', symbol: 'retry', kind: 'function', file: '/repo/shop/b.js', line: 2 },
+        ],
+      }),
+      tool = captureTool(registerCodeTools, {
+        mem,
+        getKnownRepos: vi.fn().mockResolvedValue([
+          { name: 'app', path: '/repo/app' },
+          { name: 'shop', path: '/repo/shop' },
+        ]),
+        formatCodeResult,
+      }),
+      ask = async (args) =>
+        (await tool.execute('id', { repo: 'all', ...args }, undefined, vi.fn(), {})).content[0].text,
+      found = await ask({ mode: 'search', query: 'retry' });
+    expect(mem).toHaveBeenCalledWith('search-code', expect.objectContaining({ repo: 'all' }));
+    expect(found).toContain('/repo/app/a.js');
+    expect(found).toContain('/repo/shop/b.js');
+    expect(found).not.toContain('Paths are relative');
+    expect(await ask({ mode: 'callers', symbol: 'retry' })).toContain('Repo "all" is not indexed');
+  });
+
   it('a wrong repo name is not suggested as the name of a new index', async () => {
     const tool = captureTool(registerCodeTools, {
         mem: vi.fn(),

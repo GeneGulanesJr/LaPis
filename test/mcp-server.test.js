@@ -335,6 +335,16 @@ describe('memory-code and the indexed repo', () => {
     ]);
   });
 
+  it('repo "all" searches every indexed repo, and leaves the paths whole', async () => {
+    index('here');
+    answer = { results: [{ repo: 'here', file: path.join(folder, 'a.js') }] };
+    expect(await call({ mode: 'search', query: 'x', repo: 'all' })).toContain(path.join(folder, 'a.js'));
+    expect(calls).toEqual([['search-code', 'all']]);
+    const { tools } = require('../src/mcp/tools'),
+      { repo } = tools.find((tool) => tool.name === 'memory-code').inputSchema.properties;
+    expect(repo.description).toContain('"all"');
+  });
+
   it('warns while the repo has commits that the index has not seen', async () => {
     const warning = /^_meta: freshness: stale_index — .*reindex/m;
     index('here');

@@ -112,16 +112,16 @@ These commands build and search the code index. [`code-indexing.md`](code-indexi
 | `cancel-index --job N` | Stop a job, but only one that the same LaPis process started. That makes it useful as an MCP tool. In a shell it prints `false`: stop the command that runs the job instead. |
 | `list-code-repos` | All indexed repos with their folder, files and symbols. `indexed_at` is when a repo was first added, `updated_at` when its index last changed. |
 | `remove-code-repo --repo X` | Delete the index of a repo. Your files and memories stay. |
-| `search-code --query Q [--repo X] [--kind K] [--scope DIR] [--max-results N]` | Find symbols, 20 by default ([how](#searching-code)). `--kind` is a [symbol kind](code-indexing.md#languages), such as `function`. `--scope src/db` keeps one folder. |
-| `ranked-code-context --query Q [--repo X] [--kind K] [--token-budget N] [--max-results N]` | The same search with the source of each hit, up to 4,000 tokens; the first hit always comes in full, whatever its length. The source is the indexed one, even if the file has changed. |
+| `search-code --query Q [--repo X\|all] [--kind K] [--scope DIR] [--max-results N]` | Find symbols, 20 by default ([how](#searching-code)). `--kind` is a [symbol kind](code-indexing.md#languages), such as `function`. `--scope src/db` keeps one folder. |
+| `ranked-code-context --query Q [--repo X\|all] [--kind K] [--token-budget N] [--max-results N]` | The same search with the source of each hit, up to 4,000 tokens; the first hit always comes in full, whatever its length. The source is the indexed one, even if the file has changed. |
 | `get-code-source --repo X --symbol A,B [--file F] [--token-budget N]` | Source of one or more symbols, by name or `Class.method`. `stale: true` marks code that changed since it was indexed. What doesn't fit the budget (`context.token_budget`, 8,000) is listed in `omitted`, unknown names in `not_found`. If several symbols share a name you get one and `same_name` lists the others of its kind; `--file` picks one. |
 | `get-code-source --repo X --file F --name S` | One symbol of one file, as it was indexed. `F` is absolute or relative to the repo root. |
 
 ### Searching code
 
 - One matching word is enough. LaPis looks for words that start like yours in the names, signatures, doc comments and paths of symbols, and in the first 50 lines of their code (`symbol_body_lines`). Symbols that are called and imported a lot rank higher.
-- With `--repo` it also searches the whole code of every symbol, line by line, for your exact text or an identifier in it such as `full_reports`. These hits have `match: "body"` and take up to half of the list, or more if there is room. If there are more, `note` says how many results to ask for.
-- A search by name finds `it` and `test` blocks only with `--kind test`. With `--repo`, the exact-text search returns them too.
+- Without `--repo`, or with `--repo all`, it searches every indexed repo. In a single repo it also searches the whole code of every symbol, line by line, for your exact text or an identifier in it such as `full_reports`. These hits have `match: "body"` and take up to half of the list, or more if there is room. If there are more, `note` says how many results to ask for.
+- A search by name finds `it` and `test` blocks only with `--kind test`. In a single repo, the exact-text search returns them too.
 - An unknown `--repo` gives an empty list, not an error.
 
 ## Agent Intelligence

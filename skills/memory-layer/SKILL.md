@@ -49,7 +49,7 @@ LaPis runs `session-start`, `session-summary` and `session-end` by itself: do no
 
 `--repo` is the name the repo was indexed under. The `memory-code` modes are `search`, `source`, `ranked-context`, `health`, `index-repo` and `reindex-repo`.
 
-- `search-code --query TEXT --repo NAME [--kind function] [--scope DIR] [--max-results N]` — Find symbols by name, signature, comment or text in the code; 20 results. Add `--kind test` for test blocks. An unknown repo gives an empty list.
+- `search-code --query TEXT --repo NAME|all [--kind function] [--scope DIR] [--max-results N]` — Find symbols by name, signature, comment or text in the code; 20 results. `all` searches every indexed repo, for example to find something the user built elsewhere. Add `--kind test` for test blocks. An unknown repo gives an empty list.
 - `get-code-source --repo NAME --symbol A,B [--file PATH]` — Source of several symbols in one call. `stale: true` means the code changed since: read the file.
 - `ranked-code-context --query TEXT --repo NAME [--token-budget N]` — Search with the source of each hit, not checked against the files.
 - `reindex-repo --repo NAME [--mode full]` — Bring the index up to date after edits, a pull or a branch switch. The tool can't do `--mode full`: use `index-repo`.

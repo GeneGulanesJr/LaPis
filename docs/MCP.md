@@ -90,8 +90,8 @@ Required parameters are in bold. The full schemas come with the MCP `tools/list`
 
 | Mode | Answers | Needs |
 | --- | --- | --- |
-| `search` | Symbols that match a question, a name or a text in their body | `query`. Without `repo`, in a folder outside every indexed repo, it covers all of them, but only the first lines of each body |
-| `ranked-context` | The same, with the full source of each hit | `query`; without `repo` as in `search` |
+| `search` | Symbols that match a question, a name or a text in their body | `query`. `repo: "all"` searches every indexed repo, for example to find something you built elsewhere, but only the first lines of each body. So does leaving `repo` out in a folder outside every indexed repo |
+| `ranked-context` | The same, with the full source of each hit | `query`; `repo` as in `search` |
 | `source` | The source of one or more symbols | `symbol` (`a,b,Class.method`) |
 | `outline` | The symbols of a file, or the files of a folder | `file` |
 | `callers`, `callees` | Who calls a symbol; what it calls | `symbol` |
