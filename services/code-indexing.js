@@ -13,7 +13,7 @@ function chooseRepoName(repoPath, name) {
   if (!guard.ok) {
     return { error: `repo guard: ${guard.reason}` };
   }
-  const repos = require('../db').sqlJson('SELECT name, path FROM code_repos'),
+  const repos = require('../db').sqlJson('SELECT name, path, head_commit FROM code_repos'),
     error = name ? nameConflict(name, folder, repos) : null;
   return error ? { error } : { repoName: name || freeRepoName(folder, repos) };
 }

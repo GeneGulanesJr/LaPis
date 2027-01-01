@@ -1,4 +1,5 @@
-const fs = require('node:fs'),
+const { execFileSync } = require('node:child_process'),
+  fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
   {
@@ -12,25 +13,94 @@ const fs = require('node:fs'),
 describe('repo names', () => {
   let tmp;
   const folder = (...parts) => {
-    const dir = path.join(tmp, ...parts);
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  };
+      const dir = path.join(tmp, ...parts);
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    },
+    git = (dir, ...args) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+        cwd: dir,
+        encoding: 'utf8',
+      }).trim(),
+    // A git repository with a first commit of its own.
+    project = (...parts) => {
+      const dir = folder(...parts);
+      git(dir, 'init', '-q');
+      git(dir, 'commit', '-q', '--allow-empty', '-m', parts.join('/'));
+      return dir;
+    },
+    clone = (from, ...parts) => {
+      const dir = folder(...parts);
+      git(dir, 'clone', '-q', from, '.');
+      return dir;
+    },
+    origin = (dir, url) => git(dir, 'config', 'remote.origin.url', url),
+    row = (name, dir) => ({ name, path: dir, head_commit: git(dir, 'rev-parse', 'HEAD') });
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-names-'));
   });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-  test("a folder gets its own name, or its parent's in front when another folder uses that", () => {
-    const work = folder('work', 'api'),
-      home = folder('home', 'api'),
-      repos = [{ name: 'API', path: work }];
-    expect(freeRepoName(home, [])).toBe('api');
-    expect(freeRepoName(home, repos)).toBe('home-api');
-    expect(freeRepoName(`${home}${path.sep}`, repos)).toBe('home-api');
-    repos.push({ name: 'home-api', path: folder('elsewhere') });
-    expect(freeRepoName(home, repos)).toBe('home-api-2');
+  describe('of a second folder that is called the same', () => {
+    test('another project gets a name of its own, and so do its memories', () => {
+      const work = project('work', 'api'),
+        home = project('home', 'api'),
+        repos = [row('API', work)];
+      expect(freeRepoName(home, [])).toBe('api');
+      expect(freeRepoName(home, repos)).toBe('home-api');
+      expect(freeRepoName(`${home}${path.sep}`, repos)).toBe('home-api');
+      expect(memoryProject({ name: 'home-api', path: home })).toBe('home-api');
+      repos.push({ name: 'home-api', path: folder('elsewhere') });
+      expect(freeRepoName(home, repos)).toBe('home-api-2');
+    });
+
+    test('a copy of the same project is named after it, and shares its memories', () => {
+      const work = project('work', 'api'),
+        home = clone(work, 'home', 'api'),
+        repos = [row('API', work)];
+      expect(freeRepoName(home, repos)).toBe('API@home');
+      expect(memoryProject({ name: 'API@home', path: home })).toBe('API');
+      repos.push({ name: 'API@home', path: folder('elsewhere') });
+      expect(freeRepoName(home, repos)).toBe('API@home-2');
+      expect(memoryProject({ name: 'API@home-2', path: home })).toBe('API');
+    });
+
+    test('a copy finds its project, whichever was there first', () => {
+      const work = project('work', 'api'),
+        play = project('play', 'api'),
+        copy = clone(play, 'spare', 'api');
+      expect(freeRepoName(copy, [row('api', work), row('play-api', play)])).toBe('play-api@spare');
+      expect(memoryProject({ name: 'play-api@spare', path: copy })).toBe('play-api');
+    });
+
+    test('the address of the origin decides, in every spelling; without one, the first commit', () => {
+      const work = project('work', 'api'),
+        home = project('home', 'api'),
+        fromStarter = clone(work, 'client', 'api'),
+        name = (dir) => freeRepoName(dir, [row('api', work)]);
+      origin(work, 'git@github.com:Me/api.git');
+      for (const url of ['https://user:token@github.com/me/API', 'ssh://git@github.com:22/me/api.git']) {
+        origin(home, url);
+        expect(name(home)).toBe('api@home');
+      }
+      origin(home, 'https://gitlab.com/me/api.git');
+      expect(name(home)).toBe('home-api');
+      // Two projects that began as copies of one starter repo.
+      origin(fromStarter, 'https://github.com/client/api.git');
+      expect(name(fromStarter)).toBe('client-api');
+      // A local path says nothing about the project.
+      origin(fromStarter, work);
+      expect(name(fromStarter)).toBe('api@client');
+    });
+
+    test('without git the name decides, and a repository without a commit is a new project', () => {
+      const repos = [row('api', project('work', 'api'))],
+        fresh = folder('fresh', 'api');
+      expect(freeRepoName(folder('plain', 'api'), repos)).toBe('api@plain');
+      git(fresh, 'init', '-q');
+      expect(freeRepoName(fresh, repos)).toBe('fresh-api');
+    });
   });
 
   test('a folder that is indexed keeps its name, however its path is spelled', () => {
@@ -52,42 +122,46 @@ describe('repo names', () => {
     expect(repoForFolder(link, repos)).toBe(repos[1]);
   });
 
-  test('a name is free again when the folder that used it is gone: the repo has moved', () => {
-    const moved = folder('new', 'api'),
-      repos = [{ name: 'api', path: path.join(tmp, 'old', 'api') }];
-    expect(freeRepoName(moved, repos)).toBe('api');
+  test('a repo that moved keeps its name, whatever that is', () => {
+    const old = project('old', 'api'),
+      repos = ['api', 'home-api', 'api@home', 'backend'].map((name) => row(name, old)),
+      moved = path.join(folder('new'), 'api');
+    fs.renameSync(old, moved);
+    for (const repo of repos) {
+      expect(freeRepoName(moved, [repo])).toBe(repo.name);
+    }
     expect(nameConflict('api', moved, repos)).toBeNull();
     expect(repoForFolder(moved, repos)).toBeUndefined();
+    // Indexed without git: only the name can tell.
+    expect(freeRepoName(moved, [{ name: 'api', path: path.join(tmp, 'gone', 'api') }])).toBe('api');
   });
 
-  test('a conflict names the owner and a name that works', () => {
+  test('another project does not inherit the name of a deleted one, but can be given it', () => {
+    const old = project('old', 'api'),
+      repos = [row('api', old)],
+      next = project('new', 'api');
+    fs.rmSync(old, { recursive: true });
+    expect(freeRepoName(next, repos)).toBe('new-api');
+    expect(nameConflict('api', next, repos)).toBeNull();
+  });
+
+  test('a name that someone chose is the project, also with an @', () => {
+    const named = (name, known, dir = 'api') => memoryProject({ name, path: path.join(tmp, dir) }, known);
+    expect(named('backend')).toBe('backend');
+    expect(named('@acme/api')).toBe('@acme/api');
+    expect(named('me@work', [], 'me@work')).toBe('me@work');
+    expect(named('shop@v2', ['shop@v2'])).toBe('shop@v2'); // Memories are filed under it already.
+  });
+
+  test('a conflict names the owner and a name that works, and the hint for an agent uses that name', () => {
     const work = folder('work', 'api'),
       home = folder('home', 'api'),
-      message = nameConflict('api', home, [{ name: 'api', path: work }]);
+      repos = [{ name: 'api', path: work }],
+      message = nameConflict('api', home, repos);
     expect(message).toContain(work);
-    expect(message).toContain('"home-api"');
-  });
-
-  test('the hint for an agent is a command that works', () => {
-    const work = folder('work', 'api'),
-      home = folder('home', 'api');
+    expect(message).toContain('"api@home"');
+    expect(notIndexedHint('api', home, repos)).toMatch(/index-repo --path .+ --name api@home`$/);
     expect(notIndexedHint('api', home, [])).toMatch(/index-repo --path .+ --name api`$/);
-    expect(notIndexedHint('api', home, [{ name: 'api', path: work }])).toMatch(
-      /index-repo --path .+ --name home-api`$/,
-    );
-  });
-
-  test('folders with the same name share their memories, whatever LaPis called the index of the second one', () => {
-    const project = (name, known) => memoryProject({ name, path: path.join(tmp, 'home', 'api') }, known);
-    expect(project('api')).toBe('api');
-    expect(project('home-api')).toBe('api');
-    expect(project('home-api-2')).toBe('api');
-    // The other folder can be spelled `API`, and memories are found by the exact name.
-    expect(project('home-api', ['API'])).toBe('API');
-    // A name chosen by hand is the project's, and so is one that memories are filed under already.
-    expect(project('backend', ['api'])).toBe('backend');
-    expect(project('home-api-server', ['api'])).toBe('home-api-server');
-    expect(project('home-api', ['api', 'home-api'])).toBe('home-api');
   });
 
   test('a git work tree shares the index of the checkout with the same folder name, in both directions', () => {
@@ -105,7 +179,7 @@ describe('repo names', () => {
     expect(repoForFolder(main, [treeRepo])).toBe(treeRepo);
     expect(repoForFolder(other, [mainRepo])).toBeUndefined();
     expect(repoForFolder(submodule, [mainRepo])).toBeUndefined();
-    // Indexed on request, it still cannot take the name.
-    expect(freeRepoName(tree, [mainRepo])).toBe('fix-api');
+    // Indexed on request, it is a copy.
+    expect(freeRepoName(tree, [mainRepo])).toBe('api@fix');
   });
 });
