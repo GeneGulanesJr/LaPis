@@ -152,7 +152,7 @@ function loadKnownRepos() {
   const { sqlJson } = require('../../db');
   // Counts feed the injected "Code index: N files / M symbols" line and let the
   // Guardrails skip an index with zero parsed files (e.g. an unsupported language).
-  return sqlJson('SELECT name, path, indexed_at, file_count, symbol_count FROM code_repos') || [];
+  return sqlJson('SELECT name, path, indexed_at, file_count, symbol_count, head_commit FROM code_repos') || [];
 }
 
 function loadKnownProjects() {

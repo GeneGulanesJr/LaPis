@@ -14,7 +14,7 @@
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
-  { memoryProject } = require('../platform/repo-names');
+  { freeRepoName, memoryProject } = require('../platform/repo-names');
 
 /**
  * Resolve the effective working directory. Claude Code sets
@@ -184,7 +184,6 @@ function resolveIndexedRepo(resolvedCwd, repos, currentProject) {
 /**
  * Best-effort memory project key: the project of the indexed repo when cwd is inside one,
  * else a known project basename from the up-tree walk, else cwd basename.
- * Mirrors the fallback chain in detectProject() without async DB calls.
  *
  * @param {string} resolvedCwd
  * @param {Array<{name:string,path:string}>} repos
@@ -208,6 +207,12 @@ function resolveProjectKey(resolvedCwd, repos, knownProjects) {
   const repo = findMatchingRepo(resolvedCwd, repos);
   if (repo?.name) {
     return memoryProject(repo, knownProjects);
+  }
+  // No index yet, but another folder with this name has one: the project that the index of this one will belong to.
+  const root = findRepoRoot(resolvedCwd),
+    name = root && freeRepoName(root, repos);
+  if (name && name !== path.basename(root)) {
+    return memoryProject({ name, path: root }, knownProjects);
   }
   if (Array.isArray(knownProjects) && knownProjects.length > 0) {
     const fromTree = findMatchingProject(resolvedCwd, knownProjects);

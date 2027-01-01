@@ -384,9 +384,9 @@ describe('rich context injection', () => {
         handler = extractHandler(deps),
         { content } = (await handler({}, { cwd: path.join(second, 'src') })).message;
       expect(content).toContain('Code index: not indexed for this project');
-      expect(content).toContain(`index-repo --path ${second} --name home-api\``);
+      expect(content).toContain(`index-repo --path ${second} --name api@home\``);
 
-      repos.push({ name: 'home-api', path: second, file_count: 1, symbol_count: 1 });
+      repos.push({ name: 'api@home', path: second, file_count: 1, symbol_count: 1 });
       await handler({}, { cwd: second });
       expect(deps.state.currentProject).toBe('api');
     } finally {

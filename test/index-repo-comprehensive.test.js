@@ -373,8 +373,15 @@ describe('index-repo (comprehensive)', () => {
       fs.rmSync(root, { recursive: true, force: true });
     });
 
-    it('two folders called api can both be searched, and indexing again keeps the names', () => {
+    it('two projects in folders called api can both be searched, and indexing again keeps the names', () => {
       const both = { api: at('work', 'api'), 'home-api': at('home', 'api') };
+      for (const dir of Object.values(both)) {
+        execFileSync('git', ['init', '-q', dir]);
+        execFileSync('git', [
+          ...['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid'],
+          ...['commit', '-q', '--allow-empty', '-m', dir],
+        ]);
+      }
       expect(run(`index-repo --path "${both['home-api']}"`).repo).toBe('home-api');
       const out = execFileSync(process.execPath, [STORE, 'index-repo', '--path', '.'], {
         encoding: 'utf8',
@@ -386,12 +393,12 @@ describe('index-repo (comprehensive)', () => {
       expect(find('fromHome', 'home-api')).toEqual([path.join(both['home-api'], 'b.js')]);
     });
 
-    it('preflight finds the memories that both folders share, or those of the project it is given', () => {
-      run(`index-repo --path "${at('home', 'api')}"`);
+    it('preflight finds the memories that two copies share, or those of the project it is given', () => {
+      expect(run(`index-repo --path "${at('home', 'api')}"`).repo).toBe('api@home'); // No git here: the name decides.
       run('save --title "Wombat rule for fromHome" --content "Never call fromHome twice" --project api');
       run('save --title "Quokka rule for fromHome" --content "Always log fromHome" --project user:alice');
       const titles = (flags) =>
-        run(`preflight --repo home-api --task "change fromHome" ${flags}`).similar_past_tasks.map((m) => m.title);
+        run(`preflight --repo api@home --task "change fromHome" ${flags}`).similar_past_tasks.map((m) => m.title);
       expect(titles('')).toEqual(['Wombat rule for fromHome']);
       expect(titles('--project user:alice')).toEqual(['Quokka rule for fromHome']);
     });
@@ -400,7 +407,7 @@ describe('index-repo (comprehensive)', () => {
       for (const command of ['index-repo', 'index-repo-async', 'index-docs']) {
         const { error } = runFail(`${command} --path "${at('home', 'api')}" --name api`);
         expect(error).toContain(at('work', 'api'));
-        expect(error).toContain('"home-api"');
+        expect(error).toContain('"api@home"');
       }
       expect(paths('list-code-repos')).toEqual({ api: at('work', 'api') });
       expect(paths('list-doc-repos')).toEqual({ api: at('work', 'api') });

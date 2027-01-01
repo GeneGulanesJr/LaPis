@@ -153,7 +153,7 @@ Each session start and each compaction also runs two jobs in the background, at 
 Good to know:
 
 - **Only git repos.** Your home folder, the filesystem root and the system's temp folder never count as a repo.
-- **Two repos with the same folder name.** The index of the second one gets the parent folder in front, as in `work-api`. Both [share their memories](code-indexing.md#names).
+- **Two repos with the same folder name.** The index of the second one gets [another name](code-indexing.md#names). A copy of the same project shares its memories; another project keeps its own.
 - **A git work tree with the same folder name** as its indexed main checkout shares that index.
 - **A repo that you moved** keeps its name and index if its folder is still called the same.
 - **A doc index you made by hand** for the repo is left alone.

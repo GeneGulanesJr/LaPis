@@ -56,7 +56,7 @@ To use Claude Code without hooks, save the JSON above as `.mcp.json` in the proj
 Every memory belongs to a project. The server chooses it once, when it starts. The first match wins:
 
 1. `LAPIS_PROJECT_KEY`, if set, in lower case.
-2. The name of the indexed repo that contains the folder. With nested repos, the innermost. If it is called `<parent>-<folder>` because another folder has the same name, the folder's name: [both share their memories](code-indexing.md#names).
+2. The name of the indexed repo that contains the folder. With nested repos, the innermost. A [copy of the same project](code-indexing.md#names), indexed as `api@work`, belongs to `api`.
 3. The name of a project that already has memories and is called like the folder or one of its parents, nearest first.
 4. The folder's own name.
 
@@ -109,7 +109,7 @@ Required parameters are in bold. The full schemas come with the MCP `tools/list`
 | `enrich-symbols` | Stores a summary, intent and constraints for each symbol | |
 | `proof-state` | The latest results of tsc, ESLint, tests and provers | No `repo`: uses the server's folder, or `path` |
 | `health` | The state of the index | |
-| `index-repo` | Builds the index | The full `path`, not `repo`; `name` defaults to the folder name, or to `<parent>-<folder>` if [another folder has that](code-indexing.md#names) |
+| `index-repo` | Builds the index | The full `path`, not `repo`; `name` defaults to the folder name, or to [another one](code-indexing.md#names) if a different folder has that |
 | `reindex-repo` | Reads the changed files again | |
 
 `top` limits the number of results (20 for `search`), `token_budget` the size of `source` and `ranked-context` (8000), `depth` (1 to 5) the steps through the call graph. `file` picks one of several symbols with the same name.

@@ -8,7 +8,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { mem } from '../extensions/memory-layer/host/memory-client.ts';
 import { state } from '../extensions/memory-layer/state.ts';
+
+vi.mock('../extensions/memory-layer/host/memory-client.ts', async (original) => {
+  const client = await original();
+  return { ...client, mem: vi.fn(client.mem) };
+});
 
 describe('repo-cache', () => {
   describe('isRepoStale', () => {
@@ -92,14 +98,19 @@ describe('repo-cache', () => {
   });
 
   describe('detectProject', () => {
-    it('gives a second repo with the same folder name the project that both share', async () => {
+    it('gives a copy the project that both share, and another project its own', async () => {
       state.cachedRepos = [
         { name: 'api', path: '/work/api' },
+        { name: 'api@copy', path: '/copy/api' },
         { name: 'home-api', path: '/home/api' },
       ];
       state.repoCacheTime = Date.now();
       try {
-        expect(await detectProject('/home/api/src')).toBe('api');
+        expect(await detectProject('/copy/api/src')).toBe('api');
+        expect(await detectProject('/home/api/src')).toBe('home-api');
+        // The list of projects can fail on its own, for example while the database is busy.
+        mem.mockRejectedValueOnce(new Error('SQLITE_BUSY'));
+        expect(await detectProject('/copy/api/src')).toBe('api');
       } finally {
         invalidateRepoCache();
       }

@@ -14,11 +14,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Folders with the same name share their memories,** also when each has its own code
-  index. With an index of its own, the second folder used to file its memories apart.
-- **The second repo with the same folder name is indexed by itself,** as
-  `<parent>-<folder>`. `index-repo` refused it and asked for a name. A `--name` that
-  another folder uses is still refused.
+- **Copies of a project share their memories,** also when each has a code index of its
+  own. LaPis recognises them by the `origin` of their git repositories or, if one has
+  none, by the first commit.
+- **Different projects with the same folder name keep their memories apart,** such as two
+  clients' `api` folders. Until the second one had an index, they used to share them.
+- **The second repo with the same folder name is indexed by itself:** a copy as
+  `api@<parent>`, another project as `<parent>-api`. `index-repo` refused it and asked for
+  a name. A `--name` that another folder uses is still refused.
+- A repo that moved keeps its index and its memories, whatever its index is called. So far
+  this worked only if it had the folder's name.
 
 ### Fixed
 

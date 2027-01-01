@@ -51,8 +51,8 @@ describe('claude-code context-inject', () => {
     fs.mkdirSync(first, { recursive: true });
     try {
       expect(await hint([])).toContain(`index-repo --path ${second} --name api\``);
-      expect(await hint([{ name: 'api', path: first }])).toContain(`index-repo --path ${second} --name home-api\``);
-      expect(await hint([{ name: 'home-api', path: second }])).toBeUndefined();
+      expect(await hint([{ name: 'api', path: first }])).toContain(`index-repo --path ${second} --name api@home\``);
+      expect(await hint([{ name: 'api@home', path: second }])).toBeUndefined();
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

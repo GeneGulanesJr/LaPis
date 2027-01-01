@@ -136,17 +136,17 @@ describe('auto-index: maybeStartAutoIndex', () => {
     expect(spawnIndex.calls).toHaveLength(0);
   });
 
-  test('a second repo with the same folder name gets its code and docs indexed under a free name', () => {
+  test('a second repo with the same folder name gets its code and docs indexed under another name', () => {
     const spawnIndex = fakeSpawn(),
       first = path.join(tmp, 'other', 'myrepo'),
       repos = [{ name: 'MyRepo', path: first }],
-      free = `${path.basename(tmp)}-myrepo`;
+      name = `MyRepo@${path.basename(tmp)}`;
     fs.mkdirSync(first, { recursive: true });
-    expect(start({ repos, spawnIndex })).toMatchObject({ status: 'started', name: free });
+    expect(start({ repos, spawnIndex })).toMatchObject({ status: 'started', name });
     expect(
       maybeRefreshDocIndex({ config: ENABLED, dir: markerDir, cwd: repo, repos, docRepos: [], spawnIndex }),
-    ).toMatchObject({ status: 'started', name: free });
-    expect(spawnIndex.calls.map((call) => call.name)).toEqual([free, free]);
+    ).toMatchObject({ status: 'started', name });
+    expect(spawnIndex.calls.map((call) => call.name)).toEqual([name, name]);
   });
 
   test('a repo that is indexed under another spelling of its path is not indexed again', () => {

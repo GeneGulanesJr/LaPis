@@ -1,11 +1,15 @@
-const {
-  resolveCwd,
-  projectFromCwd,
-  findMatchingRepo,
-  findMatchingProject,
-  resolveIndexedRepo,
-  resolveProjectKey,
-} = require('../../src/hooks-engine/project');
+const { execFileSync } = require('node:child_process'),
+  fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path'),
+  {
+    resolveCwd,
+    projectFromCwd,
+    findMatchingRepo,
+    findMatchingProject,
+    resolveIndexedRepo,
+    resolveProjectKey,
+  } = require('../../src/hooks-engine/project');
 
 describe('hooks-engine project: resolveCwd', () => {
   afterEach(() => {
@@ -125,13 +129,32 @@ describe('hooks-engine project: resolveProjectKey', () => {
     expect(resolveProjectKey('/repos/my-monorepo/packages/foo', repos)).toBe('my-monorepo');
   });
 
-  test('a repo that is indexed as <parent>-<folder> has the project of its folder name', () => {
-    const second = [
-      { name: 'api', path: '/work/api' },
-      { name: 'home-api', path: '/home/api' },
-    ];
-    expect(resolveProjectKey('/home/api/src', second, ['api'])).toBe('api');
-    expect(resolveProjectKey('/home/api/src', second)).toBe(resolveProjectKey('/work/api', second));
+  describe('folders with the same name', () => {
+    let tmp, first, other, copy, indexed;
+    beforeAll(() => {
+      tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lapis-projects-')));
+      [first, other, copy] = ['work', 'home', 'copy'].map((parent) => path.join(tmp, parent, 'api'));
+      const git = (...args) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { stdio: 'pipe' });
+      for (const dir of [first, other]) {
+        git('init', '-q', dir);
+        git('-C', dir, 'commit', '-q', '--allow-empty', '-m', dir);
+      }
+      git('clone', '-q', first, copy);
+      fs.mkdirSync(path.join(other, 'src'));
+      indexed = [{ name: 'api', path: first }];
+    });
+    afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    test('another project keeps its memories apart, also before it has an index', () => {
+      expect(resolveProjectKey(path.join(other, 'src'), indexed, ['api'])).toBe('home-api');
+      expect(resolveProjectKey(other, [...indexed, { name: 'home-api', path: other }], ['api'])).toBe('home-api');
+    });
+
+    test('a copy of the same project shares them, also after the first one is gone', () => {
+      expect(resolveProjectKey(copy, indexed)).toBe('api');
+      expect(resolveProjectKey(copy, [{ name: 'api@copy', path: copy }])).toBe('api');
+    });
   });
 
   test('falls back to basename when no repo matches', () => {
